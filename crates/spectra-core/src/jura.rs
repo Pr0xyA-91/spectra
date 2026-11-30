@@ -378,11 +378,21 @@ impl JuraProtocol {
         Self::encode_wire_bytes(ascii_cmd.as_bytes())
     }
 
-    /// Encodes raw payload bytes into 4:1 Jura wire carrier bytes (`4 * N` bytes)
+    /// Encodes raw payload bytes into 4:1 Jura wire carrier bytes (`4 * N` bytes), 0xDB carrier
     pub fn encode_wire_bytes(data: &[u8]) -> Vec<u8> {
+        Self::encode_wire_bytes_with_carrier(data, jura_codec::CARRIER_DB)
+    }
+
+    /// Encodes a full ASCII command string into 4:1 wire bytes using `carrier` (0xDB / 0x5B)
+    pub fn encode_wire_frame_with_carrier(ascii_cmd: &str, carrier: u8) -> Vec<u8> {
+        Self::encode_wire_bytes_with_carrier(ascii_cmd.as_bytes(), carrier)
+    }
+
+    /// Encodes raw payload bytes into 4:1 wire bytes using `carrier` (0xDB / 0x5B)
+    pub fn encode_wire_bytes_with_carrier(data: &[u8], carrier: u8) -> Vec<u8> {
         let mut wire = Vec::with_capacity(data.len() * 4);
         for &b in data {
-            wire.extend_from_slice(&jura_codec::encode_byte(b));
+            wire.extend_from_slice(&jura_codec::encode_byte_with_carrier(b, carrier));
         }
         wire
     }
@@ -504,28 +514,41 @@ impl JuraProtocol {
         let bu_current_encoder = Self::parse_hex_u16("HZ[2] bu_current_encoder", parts[2])?;
         let flowmeter_pulses = Self::parse_hex_u16("HZ[3] flowmeter_pulses", parts[3])?;
 
-        let tb1_raw = Self::parse_hex_u16("HZ[4] tb1_raw", parts[4])?;
+        // Extended dual-thermoblock layout (EF566M / GIGA 6, >= 12 columns):
+        //   status,bu_up,bu_pos,flow,????,TB1,TB2,rotary,????,matrix,bits,??
+        // Detected by where the 6-bit switch field sits ([7] classic, [10] extended).
+        let is_bitfield = |f: &str| f.len() == 6 && f.bytes().all(|c| c == b'0' || c == b'1');
+        let extended = parts.len() >= 12 && !is_bitfield(parts[7]) && is_bitfield(parts[10]);
+        let (i_tb1, i_tb2, i_rot, i_puck) = if extended { (5, 6, 7, 9) } else { (4, 5, 6, 8) };
+
+        let tb1_raw = Self::parse_hex_u16("HZ tb1_raw", parts[i_tb1])?;
         let coffee_temp_c = (tb1_raw as f32) / 10.0;
 
-        let tb2_raw = Self::parse_hex_u16("HZ[5] tb2_raw", parts[5])?;
+        let tb2_raw = Self::parse_hex_u16("HZ tb2_raw", parts[i_tb2])?;
         let steam_temp_c = if tb2_raw >= 1900 || tb2_raw == 0x0802 {
             None
         } else {
             Some((tb2_raw as f32) / 10.0)
         };
 
-        let rotary_pos = parts[6].trim().parse::<u8>().map_err(|_| CoreError::ParseError {
-            field: "HZ[6] rotary_pos".into(),
-            raw: parts[6].into(),
-        })?;
+        let rotary_pos = parts[i_rot]
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| CoreError::ParseError {
+                field: "HZ rotary_pos".into(),
+                raw: parts[i_rot].into(),
+            })?;
 
-        let cuts = parts[7];
+        // Switch-bit semantics on the extended layout are unverified (the only capture
+        // reads 100100, which classic semantics would call "tray missing"), so no
+        // alarms are derived from it there.
+        let cuts = if extended { "" } else { parts[7] };
         let drip_tray_missing = cuts.starts_with('1');
         let grounds_full = cuts.chars().nth(1) == Some('1');
         let water_tank_empty = cuts.chars().nth(2) == Some('1');
         let mcu_heartbeat_tick = cuts.chars().nth(3) == Some('1');
 
-        let puck_thickness_ticks = Self::parse_hex_u16("HZ[8] puck_thickness_ticks", parts[8])?;
+        let puck_thickness_ticks = Self::parse_hex_u16("HZ puck_thickness_ticks", parts[i_puck])?;
         let flow_rate_ml_s = if delta_t_sec > 0.0 {
             (flowmeter_pulses as f32) / (DIGIMESA_PULSES_PER_ML * delta_t_sec)
         } else {
@@ -911,6 +934,8 @@ pub struct JuraClient<T: Transport> {
     inter_byte_delay: Duration,
     timeout: Duration,
     obfuscate_4byte: bool,
+    /// 4:1 carrier base byte; `None` = auto-negotiate (0xDB, then 0x5B) on first command.
+    carrier: Option<u8>,
 }
 
 impl<T: Transport> JuraClient<T> {
@@ -921,7 +946,19 @@ impl<T: Transport> JuraClient<T> {
             inter_byte_delay: Duration::from_millis(8),
             timeout: Duration::from_millis(1500),
             obfuscate_4byte: true,
+            carrier: None,
         }
+    }
+
+    /// Pins the 4:1 carrier base byte (e.g. `jura_codec::CARRIER_5B` for EF566M).
+    pub fn with_carrier(mut self, carrier: u8) -> Self {
+        self.carrier = Some(jura_codec::normalize_carrier(carrier));
+        self
+    }
+
+    /// Carrier in use, if pinned or already negotiated.
+    pub fn carrier(&self) -> Option<u8> {
+        self.carrier
     }
 
     pub fn with_addressing_mode(mut self, mode: AddressingMode) -> Self {
@@ -977,19 +1014,50 @@ impl<T: Transport> JuraClient<T> {
 
     /// Transmits a formatted command, paces wire transmission, reads response until newline,
     /// strips optical echoes, and parses the returned frame into `JuraResponse`.
+    ///
+    /// When the carrier is not yet known, each candidate in `CARRIER_PROBE_ORDER` is tried
+    /// and the first one that gets a reply is kept for the rest of the session.
     pub async fn send_command(&mut self, cmd: &JuraCommand) -> HalResult<JuraResponse> {
+        if !self.obfuscate_4byte || self.carrier.is_some() {
+            let carrier = self.carrier.unwrap_or(jura_codec::CARRIER_DB);
+            return self.send_command_with_carrier(cmd, carrier).await;
+        }
+        let mut last_err = None;
+        for (idx, &carrier) in jura_codec::CARRIER_PROBE_ORDER.iter().enumerate() {
+            if idx > 0 {
+                // Let the MCU discard the rejected frame before retrying.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            match self.send_command_with_carrier(cmd, carrier).await {
+                Ok(resp) => {
+                    self.carrier = Some(carrier);
+                    return Ok(resp);
+                }
+                Err(e @ HalError::Timeout(_)) => last_err = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last_err.unwrap_or(HalError::Timeout(self.timeout)))
+    }
+
+    async fn send_command_with_carrier(
+        &mut self,
+        cmd: &JuraCommand,
+        carrier: u8,
+    ) -> HalResult<JuraResponse> {
         let formatted = JuraProtocol::format_command(cmd)
             .map_err(|e| HalError::HardwareFault(e.to_string()))?;
 
-        let wire = if self.obfuscate_4byte {
-            JuraProtocol::encode_wire_frame(&formatted)
+        if self.obfuscate_4byte {
+            let wire = JuraProtocol::encode_wire_frame_with_carrier(&formatted, carrier);
+            jura_codec::write_paced_groups(&mut self.transport, &wire, self.inter_byte_delay)
+                .await?;
         } else {
-            formatted.as_bytes().to_vec()
-        };
-
-        self.transport
-            .write_raw(&wire, Some(self.inter_byte_delay))
-            .await?;
+            let wire = formatted.as_bytes().to_vec();
+            self.transport
+                .write_raw(&wire, Some(self.inter_byte_delay))
+                .await?;
+        }
 
         let start = std::time::Instant::now();
         const MAX_FRAME_BYTES: usize = 16384;
@@ -1230,6 +1298,111 @@ mod tests {
         assert_eq!(frame.steam_temp_c, None);
         assert!(frame.mcu_heartbeat_tick);
         assert!(!frame.drip_tray_missing);
+    }
+
+    #[test]
+    fn test_hz_extended_dual_thermoblock_layout_ef566m() {
+        // Captured on GIGA 6, EF566M V01.14 (cold machine).
+        let raw = "hz:00101010000100,028A,00EE,0000,0000,00C5,00C7,3,7,0000,100100,12";
+        let frame = JuraProtocol::parse_hz_response(raw, 1.0).expect("valid HZ frame");
+        assert_eq!(frame.coffee_temp_c, 19.7);
+        assert_eq!(frame.steam_temp_c, Some(19.9));
+        assert_eq!(frame.rotary_pos, 3);
+        assert_eq!(frame.bu_upper_encoder, 0x028A);
+        assert_eq!(frame.bu_current_encoder, 0x00EE);
+        // Switch bits are unverified on this layout: no alarms derived.
+        assert!(!frame.drip_tray_missing);
+        assert!(!frame.water_tank_empty);
+        assert!(!frame.grounds_full);
+    }
+
+    /// Mock UART that, like the EF566M, ignores 0xDB-carrier frames and only answers
+    /// when the carrier's bit 7 is clear. Records every write call's length.
+    struct Ef566mLikeUart {
+        rx_wire: Vec<u8>,
+        pending_reply: Vec<u8>,
+        write_sizes: Vec<usize>,
+    }
+
+    impl Transport for Ef566mLikeUart {
+        fn write_raw<'a>(
+            &'a mut self,
+            payload: &'a [u8],
+            _d: Option<Duration>,
+        ) -> spectra_hal::BoxFuture<'a, HalResult<()>> {
+            Box::pin(async move {
+                self.write_sizes.push(payload.len());
+                self.rx_wire.extend_from_slice(payload);
+                let (decoded, _) = JuraProtocol::decode_wire_bytes(&self.rx_wire);
+                if decoded.ends_with(b"\r\n") {
+                    let bit7_clear = self.rx_wire.iter().all(|b| b & 0x80 == 0);
+                    if bit7_clear && decoded == b"TY:\r\n" {
+                        self.pending_reply = JuraProtocol::encode_wire_bytes_with_carrier(
+                            b"ty:EF566M V01.14\r\n",
+                            jura_codec::CARRIER_5B,
+                        );
+                    }
+                    self.rx_wire.clear();
+                }
+                Ok(())
+            })
+        }
+
+        fn read_raw<'a>(
+            &'a mut self,
+            buf: &'a mut [u8],
+            timeout: Duration,
+        ) -> spectra_hal::BoxFuture<'a, HalResult<usize>> {
+            Box::pin(async move {
+                if self.pending_reply.is_empty() {
+                    return Err(HalError::Timeout(timeout));
+                }
+                let n = buf.len().min(self.pending_reply.len());
+                buf[..n].copy_from_slice(&self.pending_reply[..n]);
+                self.pending_reply.drain(..n);
+                Ok(n)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn test_client_negotiates_5b_carrier_and_paces_per_character() {
+        let uart = Ef566mLikeUart {
+            rx_wire: vec![],
+            pending_reply: vec![],
+            write_sizes: vec![],
+        };
+        let mut client = JuraClient::new(uart)
+            .with_inter_byte_delay(Duration::from_millis(1))
+            .with_timeout(Duration::from_millis(50));
+        assert_eq!(client.carrier(), None);
+        let resp = client
+            .send_command(&JuraCommand::RawSafe("TY:".into()))
+            .await
+            .unwrap();
+        assert!(matches!(resp, JuraResponse::Firmware(ref s) if s == "EF566M V01.14"));
+        assert_eq!(client.carrier(), Some(jura_codec::CARRIER_5B));
+        // Every write is exactly one encoded character (4 wire bytes).
+        assert!(client.transport().write_sizes.iter().all(|&n| n == 4));
+    }
+
+    #[tokio::test]
+    async fn test_client_with_pinned_5b_carrier_answers_first_try() {
+        let uart = Ef566mLikeUart {
+            rx_wire: vec![],
+            pending_reply: vec![],
+            write_sizes: vec![],
+        };
+        let mut client = JuraClient::new(uart)
+            .with_carrier(jura_codec::CARRIER_5B)
+            .with_inter_byte_delay(Duration::from_millis(1))
+            .with_timeout(Duration::from_millis(50));
+        client
+            .send_command(&JuraCommand::RawSafe("TY:".into()))
+            .await
+            .unwrap();
+        // 5 characters ("TY:\r\n"), sent once: no wasted 0xDB attempt.
+        assert_eq!(client.transport().write_sizes.len(), 5);
     }
 
     #[test]

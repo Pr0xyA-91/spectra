@@ -23,6 +23,43 @@ from spectra_stats.decoders import (
 _last_flowmeter_samples: Dict[str, Tuple[int, float, float]] = {}
 _last_bu_samples: Dict[str, Tuple[int, float, int]] = {}
 
+
+_HZ_CLASSIC_COLUMNS = {
+    "bu_upper": 1, "bu_pos": 2, "flow": 3, "heater": 4, "steam": 5,
+    "rotary": 6, "switches": 7, "matrix": 8, "tail": 9,
+}
+# Dual-thermoblock 12-column layout observed on EF566M V01.14 (GIGA 6), e.g.
+#   hz:00101010000100,028A,00EE,0000,0000,00C5,00C7,3,7,0000,100100,12
+# Extra columns at [4] (always 0000 so far) and [8] (meaning unknown); TB1/TB2 at [5]/[6].
+# A 6-bit field sits at [10]; the only capture reads 100100, which under classic
+# semantics would mean "drip tray removed" and there's no evidence the tray was out.
+# Its bit meanings are therefore NOT assumed: tray / tank / grounds alarms are not derived from
+# HZ: on this layout until verified (pull the tray and re-capture to confirm).
+# Columns [4], [8], [10], [11] are left uninterpreted.
+_HZ_EXTENDED_DUAL_TB_COLUMNS = {
+    "bu_upper": 1, "bu_pos": 2, "flow": 3, "heater": 5, "steam": 6,
+    "rotary": 7, "switches": None, "matrix": 9, "tail": None,
+}
+
+
+def _is_hz_bitfield(field: str) -> bool:
+    return len(field) == 6 and set(field) <= {"0", "1"}
+
+
+def hz_column_map(parts: List[str]) -> Dict[str, Optional[int]]:
+    """Return the column index for each HZ: field, detecting the frame layout.
+
+    Classic frames have 10 columns with the 6-bit switch field at [7]. EF566M-style
+    frames have >= 12 columns with the switch field at [10]. Detection keys on where
+    the bitfield sits rather than only on the column count, so an unknown 12-column
+    frame that keeps classic positions still parses the classic way.
+    """
+    if len(parts) >= 12 and not _is_hz_bitfield(parts[7]) and _is_hz_bitfield(parts[10]):
+        # NB: detection uses the bitfield position; interpretation does not (see above).
+        return dict(_HZ_EXTENDED_DUAL_TB_COLUMNS)
+    return dict(_HZ_CLASSIC_COLUMNS)
+
+
 def query_live_sensors(
     port_name: str,
     baudrate: int = 9600,
@@ -154,68 +191,55 @@ def query_live_sensors(
                     hz_beans_charged = (parts[0][3] == "1")
                     heater_ready_flag = (parts[0][5] == "1")
                     mv_init_ok = (parts[0][6] == "1")
-                if len(parts) > 1:
+                cols = hz_column_map(parts)
+
+                def _hex_col(idx: Optional[int]) -> int:
+                    if idx is None or idx >= len(parts):
+                        return 0
                     try:
-                        bu_encoder_upper_raw = int(parts[1], 16)
+                        return int(parts[idx], 16)
                     except ValueError:
-                        bu_encoder_upper_raw = 0
-                if len(parts) > 2:
+                        return 0
+
+                def _col(idx: Optional[int]) -> str:
+                    if idx is None or idx >= len(parts):
+                        return ""
+                    return parts[idx]
+
+                bu_encoder_upper_raw = _hex_col(cols["bu_upper"])
+                bu_encoder_pos_raw = _hex_col(cols["bu_pos"])
+                flow_pulses_raw = _hex_col(cols["flow"])
+                heater_ntc_raw = _hex_col(cols["heater"])
+                steam_ntc_raw = _hex_col(cols["steam"])
+                if _col(cols["rotary"]):
+                    rotary_pos = _col(cols["rotary"])
+                switches = _col(cols["switches"])
+                tail = _col(cols["tail"])
+                if len(switches) >= 6:
+                    aux_inputs_bits = switches[4:6]
+                matrix = _col(cols["matrix"])
+                if matrix:
+                    button_matrix_hex = matrix
                     try:
-                        bu_encoder_pos_raw = int(parts[2], 16)
-                    except ValueError:
-                        bu_encoder_pos_raw = 0
-                if len(parts) > 3:
-                    try:
-                        flow_pulses_raw = int(parts[3], 16)
-                    except ValueError:
-                        flow_pulses_raw = 0
-                if len(parts) > 4:
-                    try:
-                        heater_ntc_raw = int(parts[4], 16)
-                    except ValueError:
-                        heater_ntc_raw = 0
-                if len(parts) > 5:
-                    try:
-                        steam_ntc_raw = int(parts[5], 16)
-                    except ValueError:
-                        steam_ntc_raw = 0
-                if len(parts) > 6:
-                    rotary_pos = parts[6]
-                if len(parts) > 7 and len(parts[7]) >= 6:
-                    aux_inputs_bits = parts[7][4:6]
-                if len(parts) > 8 and parts[8]:
-                    button_matrix_hex = parts[8]
-                    try:
-                        cake_thickness_ticks = int(parts[8], 16)
+                        cake_thickness_ticks = int(matrix, 16)
                     except ValueError:
                         cake_thickness_ticks = 0
 
-                # Physical Microswitches & Cuts:
-                # In Jura telemetry, parts[7] and parts[9] convey live microswitch cuts:
-                # - Drip Tray / Drawer:
-                #   parts[7][0] is '1' when missing/removed, '0' when inserted.
-                #   parts[9][0] is '1' when missing/removed, '0' when inserted.
-                tray_missing = False
-                if len(parts) > 7 and len(parts[7]) > 0 and parts[7][0] == "1":
-                    tray_missing = True
-                if len(parts) > 9 and len(parts[9]) > 0 and parts[9][0] == "1":
-                    tray_missing = True
+                # Physical Microswitches & Cuts (classic layout: switches = parts[7], tail = parts[9]):
+                # - Drip Tray / Drawer: switches[0] / tail[0] is '1' when missing/removed.
+                # - Water Tank Float:   switches[2] / tail[1] is '1' when tank missing/empty.
+                # - Grounds Container:  switches[1] is '1' when full.
+                # On the extended dual-thermoblock layout these bits are unverified, so
+                # cols["switches"] / cols["tail"] are None and no alarm is derived.
+                tray_missing = (len(switches) > 0 and switches[0] == "1") or \
+                               (len(tail) > 0 and tail[0] == "1")
                 tray_ok = not tray_missing
 
-                # - Water Tank Float Sensor:
-                #   parts[7][2] is '1' when tank missing/float dropped, '0' when OK.
-                #   parts[9][1] is '1' when tank empty/missing, '0' when OK.
-                water_low = False
-                if len(parts) > 7 and len(parts[7]) > 2 and parts[7][2] == "1":
-                    water_low = True
-                if len(parts) > 9 and len(parts[9]) > 1 and parts[9][1] == "1":
-                    water_low = True
+                water_low = (len(switches) > 2 and switches[2] == "1") or \
+                            (len(tail) > 1 and tail[1] == "1")
                 water_ok = not water_low
 
-                # - Grounds Container Alarm:
-                grounds_full = False
-                if len(parts) > 7 and len(parts[7]) > 1 and parts[7][1] == "1":
-                    grounds_full = True
+                grounds_full = len(switches) > 1 and switches[1] == "1"
 
             # Calculate Live Water Flow Rate (ml/s) from Flowmeter Pulse Deltas
             # Calibration constant: 2.366 pulses per ml for DigiMesa turbine (~422 pulses / dl)
@@ -889,7 +913,7 @@ def query_live_sensors(
                 elif tf_resp:
                     setattr(conn, "_is_smart_connect", True)
             else:
-                wire_tx = jp.encode_wire(jp.build_encrypted_frame("@TF:\r\n", 0x42))
+                wire_tx = jp.encode_wire(jp.build_encrypted_frame("@TF:\r\n", 0x42), getattr(conn, "wire_carrier", None))
                 conn.write(wire_tx)
                 raw_rx = conn.read(512, timeout_sec=1.0)
                 tf_resp = None

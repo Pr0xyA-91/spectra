@@ -277,6 +277,8 @@ pub struct JuraSession {
     inter_byte_delay: Duration,
     timeout: Duration,
     telemetry_log: VecDeque<String>,
+    /// 4:1 carrier base byte (0xDB default; 0x5B for EF566M / GIGA 6).
+    wire_carrier: u8,
 }
 
 impl JuraSession {
@@ -293,6 +295,7 @@ impl JuraSession {
             inter_byte_delay,
             timeout,
             telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
+            wire_carrier: jura_codec::CARRIER_DB,
         })
     }
 
@@ -393,17 +396,21 @@ impl JuraSession {
         };
 
         let obfuscate = obfuscate_4byte.unwrap_or(true);
-        let wire = if obfuscate {
-            JuraProtocol::encode_wire_frame(&full_cmd)
+        let write_res = if obfuscate {
+            let wire = JuraProtocol::encode_wire_frame_with_carrier(&full_cmd, self.wire_carrier);
+            self.runtime.block_on(jura_codec::write_paced_groups(
+                &mut self.transport,
+                &wire,
+                self.inter_byte_delay,
+            ))
         } else {
-            full_cmd.as_bytes().to_vec()
+            let wire = full_cmd.as_bytes().to_vec();
+            self.runtime
+                .block_on(self.transport.write_raw(&wire, Some(self.inter_byte_delay)))
         };
-
-        self.runtime
-            .block_on(self.transport.write_raw(&wire, Some(self.inter_byte_delay)))
-            .map_err(|e| {
-                pyo3::exceptions::PyIOError::new_err(format!("Transport write failure: {e}"))
-            })?;
+        write_res.map_err(|e| {
+            pyo3::exceptions::PyIOError::new_err(format!("Transport write failure: {e}"))
+        })?;
 
         let rx = read_ascii_response(self.runtime, &mut self.transport, self.timeout, obfuscate)?;
         self.push_log(format!("TX: {} -> RX: {}", full_cmd.trim(), rx));
@@ -527,6 +534,17 @@ impl JuraSession {
 
 #[pymethods]
 impl JuraSession {
+    /// Sets the 4:1 carrier base byte used for encoded commands (e.g. 0x5B for EF566M).
+    pub fn set_wire_carrier(&mut self, carrier: u8) {
+        self.wire_carrier = jura_codec::normalize_carrier(carrier);
+    }
+
+    /// Returns the 4:1 carrier base byte currently in use.
+    #[getter]
+    pub fn wire_carrier(&self) -> u8 {
+        self.wire_carrier
+    }
+
     /// Opens a native physical UART connection (e.g. `"/dev/ttyUSB0"`).
     #[staticmethod]
     #[pyo3(signature = (port, baud_rate = None, inter_byte_delay_ms = None, timeout_ms = None))]
@@ -561,6 +579,7 @@ impl JuraSession {
                 inter_byte_delay: delay,
                 timeout,
                 telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
+                wire_carrier: jura_codec::CARRIER_DB,
             })
         }
         #[cfg(not(feature = "serial"))]
@@ -610,6 +629,7 @@ impl JuraSession {
             inter_byte_delay: Duration::from_millis(8),
             timeout,
             telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
+            wire_carrier: jura_codec::CARRIER_DB,
         })
     }
 
@@ -656,6 +676,7 @@ impl JuraSession {
                 inter_byte_delay: Duration::from_millis(8),
                 timeout,
                 telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
+                wire_carrier: jura_codec::CARRIER_DB,
             })
         }
     }
@@ -713,6 +734,7 @@ impl JuraSession {
                 inter_byte_delay: delay,
                 timeout,
                 telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
+                wire_carrier: jura_codec::CARRIER_DB,
             })
         }
     }
@@ -1014,6 +1036,19 @@ pub fn encode_jura_wire_bytes(py: Python<'_>, data: &[u8]) -> Py<PyBytes> {
     PyBytes::new(py, &encoded).unbind()
 }
 
+/// Encodes raw bytes into Jura 4:1 UART carrier bytes using `carrier` as the base byte
+/// (0xDB classic, 0x5B for EF566M / GIGA 6).
+#[pyfunction]
+#[pyo3(signature = (data, carrier))]
+pub fn encode_jura_wire_bytes_with_carrier(
+    py: Python<'_>,
+    data: &[u8],
+    carrier: u8,
+) -> Py<PyBytes> {
+    let encoded = JuraProtocol::encode_wire_bytes_with_carrier(data, carrier);
+    PyBytes::new(py, &encoded).unbind()
+}
+
 /// Decodes Jura 4:1 carrier bytes into `(decoded_bytes, remaining_raw_bytes)`.
 #[pyfunction]
 #[pyo3(signature = (raw))]
@@ -1086,6 +1121,7 @@ fn spectra_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(encode_jura_ascii, m)?)?;
     m.add_function(wrap_pyfunction!(decode_jura_wire, m)?)?;
     m.add_function(wrap_pyfunction!(encode_jura_wire_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_jura_wire_bytes_with_carrier, m)?)?;
     m.add_function(wrap_pyfunction!(decode_jura_wire_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(decode_jura_temperature_word, m)?)?;
     m.add_function(wrap_pyfunction!(decode_jura_date_word, m)?)?;
