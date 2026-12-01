@@ -13,6 +13,7 @@ from unittest import mock
 import jura_protocol as jp
 import serial_io
 import stats_collector as sc
+from spectra_stats import live_sensors
 from spectra_stats.live_sensors import hz_column_map
 
 # Verified on a GIGA 6 (EF566M V01.14): "TY:\r\n" encoded with carrier 0x5B.
@@ -182,7 +183,12 @@ class TestHzLayout(unittest.TestCase):
             return orig(cmd, timeout=timeout)
 
         conn.query_ascii = fake_query
-        res = sc.query_live_sensors("mock", conn=conn)
+        # Own port key + cleanup: live_sensors keeps per-port brew-unit / flowmeter samples
+        # for motion detection, which would otherwise leak into other tests using "mock".
+        port_key = "mock-ef566m-giga6"
+        self.addCleanup(live_sensors._last_bu_samples.pop, port_key, None)
+        self.addCleanup(live_sensors._last_flowmeter_samples.pop, port_key, None)
+        res = sc.query_live_sensors(port_key, conn=conn)
         tel = res["telemetry"]
         self.assertEqual(tel["heater_coffee_c"], 19.7)
         self.assertEqual(tel["heater_steam_c"], 19.9)
