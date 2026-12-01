@@ -28,9 +28,10 @@ class TestWireCarrier(unittest.TestCase):
     def test_5b_carrier_matches_hardware_capture(self):
         self.assertEqual(jp.encode_wire(b"TY:\r\n", jp.WIRE_CARRIER_5B), EF566M_TY_WIRE)
 
-    def test_default_carrier_is_unchanged_0xdb(self):
+    def test_default_carrier_is_0x5b(self):
         enc = jp.encode_wire(b"TY:\r\n")
-        self.assertTrue(all(b & ~0x24 == 0xDB for b in enc))
+        self.assertTrue(all(b & ~0x24 == 0x5B for b in enc))
+        self.assertEqual(enc, EF566M_TY_WIRE)
 
     def test_decode_is_carrier_independent(self):
         for carrier in (jp.WIRE_CARRIER_DB, jp.WIRE_CARRIER_5B):
@@ -49,7 +50,7 @@ class TestWireCarrier(unittest.TestCase):
     def test_normalize_carrier_clears_payload_bits(self):
         self.assertEqual(jp.normalize_wire_carrier(0xFF), 0xDB)
         self.assertEqual(jp.normalize_wire_carrier("0x5B"), 0x5B)
-        self.assertEqual(jp.normalize_wire_carrier(None), 0xDB)
+        self.assertEqual(jp.normalize_wire_carrier(None), 0x5B)
 
 
 class FakeEf566mSerial:

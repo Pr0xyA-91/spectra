@@ -77,13 +77,14 @@ pub mod jura_codec {
     use super::{HalResult, Transport};
     use std::time::Duration;
 
-    /// Classic carrier base byte (bit 7 set). Accepted by most models.
+    /// Carrier base byte with bit 7 set (fallback for any legacy adapter/board).
     pub const CARRIER_DB: u8 = 0b1101_1011;
-    /// Carrier base byte with bit 7 clear. Required by EF566M (GIGA 6), which
-    /// silently drops 0xDB groups.
+    /// Canonical Jura 4:1 carrier base byte (bit 7 clear). Required by strict RL78
+    /// boards like EF566M (GIGA 6), which silently drop 0xDB groups, and accepted by
+    /// classic Jura boards (which ignore bit 7 on RX).
     pub const CARRIER_5B: u8 = 0b0101_1011;
-    /// Order in which carriers are tried when auto-negotiating.
-    pub const CARRIER_PROBE_ORDER: [u8; 2] = [CARRIER_DB, CARRIER_5B];
+    /// Order in which carriers are tried when auto-negotiating (0x5B first, 0xDB fallback).
+    pub const CARRIER_PROBE_ORDER: [u8; 2] = [CARRIER_5B, CARRIER_DB];
     /// Wire bytes per encoded character.
     pub const GROUP_SIZE: usize = 4;
 
@@ -94,9 +95,9 @@ pub mod jura_codec {
         carrier & !PAYLOAD_BITS
     }
 
-    /// Encodes 1 ASCII byte into 4 UART wire bytes with the default 0xDB carrier.
+    /// Encodes 1 ASCII byte into 4 UART wire bytes with the canonical 0x5B carrier.
     pub fn encode_byte(byte: u8) -> [u8; 4] {
-        encode_byte_with_carrier(byte, CARRIER_DB)
+        encode_byte_with_carrier(byte, CARRIER_5B)
     }
 
     /// Encodes 1 ASCII byte into 4 UART wire bytes (2 payload bits per wire byte at bit 2 & bit 5).
@@ -153,7 +154,7 @@ mod tests {
         for b in [0x00u8, 0x26, b'T', b'Y', b':', b'\r', b'\n', 0xFF] {
             let enc = jura_codec::encode_byte(b);
             for &w in &enc {
-                assert_eq!(w & !((1 << 2) | (1 << 5)), 0b1101_1011);
+                assert_eq!(w & !((1 << 2) | (1 << 5)), jura_codec::CARRIER_5B);
             }
             let dec = jura_codec::decode_quad(&enc).unwrap();
             assert_eq!(dec, b);

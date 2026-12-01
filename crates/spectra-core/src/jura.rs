@@ -378,9 +378,9 @@ impl JuraProtocol {
         Self::encode_wire_bytes(ascii_cmd.as_bytes())
     }
 
-    /// Encodes raw payload bytes into 4:1 Jura wire carrier bytes (`4 * N` bytes), 0xDB carrier
+    /// Encodes raw payload bytes into 4:1 Jura wire carrier bytes (`4 * N` bytes), 0x5B carrier
     pub fn encode_wire_bytes(data: &[u8]) -> Vec<u8> {
-        Self::encode_wire_bytes_with_carrier(data, jura_codec::CARRIER_DB)
+        Self::encode_wire_bytes_with_carrier(data, jura_codec::CARRIER_5B)
     }
 
     /// Encodes a full ASCII command string into 4:1 wire bytes using `carrier` (0xDB / 0x5B)
@@ -934,7 +934,7 @@ pub struct JuraClient<T: Transport> {
     inter_byte_delay: Duration,
     timeout: Duration,
     obfuscate_4byte: bool,
-    /// 4:1 carrier base byte; `None` = auto-negotiate (0xDB, then 0x5B) on first command.
+    /// 4:1 carrier base byte; `None` = auto-negotiate (0x5B, then 0xDB) on first command.
     carrier: Option<u8>,
 }
 
@@ -1019,7 +1019,7 @@ impl<T: Transport> JuraClient<T> {
     /// and the first one that gets a reply is kept for the rest of the session.
     pub async fn send_command(&mut self, cmd: &JuraCommand) -> HalResult<JuraResponse> {
         if !self.obfuscate_4byte || self.carrier.is_some() {
-            let carrier = self.carrier.unwrap_or(jura_codec::CARRIER_DB);
+            let carrier = self.carrier.unwrap_or(jura_codec::CARRIER_5B);
             return self.send_command_with_carrier(cmd, carrier).await;
         }
         let mut last_err = None;

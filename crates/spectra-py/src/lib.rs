@@ -277,7 +277,7 @@ pub struct JuraSession {
     inter_byte_delay: Duration,
     timeout: Duration,
     telemetry_log: VecDeque<String>,
-    /// 4:1 carrier base byte (0xDB default; 0x5B for EF566M / GIGA 6).
+    /// 4:1 carrier base byte (0x5B default; 0xDB fallback).
     wire_carrier: u8,
 }
 
@@ -295,7 +295,7 @@ impl JuraSession {
             inter_byte_delay,
             timeout,
             telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
-            wire_carrier: jura_codec::CARRIER_DB,
+            wire_carrier: jura_codec::CARRIER_5B,
         })
     }
 
@@ -579,7 +579,7 @@ impl JuraSession {
                 inter_byte_delay: delay,
                 timeout,
                 telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
-                wire_carrier: jura_codec::CARRIER_DB,
+                wire_carrier: jura_codec::CARRIER_5B,
             })
         }
         #[cfg(not(feature = "serial"))]
@@ -629,7 +629,7 @@ impl JuraSession {
             inter_byte_delay: Duration::from_millis(8),
             timeout,
             telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
-            wire_carrier: jura_codec::CARRIER_DB,
+            wire_carrier: jura_codec::CARRIER_5B,
         })
     }
 
@@ -676,7 +676,7 @@ impl JuraSession {
                 inter_byte_delay: Duration::from_millis(8),
                 timeout,
                 telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
-                wire_carrier: jura_codec::CARRIER_DB,
+                wire_carrier: jura_codec::CARRIER_5B,
             })
         }
     }
@@ -734,7 +734,7 @@ impl JuraSession {
                 inter_byte_delay: delay,
                 timeout,
                 telemetry_log: VecDeque::with_capacity(MAX_TELEMETRY_LOG_ENTRIES),
-                wire_carrier: jura_codec::CARRIER_DB,
+                wire_carrier: jura_codec::CARRIER_5B,
             })
         }
     }

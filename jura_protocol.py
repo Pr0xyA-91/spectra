@@ -40,13 +40,14 @@ RESERVED_BYTES = {0x00, 0x0A, 0x0D, 0x1B, 0x26}
 # ============================================================================
 
 # Carrier base bytes. Bits 2 and 5 carry payload; all other bits come from the carrier.
-# Most models accept 0xDB. Some newer RL78-based boards (confirmed: EF566M / GIGA 6)
-# silently drop 0xDB groups and only answer when bit 7 of the carrier is clear (0x5B).
+# 0x5B (bit 7 clear) is the canonical Jura 4:1 carrier: required by strict RL78-based
+# boards (confirmed: EF566M / GIGA 6), which silently drop 0xDB groups, and accepted
+# by classic Jura boards (which ignore bit 7 on RX). 0xDB is kept as auto-fallback.
 WIRE_CARRIER_DB = 0xDB
 WIRE_CARRIER_5B = 0x5B
-DEFAULT_WIRE_CARRIER = WIRE_CARRIER_DB
-# Order tried during auto-negotiation when the carrier is not yet known.
-WIRE_CARRIER_PROBE_ORDER = (WIRE_CARRIER_DB, WIRE_CARRIER_5B)
+DEFAULT_WIRE_CARRIER = WIRE_CARRIER_5B
+# Order tried during auto-negotiation when the carrier is not yet known (0x5B first, 0xDB fallback).
+WIRE_CARRIER_PROBE_ORDER = (WIRE_CARRIER_5B, WIRE_CARRIER_DB)
 _PAYLOAD_BITS_MASK = (1 << 2) | (1 << 5)
 
 
