@@ -20,12 +20,13 @@ class TestRustCorePhase2(unittest.TestCase):
         self.assertEqual(decoded, payload)
         self.assertEqual(remainder, b"\xff\xee")
 
-        # Wrapper cross-codec parity (Rust 0x5B carrier and Python 0xDB carrier both decode identically)
+        # Wrapper cross-codec parity (both Rust and Python default to canonical 0x5B carrier)
+        self.assertTrue(all((b & ~0x24) == 0x5B for b in encoded))
         self.assertEqual(jura_protocol.encode_wire(payload), encoded)
         self.assertEqual(jura_protocol.decode_wire(encoded + b"\xff\xee"), (payload, b"\xff\xee"))
         with patch.object(jura_protocol, "HAS_RUST_CORE", False):
             py_encoded = jura_protocol.encode_wire(payload)
-            self.assertEqual(len(py_encoded), len(encoded))
+            self.assertEqual(py_encoded, encoded)
             self.assertEqual(spectra_py.decode_jura_wire_bytes(py_encoded), (payload, b""))
             self.assertEqual(jura_protocol.decode_wire(encoded + b"\xff\xee"), (payload, b"\xff\xee"))
 

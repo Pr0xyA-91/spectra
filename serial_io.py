@@ -230,6 +230,26 @@ def validate_lab_command(cmd: str) -> str:
     return upper
 
 
+# Wire pacing: Jura UARTs expect the 4 carrier bytes of one character back-to-back,
+# with a gap *between characters* (not between every wire byte).
+WIRE_GROUP_SIZE = 4
+WIRE_GROUP_DELAY = 0.008
+# First TY: probe needs headroom: 20 wire bytes + pacing + reply of ~80 wire bytes.
+WIRE_FIRST_PROBE_TIMEOUT = 1.5
+
+
+def _wire_carrier_from_env() -> Optional[int]:
+    """Optional override, e.g. SPECTRA_JURA_CARRIER=0x5B. Empty/'auto' = negotiate."""
+    raw = os.environ.get("SPECTRA_JURA_CARRIER", "").strip().lower()
+    if not raw or raw == "auto":
+        return None
+    try:
+        import jura_protocol as jp
+        return jp.normalize_wire_carrier(int(raw, 0))
+    except (ValueError, ImportError):
+        return None
+
+
 class JuraSerialConnection:
     """Universal serial transceiver interface for Jura diagnostics."""
 
@@ -249,6 +269,8 @@ class JuraSerialConnection:
         self.is_open = False
         self.wire_mode: Optional[str] = None
         self.encrypted_wire_mode: Optional[str] = None
+        # 4:1 wire carrier base byte (0xDB / 0x5B). None = auto-negotiate on first probe.
+        self.wire_carrier: Optional[int] = _wire_carrier_from_env()
         self._is_smart_connect: bool = "SMART CONNECT" in (port_name or "").upper()
         self.vendor: str = "jura"
 
@@ -565,8 +587,14 @@ class JuraSerialConnection:
             except Exception as e:
                 raise IOError(f"Failed to open {self.port_name} via pyserial: {e}")
 
-    def write(self, data: bytes, inter_byte_delay: float = 0.0) -> int:
-        """Write raw bytes to machine with optional inter-byte pacing and flushing."""
+    def write(self, data: bytes, inter_byte_delay: float = 0.0, group_size: int = 1) -> int:
+        """Write raw bytes with optional pacing and flushing.
+
+        With ``inter_byte_delay`` > 0, data is written in chunks of ``group_size``
+        bytes and the delay is inserted *between chunks*. Jura 4:1 wire traffic
+        uses group_size=4 so each encoded character goes out as one burst.
+        """
+        group_size = max(1, int(group_size or 1))
         if not self.is_open:
             raise IOError("Serial port is not open.")
 
@@ -598,12 +626,12 @@ class JuraSerialConnection:
 
         if self.fd is not None and HAS_TERMIOS:
             try:
-                if inter_byte_delay > 0.0 and len(data) > 1:
+                if inter_byte_delay > 0.0 and len(data) > group_size:
                     written = 0
-                    for idx in range(len(data)):
-                        written += os.write(self.fd, data[idx:idx + 1])
+                    for idx in range(0, len(data), group_size):
+                        written += os.write(self.fd, data[idx:idx + group_size])
                         termios.tcdrain(self.fd)
-                        if idx + 1 < len(data):
+                        if idx + group_size < len(data):
                             time.sleep(inter_byte_delay)
                     return written
                 written = os.write(self.fd, data)
@@ -616,12 +644,12 @@ class JuraSerialConnection:
 
         if self.py_serial:
             try:
-                if inter_byte_delay > 0.0 and len(data) > 1:
+                if inter_byte_delay > 0.0 and len(data) > group_size:
                     written = 0
-                    for idx in range(len(data)):
-                        written += self.py_serial.write(data[idx:idx + 1])
+                    for idx in range(0, len(data), group_size):
+                        written += self.py_serial.write(data[idx:idx + group_size])
                         self.py_serial.flush()
-                        if idx + 1 < len(data):
+                        if idx + group_size < len(data):
                             time.sleep(inter_byte_delay)
                     return written
                 written = self.py_serial.write(data)
@@ -862,21 +890,30 @@ class JuraSerialConnection:
 
         return None
 
-    def _write_paced(self, data: bytes, inter_byte_delay: float = 0.008) -> int:
-        """Invoke write() with inter-byte pacing, falling back cleanly for mock overrides."""
+    def _write_paced(self, data: bytes, inter_byte_delay: float = WIRE_GROUP_DELAY,
+                     group_size: int = WIRE_GROUP_SIZE) -> int:
+        """Write 4:1 wire data one encoded character (4 bytes) at a time with a gap between
+        characters. Falls back cleanly for mock/legacy write() signatures."""
+        try:
+            return self.write(data, inter_byte_delay=inter_byte_delay, group_size=group_size)
+        except TypeError:
+            pass
         try:
             return self.write(data, inter_byte_delay=inter_byte_delay)
         except TypeError:
             return self.write(data)
 
-    def _query_wire_4to1_ascii(self, cmd_clean: str, timeout: float = 0.8) -> Optional[str]:
+    def _query_wire_4to1_ascii(self, cmd_clean: str, timeout: float = 0.8,
+                               carrier: Optional[int] = None) -> Optional[str]:
         """Send 4:1 wire-encoded ASCII command, strip optical loopback echo, and decode 4-byte aligned RX."""
         import jura_protocol as jp
 
+        if carrier is None:
+            carrier = getattr(self, "wire_carrier", None)
         self.drain_rx()
         tx_ascii = (cmd_clean + "\r\n").encode("ascii")
-        wire_tx = jp.encode_wire(tx_ascii)
-        self._write_paced(wire_tx, inter_byte_delay=0.008)
+        wire_tx = jp.encode_wire(tx_ascii, carrier)
+        self._write_paced(wire_tx)
 
         rx_wire = bytearray()
         decoded_buf = bytearray()
@@ -927,18 +964,39 @@ class JuraSerialConnection:
         if wire_mode == "raw_ascii":
             return self._query_raw_ascii(cmd_clean, timeout=timeout)
 
-        # First probe (wire_mode is None): try raw ASCII first, then 4:1 wire-encoded ASCII for Jura/auto
+        # First probe (wire_mode is None).
+        # For Jura/auto, try 4:1 wire encoding FIRST: sending unencoded ASCII to a 4:1 UART
+        # leaves garbage in its receive state and makes the following wire probe fail
+        # (observed on EF566M). Each carrier is tried in turn; raw ASCII (USB service
+        # interface boxes that do the 4:1 conversion themselves) is tried last.
+        if getattr(self, "vendor", "jura") in ("jura", "auto", None):
+            ans_wire = self._negotiate_wire_4to1_ascii(cmd_clean, timeout=timeout)
+            if ans_wire is not None:
+                return ans_wire
+
         ans = self._query_raw_ascii(cmd_clean, timeout=timeout)
         if ans is not None:
             self.wire_mode = "raw_ascii"
             return ans
 
-        if getattr(self, "vendor", "jura") in ("jura", "auto", None):
-            ans_wire = self._query_wire_4to1_ascii(cmd_clean, timeout=min(timeout, 0.8))
+        return None
+
+    def _negotiate_wire_4to1_ascii(self, cmd_clean: str, timeout: float = 1.0) -> Optional[str]:
+        """Try 4:1 wire ASCII with each candidate carrier; lock in the first that answers."""
+        import jura_protocol as jp
+
+        known = getattr(self, "wire_carrier", None)
+        candidates = [known] if known is not None else list(jp.WIRE_CARRIER_PROBE_ORDER)
+        probe_timeout = max(timeout, WIRE_FIRST_PROBE_TIMEOUT)
+        for idx, carrier in enumerate(candidates):
+            if idx > 0:
+                # Let the MCU discard a partially received / rejected frame before retrying.
+                time.sleep(0.1)
+            ans_wire = self._query_wire_4to1_ascii(cmd_clean, timeout=probe_timeout, carrier=carrier)
             if ans_wire and ":" in ans_wire:
                 self.wire_mode = "wire_4to1_ascii"
+                self.wire_carrier = carrier
                 return ans_wire
-
         return None
 
     @staticmethod
@@ -1012,10 +1070,11 @@ class JuraSerialConnection:
 
         cmd_clean = cmd_str.strip()
         cmd_line = f"{cmd_clean}\r\n"
-        wire_tx = jp.encode_wire(jp.build_encrypted_frame(cmd_line, key))
+        wire_tx = jp.encode_wire(jp.build_encrypted_frame(cmd_line, key),
+                                 getattr(self, "wire_carrier", None))
 
         self.drain_rx()
-        self._write_paced(wire_tx, inter_byte_delay=0.008)
+        self._write_paced(wire_tx)
 
         rx_wire = bytearray()
         start = time.time()

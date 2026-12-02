@@ -378,7 +378,7 @@ class JuraStatsSession:
             self.log(f"TIMEOUT waiting for reply to {cmd_plain.strip()}")
             return None
 
-        wire_tx = jp.encode_wire(jp.build_encrypted_frame(cmd_plain, key))
+        wire_tx = jp.encode_wire(jp.build_encrypted_frame(cmd_plain, key), getattr(self.conn, "wire_carrier", None))
         self.conn.write(wire_tx)
 
         start = time.time()

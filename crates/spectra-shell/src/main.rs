@@ -467,48 +467,135 @@ fn resolve_app_root(explicit: Option<&Path>, exe_dir: Option<&Path>, cwd: Option
         })
 }
 
+/// Python runtime locations relative to an install directory, in preference order, with
+/// whether each is an embeddable distribution (which needs PYTHONPATH / PYTHONNOUSERSITE).
+/// Mirrors the lookup in the Windows launcher (`src_launcher/launcher.c`, `find_python`),
+/// which also checks a `python\` subfolder, so the shell finds the same runtime the
+/// launcher found.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const WINDOWS_PYTHON_LAYOUT: &[(&str, bool)] = &[
+    ("pythonw.exe", true),
+    ("pyembed/pythonw.exe", true),
+    ("python/pythonw.exe", false),
+    ("python.exe", true),
+    ("pyembed/python.exe", true),
+    ("python/python.exe", false),
+    ("venv/Scripts/pythonw.exe", false),
+];
+
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+const UNIX_PYTHON_LAYOUT: &[(&str, bool)] = &[
+    ("venv/bin/python3", false),
+    (".venv/bin/python3", false),
+    ("venv/bin/python", false),
+];
+
+/// Explicit interpreter override. The launcher (or a user) can set SPECTRA_PYTHON to the
+/// runtime it already resolved; it wins over every search below.
+const PYTHON_OVERRIDE_ENV: &str = "SPECTRA_PYTHON";
+
+/// An interpreter whose directory holds a `._pth` file is an embeddable distribution.
+fn is_embeddable_python(python_bin: &Path) -> bool {
+    python_bin
+        .parent()
+        .and_then(|dir| fs::read_dir(dir).ok())
+        .map(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|ext| ext == "_pth"))
+        })
+        .unwrap_or(false)
+}
+
+/// Search `bases` (deduplicated, in order) for the first interpreter in `layout`.
+fn find_python_in(bases: &[PathBuf], layout: &[(&str, bool)]) -> Option<(PathBuf, bool)> {
+    let mut seen: Vec<&PathBuf> = Vec::new();
+    for base in bases {
+        if seen.contains(&base) {
+            continue;
+        }
+        seen.push(base);
+        for (rel, embedded) in layout {
+            let cand = rel
+                .split('/')
+                .fold(base.clone(), |acc, part| acc.join(part));
+            if cand.is_file() {
+                return Some((cand, *embedded));
+            }
+        }
+    }
+    None
+}
+
+/// Directories searched for a Python runtime: the app root, the shell executable's own
+/// directory, and each one's parent.
+fn python_search_bases(app_root: &Path, exe_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut bases = vec![app_root.to_path_buf()];
+    if let Some(dir) = exe_dir {
+        bases.push(dir.to_path_buf());
+    }
+    if let Some(parent) = app_root.parent() {
+        bases.push(parent.to_path_buf());
+    }
+    if let Some(parent) = exe_dir.and_then(Path::parent) {
+        bases.push(parent.to_path_buf());
+    }
+    bases
+}
+
+fn resolve_python_with(
+    app_root: &Path,
+    exe_dir: Option<&Path>,
+    override_path: Option<PathBuf>,
+    layout: &[(&str, bool)],
+    path_fallback: &str,
+) -> (PathBuf, bool) {
+    if let Some(p) = override_path.filter(|p| p.is_file()) {
+        let embedded = is_embeddable_python(&p);
+        return (p, embedded);
+    }
+    let bases = python_search_bases(app_root, exe_dir);
+    find_python_in(&bases, layout).unwrap_or_else(|| (PathBuf::from(path_fallback), false))
+}
+
 fn resolve_python_executable(app_root: &Path) -> (PathBuf, bool) {
+    let exe_path = env::current_exe().ok();
+    let exe_dir = exe_path.as_deref().and_then(Path::parent);
+    let override_path = env::var_os(PYTHON_OVERRIDE_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+
     #[cfg(target_os = "windows")]
     {
-        let mut bases = vec![app_root.to_path_buf()];
-        if let Some(parent) = app_root.parent() {
-            bases.push(parent.to_path_buf());
-        }
-        for base in &bases {
-            let flat_w = base.join("pythonw.exe");
-            if flat_w.is_file() {
-                return (flat_w, true);
-            }
-            let pyembed_w = base.join("pyembed").join("pythonw.exe");
-            if pyembed_w.is_file() {
-                return (pyembed_w, true);
-            }
-            let flat_cli = base.join("python.exe");
-            if flat_cli.is_file() {
-                return (flat_cli, true);
-            }
-            let pyembed_cli = base.join("pyembed").join("python.exe");
-            if pyembed_cli.is_file() {
-                return (pyembed_cli, true);
-            }
-            let venv_w = base.join("venv").join("Scripts").join("pythonw.exe");
-            if venv_w.is_file() {
-                return (venv_w, false);
-            }
-        }
-        (PathBuf::from("pythonw.exe"), false)
+        resolve_python_with(
+            app_root,
+            exe_dir,
+            override_path,
+            WINDOWS_PYTHON_LAYOUT,
+            "pythonw.exe",
+        )
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        for rel in ["venv/bin/python3", ".venv/bin/python3", "venv/bin/python"] {
-            let cand = app_root.join(rel);
-            if cand.is_file() {
-                return (cand, false);
-            }
-        }
-        (PathBuf::from("python3"), false)
+        resolve_python_with(
+            app_root,
+            exe_dir,
+            override_path,
+            UNIX_PYTHON_LAYOUT,
+            "python3",
+        )
     }
+}
+
+/// Appends a line to `%TEMP%/spectra_shell.log`. The shell is a GUI-subsystem binary on
+/// Windows, so stderr is invisible; this is where silent decisions get recorded.
+fn shell_log(msg: &str) {
+    let path = env::temp_dir().join("spectra_shell.log");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{msg}");
+    }
+    eprintln!("{msg}");
 }
 
 fn pick_free_port() -> Result<u16, String> {
@@ -528,6 +615,10 @@ fn spawn_python_backend(
     sidecar_nonce: &str,
 ) -> Result<Child, String> {
     let (python_bin, is_embedded) = resolve_python_executable(app_root);
+    shell_log(&format!(
+        "spectra-shell: launching sidecar with {} (embedded={is_embedded})",
+        python_bin.display()
+    ));
     let server_script = app_root.join("web_server.py");
     if !server_script.is_file() {
         return Err(format!("Missing web_server.py in {}", app_root.display()));
@@ -1031,6 +1122,12 @@ fn main() {
     } else if let Some(ref root) = app_root {
         let has_python_server = root.join("web_server.py").is_file();
         let use_pure_rust = cfg.pure_rust || !has_python_server;
+        if use_pure_rust && !cfg.pure_rust {
+            shell_log(&format!(
+                "spectra-shell: no web_server.py in {}; running in pure-Rust mode (no Python sidecar)",
+                root.display()
+            ));
+        }
         match tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .worker_threads(4)
@@ -1273,6 +1370,77 @@ mod tests {
         let found = resolve_app_root(None, Some(&exe_dir), None);
         assert_eq!(found.as_deref(), Some(app_dir.as_path()));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn python_lookup_matches_launcher_python_subfolder() {
+        let root = make_temp_dir("py_subfolder");
+        fs::create_dir_all(root.join("python")).unwrap();
+        fs::write(root.join("python").join("pythonw.exe"), "").unwrap();
+        let (bin, embedded) =
+            resolve_python_with(&root, None, None, WINDOWS_PYTHON_LAYOUT, "pythonw.exe");
+        assert_eq!(bin, root.join("python").join("pythonw.exe"));
+        assert!(!embedded);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn python_lookup_prefers_flat_bundled_runtime_and_checks_exe_dir() {
+        let root = make_temp_dir("py_flat");
+        let app = root.join("app");
+        let exe_dir = root.join("bin");
+        fs::create_dir_all(&app).unwrap();
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::write(exe_dir.join("pythonw.exe"), "").unwrap();
+        let (bin, embedded) = resolve_python_with(
+            &app,
+            Some(&exe_dir),
+            None,
+            WINDOWS_PYTHON_LAYOUT,
+            "pythonw.exe",
+        );
+        assert_eq!(bin, exe_dir.join("pythonw.exe"));
+        assert!(embedded);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn python_override_wins_and_detects_embeddable() {
+        let root = make_temp_dir("py_override");
+        let other = root.join("elsewhere");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(root.join("pythonw.exe"), "").unwrap();
+        fs::write(other.join("python.exe"), "").unwrap();
+        fs::write(other.join("python312._pth"), "python312.zip\n.\n").unwrap();
+        let (bin, embedded) = resolve_python_with(
+            &root,
+            None,
+            Some(other.join("python.exe")),
+            WINDOWS_PYTHON_LAYOUT,
+            "pythonw.exe",
+        );
+        assert_eq!(bin, other.join("python.exe"));
+        assert!(embedded);
+        // A non-existent override is ignored rather than breaking startup.
+        let (bin, _) = resolve_python_with(
+            &root,
+            None,
+            Some(root.join("missing.exe")),
+            WINDOWS_PYTHON_LAYOUT,
+            "pythonw.exe",
+        );
+        assert_eq!(bin, root.join("pythonw.exe"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn python_lookup_falls_back_to_path_name() {
+        let root = make_temp_dir("py_none");
+        let (bin, embedded) =
+            resolve_python_with(&root, None, None, WINDOWS_PYTHON_LAYOUT, "pythonw.exe");
+        assert_eq!(bin, PathBuf::from("pythonw.exe"));
+        assert!(!embedded);
         let _ = fs::remove_dir_all(&root);
     }
 
