@@ -15,8 +15,8 @@
 #include "win_safe.h"
 #include "zip_extract.h"
 
-#define SPECTRA_BUILD        "20261127.1905"
-#define SPECTRA_VERSION      "Build 20261127.1905"
+#define SPECTRA_BUILD        "20261202.0930"
+#define SPECTRA_VERSION      "Build 20261202.0930"
 #define SPECTRA_EDITION      "Windows Standalone Multi-Manufacturer"
 
 // ============================================================================
@@ -618,6 +618,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         si_shell.dwFlags = STARTF_USESHOWWINDOW;
         si_shell.wShowWindow = SW_SHOWNORMAL;
         ZeroMemory(&pi_shell, sizeof(pi_shell));
+
+        // Hand the shell the Python runtime resolved above so it launches the same
+        // interpreter for its web_server.py sidecar instead of searching again.
+        SetEnvironmentVariableW(L"SPECTRA_PYTHON", python_exe);
 
         if (CreateProcessW(shell_exe, shell_cmd_ptr, NULL, NULL, FALSE, 0, NULL, app_dir, &si_shell, &pi_shell)) {
             WaitForSingleObject(pi_shell.hProcess, INFINITE);
