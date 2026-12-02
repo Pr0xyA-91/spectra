@@ -2,7 +2,7 @@
 """
 Jura Communication & Protocol Engine
 Handles:
-- 4:1 UART physical line encoding & decoding (base 0xDB, data in bits 2 & 5)
+- 4:1 UART physical line encoding & decoding (base 0xDB or 0x5B, data in bits 2 & 5)
 - Encrypted '@'-protocol framing ('&' sync, escape, and recovered nibble cipher)
 - Full Smart Connect handshake (@T0 -> @t0, @T1 -> @t1, @T2 challenge -> @t2 response, @T3 model -> @t3)
 - Product beverage counter queries (@TR:32,00 .. @TR:32,0B)
@@ -39,25 +39,57 @@ RESERVED_BYTES = {0x00, 0x0A, 0x0D, 0x1B, 0x26}
 # 1. Physical 4:1 Line Encoding / Decoding
 # ============================================================================
 
-def encode_wire_byte(val: int) -> bytes:
+# Carrier base bytes. Bits 2 and 5 carry payload; all other bits come from the carrier.
+# 0x5B (bit 7 clear) is the canonical Jura 4:1 carrier: required by strict RL78-based
+# boards (confirmed: EF566M / GIGA 6), which silently drop 0xDB groups, and accepted
+# by classic Jura boards (which ignore bit 7 on RX). 0xDB is kept as auto-fallback.
+WIRE_CARRIER_DB = 0xDB
+WIRE_CARRIER_5B = 0x5B
+DEFAULT_WIRE_CARRIER = WIRE_CARRIER_5B
+# Order tried during auto-negotiation when the carrier is not yet known (0x5B first, 0xDB fallback).
+WIRE_CARRIER_PROBE_ORDER = (WIRE_CARRIER_5B, WIRE_CARRIER_DB)
+_PAYLOAD_BITS_MASK = (1 << 2) | (1 << 5)
+
+
+def normalize_wire_carrier(carrier: Optional[int]) -> int:
+    """Return a valid carrier base byte (payload bits 2 & 5 cleared)."""
+    if carrier is None:
+        return DEFAULT_WIRE_CARRIER
+    if isinstance(carrier, str):
+        carrier = int(carrier, 0)
+    return int(carrier) & 0xFF & ~_PAYLOAD_BITS_MASK
+
+
+def encode_wire_byte(val: int, carrier: Optional[int] = None) -> bytes:
     """Encode 1 payload byte into 4 UART carrier bytes."""
+    base = normalize_wire_carrier(carrier)
     out = bytearray(4)
     for i in range(4):
         b0 = (val >> (2 * i)) & 1
         b1 = (val >> (2 * i + 1)) & 1
-        out[i] = 0xDB | (b0 << 2) | (b1 << 5)
+        out[i] = base | (b0 << 2) | (b1 << 5)
     return bytes(out)
 
-def encode_wire(data: bytes) -> bytes:
-    """Encode a sequence of bytes into 4:1 UART wire format."""
-    if HAS_RUST_CORE and _rust_core is not None and hasattr(_rust_core, "encode_jura_wire_bytes"):
+
+def encode_wire(data: bytes, carrier: Optional[int] = None) -> bytes:
+    """Encode a sequence of bytes into 4:1 UART wire format.
+
+    ``carrier`` selects the base byte (default 0xDB). The native Rust encoder is
+    only used for the default carrier unless it exposes a carrier-aware entry
+    point, so a stale spectra_py build can never force 0xDB onto an 0x5B machine.
+    """
+    base = normalize_wire_carrier(carrier)
+    if HAS_RUST_CORE and _rust_core is not None:
         try:
-            return bytes(_rust_core.encode_jura_wire_bytes(data))
+            if hasattr(_rust_core, "encode_jura_wire_bytes_with_carrier"):
+                return bytes(_rust_core.encode_jura_wire_bytes_with_carrier(data, base))
+            if base == WIRE_CARRIER_DB and hasattr(_rust_core, "encode_jura_wire_bytes"):
+                return bytes(_rust_core.encode_jura_wire_bytes(data))
         except Exception:
             pass
     out = bytearray()
     for b in data:
-        out.extend(encode_wire_byte(b))
+        out.extend(encode_wire_byte(b, base))
     return bytes(out)
 
 def decode_wire(raw: bytes) -> Tuple[bytes, bytes]:
@@ -77,7 +109,7 @@ def decode_wire(raw: bytes) -> Tuple[bytes, bytes]:
         b = 0
         for i in range(4):
             r = raw[g * 4 + i]
-            # Valid Jura carrier bytes have bits 0, 1, 3, 4, 6 high (0x5B mask)
+            # Only bits 2 and 5 carry data; the carrier (0xDB / 0x5B) is ignored on RX.
             bit0 = (r >> 2) & 1
             bit1 = (r >> 5) & 1
             chunk = bit0 | (bit1 << 1)

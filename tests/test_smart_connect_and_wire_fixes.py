@@ -419,6 +419,63 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
         prof2 = profiles_db.find_profile("EF518M V02.20")
         self.assertFalse(any(a.get("bit") == 999 for a in prof2["alerts"]))
 
+    def test_0x5b_carrier_mask_4byte_chunk_pacing_and_4to1_first_probe(self):
+        """4:1 wire encoding uses 0x5B carrier (bit 7 = 0), paces per 4-byte group, and probes 4:1 before raw ASCII."""
+        payload = b"TY:\r\n"
+        with patch.object(jp, "HAS_RUST_CORE", False):
+            wire_py = jp.encode_wire(payload)
+        self.assertEqual(len(wire_py), len(payload) * 4)
+        for b in wire_py:
+            self.assertEqual(b & ~((1 << 2) | (1 << 5)), 0x5B)
+            self.assertEqual(b & 0x80, 0)
+
+        # Verify 4-byte chunk pacing writes 4-byte character groups with 8ms sleep between groups
+        chunks_written = []
+        sleeps = []
+
+        class FakePySerial:
+            timeout = 0.2
+            def write(self, data):
+                chunks_written.append(bytes(data))
+                return len(data)
+            def flush(self):
+                pass
+
+        conn = serial_io.JuraSerialConnection("DEMO / SIMULATION (Jura S8)")
+        conn.is_demo = False
+        conn.is_open = True
+        conn.fd = None
+        conn.py_serial = FakePySerial()
+
+        with patch("time.sleep", side_effect=lambda s: sleeps.append(s)):
+            written = conn._write_paced(wire_py, inter_byte_delay=0.008)
+        self.assertEqual(written, len(wire_py))
+        self.assertEqual(len(chunks_written), len(payload))
+        self.assertTrue(all(len(c) == 4 for c in chunks_written))
+        self.assertEqual(len(sleeps), len(payload) - 1)
+
+        # Verify _query_hardware_ascii tries 4:1 wire BEFORE raw ASCII for Jura (no raw ASCII desync on direct TTL)
+        probe_order = []
+        conn2 = FakeSmartConnectWireTransport(wire_4to1_ascii=True, echo_tx=True)
+        orig_raw = conn2._query_raw_ascii
+        orig_wire = conn2._query_wire_4to1_ascii
+
+        def track_raw(cmd, timeout=1.0):
+            probe_order.append("raw")
+            return orig_raw(cmd, timeout=0.02)
+
+        def track_wire(cmd, timeout=0.8, carrier=None):
+            probe_order.append("wire_4to1")
+            return orig_wire(cmd, timeout=timeout, carrier=carrier)
+
+        conn2._query_raw_ascii = track_raw
+        conn2._query_wire_4to1_ascii = track_wire
+        with patch("time.sleep", return_value=None):
+            ty = conn2.query_ascii("TY:", timeout=0.3)
+        self.assertEqual(ty, "ty:EF533M V02.09")
+        self.assertEqual(probe_order, ["wire_4to1"])
+        self.assertEqual(conn2.wire_mode, "wire_4to1_ascii")
+
 
 if __name__ == "__main__":
     unittest.main()
