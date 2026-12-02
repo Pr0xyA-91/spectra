@@ -2,8 +2,8 @@
   "build": "20261202.0930",
   "main_build": "20261202.0930",
   "windows_build": "20261202.0930",
-  "published_at": "2026-12-02T09:00:24Z",
-  "release_notes": "- chore(release): bump Build 20261202.0930 & rebuild web/dist\n- feat(models): add hardware-diff verified Jura X8 (15100, EF560M V01.02) offset map\n- Merge pull request #18 from Pr0xyA-91/dependabot/cargo/cargo-1cadb97a2a\n- build(deps): bump cookie\n- Merge pull request #16 from Pr0xyA-91/fix/reconcile-giga6-pr21-main\n- fix(jura): reconcile GIGA 6 (EF566M) PR #21, 0x5B-first carrier & USB Service Interface CRLF flush",
+  "published_at": "2026-12-02T09:03:36Z",
+  "release_notes": "- fix(release): exclude Rust target/ and web/node_modules/ from spectra_linux.tar.gz\n- chore(release): bump Build 20261202.0930 & rebuild web/dist\n- feat(models): add hardware-diff verified Jura X8 (15100, EF560M V01.02) offset map\n- Merge pull request #18 from Pr0xyA-91/dependabot/cargo/cargo-1cadb97a2a\n- build(deps): bump cookie\n- Merge pull request #16 from Pr0xyA-91/fix/reconcile-giga6-pr21-main",
   "assets": {
     "spectra_update.exe": {
       "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261202.0930/spectra_update.exe",
@@ -17,8 +17,8 @@
     },
     "spectra_linux.tar.gz": {
       "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261202.0930/spectra_linux.tar.gz",
-      "sha256": "d8591cf6fbbf5351b09fc3b4f80bc774dadbc98f2232baf35e72583dbfd26bf8",
-      "size": 760103401
+      "sha256": "078b189ac279e90899d2951af01fc2378cc5e9f287b68f3352581201d41522c2",
+      "size": 63758549
     }
   }
 }
