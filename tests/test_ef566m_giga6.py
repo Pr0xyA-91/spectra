@@ -154,6 +154,46 @@ class TestProbeNegotiation(unittest.TestCase):
         with mock.patch.dict("os.environ", {"SPECTRA_JURA_CARRIER": "auto"}):
             self.assertIsNone(serial_io._wire_carrier_from_env())
 
+    def test_raw_ascii_fallback_flushes_bridge_line_buffer_after_wire_probes(self):
+        """Official Jura USB Service Interface buffers raw bytes until CRLF; without a
+        CRLF flush after failed 4:1 probes, '<40 wire bytes>TY:\\r\\n' is rejected."""
+
+        class FakeJuraUsbServiceInterface:
+            def __init__(self):
+                self.timeout = None
+                self._line_buf = bytearray()
+                self._reply = bytearray()
+
+            def write(self, data):
+                self._line_buf.extend(data)
+                while b"\r\n" in self._line_buf:
+                    idx = self._line_buf.find(b"\r\n")
+                    line = bytes(self._line_buf[:idx])
+                    del self._line_buf[:idx + 2]
+                    if line == b"TY:":
+                        self._reply.extend(b"ty:EF560M V01.00\r\n")
+                return len(data)
+
+            def flush(self):
+                pass
+
+            def reset_input_buffer(self):
+                self._reply.clear()
+
+            def read(self, n):
+                chunk = bytes(self._reply[:n])
+                del self._reply[:n]
+                return chunk
+
+            def close(self):
+                pass
+
+        fake = FakeJuraUsbServiceInterface()
+        conn = _make_conn(fake)
+        ans = conn.query_ascii("TY:", timeout=0.3)
+        self.assertEqual(ans, "ty:EF560M V01.00")
+        self.assertEqual(conn.wire_mode, "raw_ascii")
+
 
 class TestHzLayout(unittest.TestCase):
 

@@ -267,6 +267,9 @@ class JuraSerialConnection:
         self.fd: Optional[int] = None
         self.py_serial = None
         self.is_open = False
+        self.bus_pirate = None
+        self.bus_pirate_info = None
+        self.adapter_type: str = "Direct Serial"
         self.wire_mode: Optional[str] = None
         self.encrypted_wire_mode: Optional[str] = None
         # 4:1 wire carrier base byte (0xDB / 0x5B). None = auto-negotiate on first probe.
@@ -526,6 +529,7 @@ class JuraSerialConnection:
                 attrs[6][termios.VTIME] = 0
                 termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
                 self.is_open = True
+                self._try_attach_bus_pirate()
                 return
             except SerialPortLockedError:
                 if self.fd is not None:
@@ -582,10 +586,140 @@ class JuraSerialConnection:
                             )
                 self._applied_timeout = self.timeout
                 self.is_open = True
+                self._try_attach_bus_pirate()
             except SerialPortLockedError:
                 raise
             except Exception as e:
                 raise IOError(f"Failed to open {self.port_name} via pyserial: {e}")
+
+    def _set_raw_baudrate(self, baudrate: int) -> None:
+        """Configure the physical host serial port baudrate (termios or pyserial)."""
+        if self.is_demo:
+            return
+        if self.fd is not None and HAS_TERMIOS:
+            baud_constants = {
+                9600: termios.B9600,
+                19200: termios.B19200,
+                38400: termios.B38400,
+                57600: termios.B57600,
+                115200: termios.B115200,
+            }
+            baud = baud_constants.get(baudrate, termios.B9600)
+            attrs = termios.tcgetattr(self.fd)
+            attrs[4] = baud
+            attrs[5] = baud
+            termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        elif self.py_serial is not None:
+            self.py_serial.baudrate = baudrate
+
+    def set_baudrate(self, baudrate: int) -> None:
+        """Set effective target UART baudrate (routes through Bus Pirate if active)."""
+        self.baudrate = baudrate
+        if self.is_demo:
+            return
+        if getattr(self, "bus_pirate", None) is not None:
+            self.bus_pirate.set_uart_baudrate(baudrate)
+        else:
+            self._set_raw_baudrate(baudrate)
+
+    def _raw_write_direct(self, data: bytes) -> int:
+        """Write directly to the underlying physical port, bypassing Bus Pirate wrapping."""
+        if self.fd is not None and HAS_TERMIOS:
+            written = os.write(self.fd, data)
+            termios.tcdrain(self.fd)
+            return written
+        if self.py_serial is not None:
+            written = self.py_serial.write(data)
+            self.py_serial.flush()
+            return written
+        return 0
+
+    def _raw_read_direct(self, max_bytes: int = 2048, timeout_sec: float = 0.2) -> bytes:
+        """Read directly from the underlying physical port, bypassing Bus Pirate wrapping."""
+        if self.fd is not None:
+            rlist, _, _ = select.select([self.fd], [], [], timeout_sec)
+            if rlist:
+                return os.read(self.fd, max_bytes)
+            return b""
+        if self.py_serial is not None:
+            cur_to = getattr(self, "_applied_timeout", None)
+            if timeout_sec != cur_to:
+                self.py_serial.timeout = timeout_sec
+                self._applied_timeout = timeout_sec
+            return self.py_serial.read(max_bytes)
+        return b""
+
+    def _raw_drain_direct(self) -> None:
+        """Flush underlying physical port RX buffer, bypassing Bus Pirate wrapping."""
+        if self.fd is not None and HAS_TERMIOS:
+            while select.select([self.fd], [], [], 0.02)[0]:
+                try:
+                    if not os.read(self.fd, 1024):
+                        break
+                except Exception:
+                    break
+        elif self.py_serial is not None:
+            try:
+                self.py_serial.reset_input_buffer()
+            except Exception:
+                pass
+
+    def _try_attach_bus_pirate(self) -> bool:
+        """
+        Safely detect a Bus Pirate v3.x on a newly opened physical port.
+        If detected, keeps host USB at 115200 8N1 and activates Binary UART mode
+        at self.baudrate with PSU OFF and 3.3V normal output (safe for self-powered
+        Kalerm boards). If not a Bus Pirate, restores self.baudrate cleanly.
+        """
+        if self.is_demo or os.environ.get("SPECTRA_DISABLE_BUSPIRATE", "").strip() in ("1", "true", "yes"):
+            return False
+        try:
+            from bus_pirate import BUS_PIRATE_HOST_BAUD, BusPirateController
+        except Exception:
+            return False
+
+        orig_baud = self.baudrate
+        try:
+            if orig_baud != BUS_PIRATE_HOST_BAUD:
+                self._set_raw_baudrate(BUS_PIRATE_HOST_BAUD)
+            info = BusPirateController.probe(
+                self._raw_write_direct,
+                self._raw_read_direct,
+                self._raw_drain_direct,
+                timeout_sec=0.12,
+            )
+            if info is None:
+                if orig_baud != BUS_PIRATE_HOST_BAUD:
+                    self._set_raw_baudrate(orig_baud)
+                self._raw_drain_direct()
+                return False
+
+            bp = BusPirateController(
+                self._raw_write_direct,
+                self._raw_read_direct,
+                self._raw_drain_direct,
+                info=info,
+            )
+            bp.enter_uart(
+                baudrate=orig_baud,
+                power=False,
+                pullups=False,
+                open_drain=False,
+                start_rx_echo=True,
+            )
+            self.bus_pirate = bp
+            self.bus_pirate_info = info
+            fw_tag = f" ({info.firmware})" if info.firmware else ""
+            self.adapter_type = f"{info.hardware}{fw_tag}"
+            return True
+        except Exception:
+            try:
+                if orig_baud != BUS_PIRATE_HOST_BAUD:
+                    self._set_raw_baudrate(orig_baud)
+                self._raw_drain_direct()
+            except Exception:
+                pass
+            return False
 
     def write(self, data: bytes, inter_byte_delay: float = 0.0, group_size: int = 1) -> int:
         """Write raw bytes with optional pacing and flushing.
@@ -623,6 +757,20 @@ class JuraSerialConnection:
             # Route directly to Mock Jura device
             self._demo_reply_buffer = self.mock_machine.process_input(data)
             return len(data)
+
+        if getattr(self, "bus_pirate", None) is not None and self.bus_pirate.mode == "uart":
+            try:
+                if inter_byte_delay > 0.0 and len(data) > group_size:
+                    written = 0
+                    for idx in range(0, len(data), group_size):
+                        written += self.bus_pirate.uart_write(data[idx:idx + group_size])
+                        if idx + group_size < len(data):
+                            time.sleep(inter_byte_delay)
+                    return written
+                return self.bus_pirate.uart_write(data)
+            except Exception:
+                self.close()
+                return 0
 
         if self.fd is not None and HAS_TERMIOS:
             try:
@@ -675,6 +823,13 @@ class JuraSerialConnection:
             self._demo_reply_buffer = b""
             return buf
 
+        if getattr(self, "bus_pirate", None) is not None and self.bus_pirate.mode == "uart":
+            try:
+                return self.bus_pirate.uart_read(max_bytes, timeout_sec=t_out)
+            except Exception:
+                self.close()
+                return b""
+
         if self.fd is not None:
             try:
                 rlist, _, _ = select.select([self.fd], [], [], t_out)
@@ -709,6 +864,9 @@ class JuraSerialConnection:
         """Flush any pending or trailing bytes in hardware input buffers."""
         if self.is_demo:
             self._demo_reply_buffer = b""
+            return
+        if getattr(self, "bus_pirate", None) is not None and self.bus_pirate.mode == "uart":
+            self.bus_pirate.uart_drain_rx()
             return
         time.sleep(0.04)
         if self.fd is not None and HAS_TERMIOS:
@@ -973,6 +1131,15 @@ class JuraSerialConnection:
             ans_wire = self._negotiate_wire_4to1_ascii(cmd_clean, timeout=timeout)
             if ans_wire is not None:
                 return ans_wire
+            # Clear any un-terminated 4:1 wire bytes left in a hardware bridge / MCU
+            # ASCII line buffer (e.g. official Jura USB Service Interface) before
+            # probing raw ASCII.
+            try:
+                self.write(b"\r\n")
+                time.sleep(0.15)
+                self.drain_rx()
+            except Exception:
+                pass
 
         ans = self._query_raw_ascii(cmd_clean, timeout=timeout)
         if ans is not None:
@@ -1169,6 +1336,12 @@ class JuraSerialConnection:
 
     def close(self):
         """Close connection cleanly."""
+        if getattr(self, "bus_pirate", None) is not None:
+            try:
+                self.bus_pirate.exit_to_terminal()
+            except Exception:
+                pass
+            self.bus_pirate = None
         if self.fd is not None:
             if HAS_TERMIOS:
                 try:

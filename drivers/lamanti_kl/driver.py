@@ -118,30 +118,42 @@ class LamantiKLDriver(BaseApplianceDriver):
         """
         try:
             req = self._build_read_frame(slave=0x01, func=0x04, reg=0x0000, count=1)
-            conn.write(req)
-            resp = self._read_exact_modbus_frame(conn, 7, timeout_sec=0.6)
-            if resp and len(resp) >= 5 and verify_modbus_crc(resp):
-                if resp[0] == 0x01 and resp[1] == 0x04:
-                    # Machine responded with valid Modbus frame!
-                    # Query identification registers at 0x0064
-                    model_name = "Lamanti-KL (Kalerm Appliance)"
-                    sn_str = "KL-SN-AUTO"
-                    
-                    # Try reading model identifier register
-                    id_req = self._build_read_frame(slave=0x01, func=0x04, reg=0x0064, count=3)
-                    conn.write(id_req)
-                    id_resp = self._read_exact_modbus_frame(conn, 11, timeout_sec=0.6)
-                    if id_resp and len(id_resp) >= 7 and verify_modbus_crc(id_resp):
-                        # Decode model code if present
-                        model_name = "Lamanti X-line (X680C Commercial)"
+            orig_baud = getattr(conn, "baudrate", 9600)
+            is_demo = bool(getattr(conn, "is_demo", False))
+            can_switch = (not is_demo) and callable(getattr(conn, "set_baudrate", None))
+            candidate_bauds = [orig_baud] + [b for b in self.supported_baudrates if b != orig_baud] if can_switch else [orig_baud]
 
-                    return ApplianceIdentification(
-                        vendor="Lamanti-KL",
-                        model=model_name,
-                        serial_number=sn_str,
-                        protocol_name="Kalerm Modbus RTU Protocol (0x01/0x04)",
-                        raw_ident="Kalerm Modbus RTU Node 0x01"
-                    )
+            for baud in candidate_bauds:
+                if can_switch and getattr(conn, "baudrate", None) != baud:
+                    conn.set_baudrate(baud)
+                if hasattr(conn, "drain_rx"):
+                    conn.drain_rx()
+                conn.write(req)
+                resp = self._read_exact_modbus_frame(conn, 7, timeout_sec=0.6)
+                if resp and len(resp) >= 5 and verify_modbus_crc(resp):
+                    if resp[0] == 0x01 and resp[1] == 0x04:
+                        # Machine responded with valid Modbus frame!
+                        # Query identification registers at 0x0064
+                        model_name = "Lamanti-KL (Kalerm Appliance)"
+                        sn_str = "KL-SN-AUTO"
+
+                        # Try reading model identifier register
+                        id_req = self._build_read_frame(slave=0x01, func=0x04, reg=0x0064, count=3)
+                        conn.write(id_req)
+                        id_resp = self._read_exact_modbus_frame(conn, 11, timeout_sec=0.6)
+                        if id_resp and len(id_resp) >= 7 and verify_modbus_crc(id_resp):
+                            # Decode model code if present
+                            model_name = "Lamanti X-line (X680C Commercial)"
+
+                        return ApplianceIdentification(
+                            vendor="Lamanti-KL",
+                            model=model_name,
+                            serial_number=sn_str,
+                            protocol_name=f"Kalerm Modbus RTU Protocol (0x01/0x04 @ {baud} baud)",
+                            raw_ident="Kalerm Modbus RTU Node 0x01"
+                        )
+            if can_switch and getattr(conn, "baudrate", None) != orig_baud:
+                conn.set_baudrate(orig_baud)
         except Exception:
             pass
 
