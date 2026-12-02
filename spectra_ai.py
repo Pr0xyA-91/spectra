@@ -935,6 +935,7 @@ def calibrate_eeprom_offsets_from_joe(
                     "name": p["name"],
                     "joe_count": p["joe_count"],
                     "candidates": p["candidate_addresses"][:8],
+                    **({"dual_spout_pair": p["dual_spout_pair"]} if p.get("dual_spout_pair") else {}),
                 }
                 for p in correlations.get("products", [])[:25]
             ],
@@ -1011,11 +1012,59 @@ def calibrate_eeprom_offsets_from_joe(
 
         used_addrs = set()
         verified_products: List[Dict[str, Any]] = []
-        for idx, p in enumerate(correlations.get("products", []), start=1):
+        next_prod_code = 1
+        for p in correlations.get("products", []):
             pname = str(p["name"])
             joe_cnt = int(p["joe_count"])
             cands = [_parse_eeprom_addr(a) for a in p.get("candidate_addresses", [])]
             cands = [a for a in cands if a is not None and a in eeprom_int]
+
+            # Dual-spout (1x + 2 * 2x == joe_count) verified pair handling
+            pair = p.get("dual_spout_pair")
+            if isinstance(pair, dict) and pair.get("prefer_over_exact"):
+                s_addr = _parse_eeprom_addr(pair.get("single_addr"))
+                d_addr = _parse_eeprom_addr(pair.get("double_addr"))
+                if (
+                    s_addr is not None
+                    and d_addr is not None
+                    and s_addr in eeprom_int
+                    and d_addr in eeprom_int
+                    and s_addr != d_addr
+                    and s_addr not in used_addrs
+                    and d_addr not in used_addrs
+                    and (eeprom_int[s_addr] + 2 * eeprom_int[d_addr] == joe_cnt)
+                ):
+                    s_val = eeprom_int[s_addr]
+                    d_val = eeprom_int[d_addr]
+                    used_addrs.add(s_addr)
+                    used_addrs.add(d_addr)
+                    verified_products.append({
+                        "code": next_prod_code,
+                        "name": pname,
+                        "addr": s_addr,
+                        "addr_hex": f"0x{s_addr:04X}",
+                        "is_double": False,
+                        "joe_count": s_val,
+                        "eeprom_val": s_val,
+                        "verified_exact": True,
+                        "confidence": "high",
+                        "reason": f"Dual-spout 1x ({s_val} + 2*{d_val} = {joe_cnt} J.O.E.)",
+                    })
+                    next_prod_code += 1
+                    verified_products.append({
+                        "code": next_prod_code,
+                        "name": f"2 x {pname}",
+                        "addr": d_addr,
+                        "addr_hex": f"0x{d_addr:04X}",
+                        "is_double": True,
+                        "joe_count": d_val,
+                        "eeprom_val": d_val,
+                        "verified_exact": True,
+                        "confidence": "high",
+                        "reason": f"Dual-spout 2x ({s_val} + 2*{d_val} = {joe_cnt} J.O.E.)",
+                    })
+                    next_prod_code += 1
+                    continue
 
             chosen = None
             ai_choice = ai_prod_map.get(pname.lower())
@@ -1039,7 +1088,7 @@ def calibrate_eeprom_offsets_from_joe(
                 re.match(r'^\s*(2\s*x?\s+|doppio\b)', pname, re.IGNORECASE)
             )
             verified_products.append({
-                "code": idx,
+                "code": next_prod_code,
                 "name": pname,
                 "addr": chosen,
                 "addr_hex": f"0x{chosen:04X}",
@@ -1050,6 +1099,7 @@ def calibrate_eeprom_offsets_from_joe(
                 "confidence": "high" if (len(cands) == 1 or ai_choice) else "medium",
                 "reason": reason,
             })
+            next_prod_code += 1
 
         verified_maint: List[Dict[str, Any]] = []
         for m in correlations.get("maintenance", []):

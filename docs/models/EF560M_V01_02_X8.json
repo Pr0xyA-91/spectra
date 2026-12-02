@@ -1,0 +1,445 @@
+{
+  "ef_code": "EF560M V01.02",
+  "model_family": "X8",
+  "series": "X-Line",
+  "article_number": "15100",
+  "article_numbers": [
+    "15100"
+  ],
+  "appliance_type": "15100 X8",
+  "address_width": 4,
+  "max_words": 512,
+  "products": [
+    {
+      "code": 1,
+      "name": "Ristretto",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 2,
+      "name": "Espresso",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 3,
+      "name": "Coffee",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 47,
+      "name": "Coffee Special",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 4,
+      "name": "Cappuccino",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 7,
+      "name": "Latte Macchiato",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 46,
+      "name": "Flat White",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 5,
+      "name": "Caffe Latte",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 10,
+      "name": "Milk Portion",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 13,
+      "name": "Hot Water",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 17,
+      "name": "2 x Ristretto",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 18,
+      "name": "2 x Espresso",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 19,
+      "name": "2 x Coffee",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 63,
+      "name": "2 x Coffee Special",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 20,
+      "name": "2 x Cappuccino",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 23,
+      "name": "2 x Latte Macchiato",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 62,
+      "name": "2 x Flat White",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 21,
+      "name": "2 x Caffe Latte",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 26,
+      "name": "2 x Milk Portion",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 45,
+      "name": "Hot Water (Green Tea)",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 12,
+      "name": "Pot of Coffee",
+      "is_double": false,
+      "active": true
+    }
+  ],
+  "maintenance_counters": [
+    "Cleaning",
+    "Descaling",
+    "Coffee System Rinsing",
+    "Milk System Rinsing",
+    "Milk System Cleaning",
+    "Filter Change"
+  ],
+  "custom_registers": {
+    "0000": {
+      "name": "Product_Ristretto",
+      "description": "Hardware-verified beverage counter: Ristretto (1x)"
+    },
+    "0001": {
+      "name": "Product_Espresso",
+      "description": "Hardware-verified beverage counter: Espresso (1x)"
+    },
+    "0002": {
+      "name": "Product_Coffee",
+      "description": "Hardware-verified beverage counter: Coffee (1x)"
+    },
+    "0003": {
+      "name": "Product_Coffee_Special",
+      "description": "Hardware-verified beverage counter: Coffee Special (1x)"
+    },
+    "0004": {
+      "name": "Product_Cappuccino",
+      "description": "Hardware-verified beverage counter: Cappuccino (1x)"
+    },
+    "0005": {
+      "name": "Product_Latte_Macchiato",
+      "description": "Hardware-verified beverage counter: Latte Macchiato (1x)"
+    },
+    "0006": {
+      "name": "Product_Flat_White",
+      "description": "Hardware-verified beverage counter: Flat White (1x)"
+    },
+    "0007": {
+      "name": "Product_Caffe_Latte",
+      "description": "Hardware-verified beverage counter: Caffe Latte (1x)"
+    },
+    "0008": {
+      "name": "Product_Milk_Portion",
+      "description": "Hardware-verified beverage counter: Milk Portion (1x)"
+    },
+    "0009": {
+      "name": "Product_Hot_Water",
+      "description": "Hardware-verified beverage counter: Hot Water"
+    },
+    "000A": {
+      "name": "Grinder_Seconds",
+      "description": "Lifetime grinder operating duration in seconds (verified +10s on 2x double brews)"
+    },
+    "0013": {
+      "name": "Cleaning",
+      "description": "Hardware-verified maintenance counter: Cleaning"
+    },
+    "0014": {
+      "name": "Descaling",
+      "description": "Hardware-verified maintenance counter: Descaling"
+    },
+    "00BB": {
+      "name": "Coffee_System_Rinsing",
+      "description": "Hardware-verified maintenance counter: Coffee System Rinsing (+1 verified on power-on rinse)"
+    },
+    "00E0": {
+      "name": "Product_2_x_Ristretto",
+      "description": "Hardware-verified double-press counter: 2 x Ristretto (+1 verified live)"
+    },
+    "00E1": {
+      "name": "Product_2_x_Espresso",
+      "description": "Hardware-verified double-press counter: 2 x Espresso (+1 verified live)"
+    },
+    "00E2": {
+      "name": "Product_2_x_Coffee",
+      "description": "Hardware-verified double-press counter: 2 x Coffee"
+    },
+    "00E3": {
+      "name": "Product_2_x_Coffee_Special",
+      "description": "Hardware-verified double-press counter: 2 x Coffee Special"
+    },
+    "00E4": {
+      "name": "Product_2_x_Cappuccino",
+      "description": "Hardware-verified double-press counter: 2 x Cappuccino"
+    },
+    "00E5": {
+      "name": "Product_2_x_Latte_Macchiato",
+      "description": "Hardware-verified double-press counter: 2 x Latte Macchiato"
+    },
+    "00E6": {
+      "name": "Product_2_x_Flat_White",
+      "description": "Hardware-verified double-press counter: 2 x Flat White"
+    },
+    "00E7": {
+      "name": "Product_2_x_Caffe_Latte",
+      "description": "Hardware-verified double-press counter: 2 x Caffe Latte"
+    },
+    "01B0": {
+      "name": "Milk_System_Rinsing",
+      "description": "Hardware-verified maintenance counter: Milk System Rinsing"
+    },
+    "01B1": {
+      "name": "Milk_System_Cleaning",
+      "description": "Hardware-verified maintenance counter: Milk System Cleaning"
+    },
+    "01B2": {
+      "name": "Filter_Change",
+      "description": "Hardware-verified maintenance counter: Filter Change"
+    },
+    "01B8": {
+      "name": "Product_2_x_Milk_Portion",
+      "description": "Hardware-verified double-press counter: 2 x Milk Portion"
+    },
+    "01B9": {
+      "name": "Product_Hot_Water_Green_Tea",
+      "description": "Hardware-verified beverage counter: Hot Water (Green Tea)"
+    },
+    "01BA": {
+      "name": "Product_Pot_of_Coffee",
+      "description": "Hardware-verified beverage counter: Pot of Coffee"
+    }
+  },
+  "verified_offsets": {
+    "products": [
+      {
+        "code": 1,
+        "name": "Ristretto",
+        "addr": 0,
+        "addr_hex": "0x0000",
+        "is_double": false
+      },
+      {
+        "code": 2,
+        "name": "Espresso",
+        "addr": 1,
+        "addr_hex": "0x0001",
+        "is_double": false
+      },
+      {
+        "code": 3,
+        "name": "Coffee",
+        "addr": 2,
+        "addr_hex": "0x0002",
+        "is_double": false
+      },
+      {
+        "code": 47,
+        "name": "Coffee Special",
+        "addr": 3,
+        "addr_hex": "0x0003",
+        "is_double": false
+      },
+      {
+        "code": 4,
+        "name": "Cappuccino",
+        "addr": 4,
+        "addr_hex": "0x0004",
+        "is_double": false
+      },
+      {
+        "code": 7,
+        "name": "Latte Macchiato",
+        "addr": 5,
+        "addr_hex": "0x0005",
+        "is_double": false
+      },
+      {
+        "code": 46,
+        "name": "Flat White",
+        "addr": 6,
+        "addr_hex": "0x0006",
+        "is_double": false
+      },
+      {
+        "code": 5,
+        "name": "Caffe Latte",
+        "addr": 7,
+        "addr_hex": "0x0007",
+        "is_double": false
+      },
+      {
+        "code": 10,
+        "name": "Milk Portion",
+        "addr": 8,
+        "addr_hex": "0x0008",
+        "is_double": false
+      },
+      {
+        "code": 13,
+        "name": "Hot Water",
+        "addr": 9,
+        "addr_hex": "0x0009",
+        "is_double": false
+      },
+      {
+        "code": 17,
+        "name": "2 x Ristretto",
+        "addr": 224,
+        "addr_hex": "0x00E0",
+        "is_double": true
+      },
+      {
+        "code": 18,
+        "name": "2 x Espresso",
+        "addr": 225,
+        "addr_hex": "0x00E1",
+        "is_double": true
+      },
+      {
+        "code": 19,
+        "name": "2 x Coffee",
+        "addr": 226,
+        "addr_hex": "0x00E2",
+        "is_double": true
+      },
+      {
+        "code": 63,
+        "name": "2 x Coffee Special",
+        "addr": 227,
+        "addr_hex": "0x00E3",
+        "is_double": true
+      },
+      {
+        "code": 20,
+        "name": "2 x Cappuccino",
+        "addr": 228,
+        "addr_hex": "0x00E4",
+        "is_double": true
+      },
+      {
+        "code": 23,
+        "name": "2 x Latte Macchiato",
+        "addr": 229,
+        "addr_hex": "0x00E5",
+        "is_double": true
+      },
+      {
+        "code": 62,
+        "name": "2 x Flat White",
+        "addr": 230,
+        "addr_hex": "0x00E6",
+        "is_double": true
+      },
+      {
+        "code": 21,
+        "name": "2 x Caffe Latte",
+        "addr": 231,
+        "addr_hex": "0x00E7",
+        "is_double": true
+      },
+      {
+        "code": 26,
+        "name": "2 x Milk Portion",
+        "addr": 440,
+        "addr_hex": "0x01B8",
+        "is_double": true
+      },
+      {
+        "code": 45,
+        "name": "Hot Water (Green Tea)",
+        "addr": 441,
+        "addr_hex": "0x01B9",
+        "is_double": false
+      },
+      {
+        "code": 12,
+        "name": "Pot of Coffee",
+        "addr": 442,
+        "addr_hex": "0x01BA",
+        "is_double": false
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Cleaning",
+        "addr": 19,
+        "addr_hex": "0x0013"
+      },
+      {
+        "name": "Descaling",
+        "addr": 20,
+        "addr_hex": "0x0014"
+      },
+      {
+        "name": "Coffee System Rinsing",
+        "addr": 187,
+        "addr_hex": "0x00BB"
+      },
+      {
+        "name": "Milk System Rinsing",
+        "addr": 432,
+        "addr_hex": "0x01B0"
+      },
+      {
+        "name": "Milk System Cleaning",
+        "addr": 433,
+        "addr_hex": "0x01B1"
+      },
+      {
+        "name": "Filter Change",
+        "addr": 434,
+        "addr_hex": "0x01B2"
+      }
+    ]
+  }
+}

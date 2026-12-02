@@ -535,7 +535,7 @@ def correlate_with_joe(
         raw_matches.sort(key=lambda a: score_address_for_category(a, category), reverse=True)
         return [f"0x{a:04X}" for a in raw_matches]
 
-    # 1. Product beverage correlation
+    # 1. Product beverage correlation (Pass 1: exact single-word matches)
     prods = joe_data.get("products", {})
     for bev_name, count in prods.items():
         if not isinstance(count, int):
@@ -554,6 +554,8 @@ def correlate_with_joe(
             "matched": matched,
             "candidate_addresses": matches,
             "suggested_address": matches[0] if matches else None,
+            "dual_spout_pair": None,
+            "pair_candidates": [],
             "note": note
         })
 
@@ -578,6 +580,223 @@ def correlate_with_joe(
             "suggested_address": matches[0] if matches else None,
             "note": note
         })
+
+    # 2b. Universal Dual-Spout (1x + 2 * 2x) Pair Discovery & Bank-Proximity Disambiguation
+    # Dual-spout machines store 1x and 2x preparations in separate EEPROM registers, while
+    # J.O.E. exports combined cup totals (total = single + 2 * double).
+    def _hex_to_int(h: Optional[str]) -> Optional[int]:
+        if not h:
+            return None
+        try:
+            return int(str(h), 16)
+        except ValueError:
+            return None
+
+    unique_maint_addrs = set()
+    for m_entry in correlations["maintenance"]:
+        cands = m_entry.get("candidate_addresses") or []
+        if len(cands) == 1:
+            ai = _hex_to_int(cands[0])
+            if ai is not None:
+                unique_maint_addrs.add(ai)
+
+    # Re-rank multi-candidate maintenance matches by proximity to unique maintenance anchors
+    if unique_maint_addrs:
+        for m_entry in correlations["maintenance"]:
+            cands = m_entry.get("candidate_addresses") or []
+            if len(cands) > 1:
+                def _maint_prox_key(h_addr: str) -> Tuple[int, int]:
+                    ai = _hex_to_int(h_addr)
+                    if ai is None:
+                        return (0, 0)
+                    min_dist = min((abs(ai - anc) for anc in unique_maint_addrs if anc != ai), default=9999)
+                    prox = 200 if min_dist <= 2 else (80 if min_dist <= 8 else 0)
+                    return (prox, score_address_for_category(ai, "maintenance"))
+                cands.sort(key=_maint_prox_key, reverse=True)
+                m_entry["candidate_addresses"] = cands
+                m_entry["suggested_address"] = cands[0]
+
+    # Index non-zero EEPROM words for O(N) pair lookup (single + 2 * double == joe_count)
+    val_to_addrs: Dict[int, List[int]] = {}
+    nonzero_items: List[Tuple[int, int]] = []
+    for addr_i, val_i in eeprom.items():
+        if isinstance(addr_i, int) and isinstance(val_i, int) and val_i > 0 and addr_i not in unique_maint_addrs:
+            val_to_addrs.setdefault(val_i, []).append(addr_i)
+            nonzero_items.append((addr_i, val_i))
+
+    double_prefix_re = re.compile(r'^\s*(2\s*x?\s+|doppio\b)', re.IGNORECASE)
+    prod_raw_pairs: Dict[int, List[Tuple[int, int, int]]] = {}  # prod_idx -> [(a, b, stride)]
+    stride_to_prod_idxs: Dict[int, set] = {}
+
+    for p_idx, p_entry in enumerate(correlations["products"]):
+        cnt = p_entry["joe_count"]
+        if cnt <= 2 or double_prefix_re.match(p_entry["name"]):
+            continue
+        pairs_for_p: List[Tuple[int, int, int]] = []
+        for b_addr, b_val in nonzero_items:
+            a_val = cnt - 2 * b_val
+            if a_val <= 0:
+                continue
+            a_list = val_to_addrs.get(a_val)
+            if not a_list:
+                continue
+            for a_addr in a_list:
+                if a_addr == b_addr:
+                    continue
+                stride = b_addr - a_addr
+                pairs_for_p.append((a_addr, b_addr, stride))
+                stride_to_prod_idxs.setdefault(stride, set()).add(p_idx)
+        if pairs_for_p:
+            prod_raw_pairs[p_idx] = pairs_for_p
+
+    # Identify dominant parallel-bank stride(s) shared by >= 2 distinct products
+    dominant_strides = {
+        s: len(idxs) for s, idxs in stride_to_prod_idxs.items() if len(idxs) >= 2
+    }
+
+    if dominant_strides:
+        # Select the primary dominant stride (most products, tie-break by smaller |stride|)
+        best_stride = max(dominant_strides.keys(), key=lambda s: (dominant_strides[s], -abs(s)))
+        dom_1x_addrs = set()
+        dom_2x_addrs = set()
+        for p_idx, pairs in prod_raw_pairs.items():
+            for a_addr, b_addr, stride in pairs:
+                if stride == best_stride:
+                    dom_1x_addrs.add(a_addr)
+                    dom_2x_addrs.add(b_addr)
+
+        # Unique exact product matches outside dominant banks act as secondary counter anchors
+        # (e.g. extended single-only beverages adjacent to overflow 2x registers).
+        secondary_anchors = set(unique_maint_addrs)
+        for p_entry in correlations["products"]:
+            cands = p_entry.get("candidate_addresses") or []
+            if len(cands) == 1:
+                ai = _hex_to_int(cands[0])
+                if ai is not None:
+                    secondary_anchors.add(ai)
+
+        def _is_near(addr_i: int, anchor_set: set, radius: int) -> bool:
+            return any(abs(addr_i - anc) <= radius and anc != addr_i for anc in anchor_set)
+
+        claimed_pair_addrs = set()
+        # First pass: assign dominant-stride pairs
+        for p_idx, p_entry in enumerate(correlations["products"]):
+            pairs = prod_raw_pairs.get(p_idx)
+            if not pairs:
+                continue
+            dom_matches = [
+                (a, b, s) for (a, b, s) in pairs
+                if s == best_stride and a not in claimed_pair_addrs and b not in claimed_pair_addrs
+            ]
+            if not dom_matches:
+                continue
+            # Prefer a_addr >= b_addr value (1x >= 2x) as mild tie-breaker
+            dom_matches.sort(key=lambda t: (eeprom[t[0]] >= eeprom[t[1]], -t[0]), reverse=True)
+            a_addr, b_addr, stride = dom_matches[0]
+
+            # Check if an exact match exists inside a discovered bank
+            exact_in_bank = False
+            for h_cand in (p_entry.get("candidate_addresses") or []):
+                ci = _hex_to_int(h_cand)
+                if ci is not None and (_is_near(ci, dom_1x_addrs, 2) or _is_near(ci, dom_2x_addrs, 2)):
+                    exact_in_bank = True
+                    break
+
+            prefer_over_exact = (not p_entry["matched"]) or (not exact_in_bank)
+            pair_obj = {
+                "single_addr": f"0x{a_addr:04X}",
+                "double_addr": f"0x{b_addr:04X}",
+                "single_val": eeprom[a_addr],
+                "double_val": eeprom[b_addr],
+                "stride": stride,
+                "prefer_over_exact": prefer_over_exact,
+            }
+            p_entry["dual_spout_pair"] = pair_obj
+            p_entry["pair_candidates"] = [pair_obj]
+            if prefer_over_exact:
+                claimed_pair_addrs.add(a_addr)
+                claimed_pair_addrs.add(b_addr)
+                if not p_entry["matched"]:
+                    p_entry["matched"] = True
+                    correlations["summary"]["matched_products"] += 1
+                p_entry["suggested_address"] = pair_obj["single_addr"]
+                p_entry["note"] = (
+                    f"Dual-spout pair: {pair_obj['single_addr']} ({pair_obj['single_val']}) + "
+                    f"2x {pair_obj['double_addr']} ({pair_obj['double_val']}) = {p_entry['joe_count']}"
+                )
+
+        # Second pass: unmatched products whose 1x sits adjacent to the dominant 1x bank
+        # and whose 2x sits adjacent to the dominant 2x bank or secondary counter anchors.
+        for p_idx, p_entry in enumerate(correlations["products"]):
+            if p_entry["matched"]:
+                continue
+            pairs = prod_raw_pairs.get(p_idx)
+            if not pairs:
+                continue
+            scored_overflow: List[Tuple[int, int, int, int]] = []
+            for a_addr, b_addr, stride in pairs:
+                if a_addr in claimed_pair_addrs or b_addr in claimed_pair_addrs:
+                    continue
+                if not _is_near(a_addr, dom_1x_addrs, 2):
+                    continue
+                b_near_2x = _is_near(b_addr, dom_2x_addrs, 4)
+                b_near_sec = _is_near(b_addr, secondary_anchors, 4)
+                if not (b_near_2x or b_near_sec):
+                    continue
+                sc = (300 if b_near_2x else 200) + (50 if eeprom[a_addr] >= eeprom[b_addr] else 0)
+                scored_overflow.append((sc, a_addr, b_addr, stride))
+            if scored_overflow:
+                scored_overflow.sort(key=lambda t: (t[0], -t[1]), reverse=True)
+                _, a_addr, b_addr, stride = scored_overflow[0]
+                claimed_pair_addrs.add(a_addr)
+                claimed_pair_addrs.add(b_addr)
+                dom_1x_addrs.add(a_addr)
+                dom_2x_addrs.add(b_addr)
+                pair_obj = {
+                    "single_addr": f"0x{a_addr:04X}",
+                    "double_addr": f"0x{b_addr:04X}",
+                    "single_val": eeprom[a_addr],
+                    "double_val": eeprom[b_addr],
+                    "stride": stride,
+                    "prefer_over_exact": True,
+                }
+                p_entry["dual_spout_pair"] = pair_obj
+                p_entry["pair_candidates"] = [pair_obj]
+                p_entry["matched"] = True
+                correlations["summary"]["matched_products"] += 1
+                p_entry["suggested_address"] = pair_obj["single_addr"]
+                p_entry["note"] = (
+                    f"Dual-spout overflow pair: {pair_obj['single_addr']} ({pair_obj['single_val']}) + "
+                    f"2x {pair_obj['double_addr']} ({pair_obj['double_val']}) = {p_entry['joe_count']}"
+                )
+
+        # Third pass: re-rank multi-candidate exact product matches by proximity to discovered anchors
+        prod_anchors = set(dom_1x_addrs) | set(dom_2x_addrs)
+        for p_entry in correlations["products"]:
+            if p_entry.get("dual_spout_pair") and p_entry["dual_spout_pair"].get("prefer_over_exact"):
+                continue
+            cands = p_entry.get("candidate_addresses") or []
+            if len(cands) == 1:
+                ai = _hex_to_int(cands[0])
+                if ai is not None:
+                    prod_anchors.add(ai)
+
+        if prod_anchors:
+            for p_entry in correlations["products"]:
+                if p_entry.get("dual_spout_pair") and p_entry["dual_spout_pair"].get("prefer_over_exact"):
+                    continue
+                cands = p_entry.get("candidate_addresses") or []
+                if len(cands) > 1:
+                    def _prod_prox_key(h_addr: str) -> Tuple[int, int]:
+                        ai = _hex_to_int(h_addr)
+                        if ai is None:
+                            return (0, 0)
+                        min_dist = min((abs(ai - anc) for anc in prod_anchors if anc != ai), default=9999)
+                        prox = 200 if min_dist <= 2 else (80 if min_dist <= 8 else 0)
+                        return (prox, score_address_for_category(ai, "product"))
+                    cands.sort(key=_prod_prox_key, reverse=True)
+                    p_entry["candidate_addresses"] = cands
+                    p_entry["suggested_address"] = cands[0]
 
     # 3. Cockpit life percentages correlation
     cockpit = joe_data.get("cockpit", {})

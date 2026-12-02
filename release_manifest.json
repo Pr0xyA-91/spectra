@@ -1,19 +1,24 @@
 {
-  "build": "20261127.1905",
-  "main_build": "20261127.1905",
-  "windows_build": "20261127.1905",
-  "published_at": "2026-11-27T18:05:43Z",
-  "release_notes": "- Fixed SPECTRA_GATEWAY_PORT origin allowlisting between spectra-shell Rust HTTP gateway and spectra_web sidecar (eliminating 403 failures across AI & GitHub POST routes)\n- Added Local AI auto-start on /api/ai/toggle, portable Ollama model discovery, live diagnostics.ollama telemetry & 300s upstream proxy timeout\n- Fixed GitHub CLI user-space shim discovery (~/.local/share/mise/shims, ~/.local/bin), external https://*.github.com browser handoff & UI error reporting\n- Added zero-dependency PNG-in-ICO decoder in spectra-shell and rebuilt Windows PE32+ binaries",
+  "build": "20261202.0930",
+  "main_build": "20261202.0930",
+  "windows_build": "20261202.0930",
+  "published_at": "2026-12-02T09:00:24Z",
+  "release_notes": "- chore(release): bump Build 20261202.0930 & rebuild web/dist\n- feat(models): add hardware-diff verified Jura X8 (15100, EF560M V01.02) offset map\n- Merge pull request #18 from Pr0xyA-91/dependabot/cargo/cargo-1cadb97a2a\n- build(deps): bump cookie\n- Merge pull request #16 from Pr0xyA-91/fix/reconcile-giga6-pr21-main\n- fix(jura): reconcile GIGA 6 (EF566M) PR #21, 0x5B-first carrier & USB Service Interface CRLF flush",
   "assets": {
     "spectra_update.exe": {
-      "url": "https://raw.githubusercontent.com/Pr0xyA-91/spectra/windows/dist/spectra_update.exe",
-      "sha256": "62ec7756e21f2f6c38030ba64d4ef9dc9135b120384301f724d8d5bbeb22909e",
-      "size": 7083520
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261202.0930/spectra_update.exe",
+      "sha256": "5daf04af3a209ea6c8c8a7cbb7ee2bf1c6b0aa0cb4e9e8cfe695358fad2dfc2c",
+      "size": 7064064
     },
     "spectra_setup.exe": {
-      "url": "https://raw.githubusercontent.com/Pr0xyA-91/spectra/windows/dist/spectra_setup.exe",
-      "sha256": "423f0a999b61187b2858e18b530bf504443dae81c5f20adf88615bbe6c8ecf55",
-      "size": 18014208
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261202.0930/spectra_setup.exe",
+      "sha256": "6169d92c10194ed7ae36c17287cad6d960f889a5d91bc8c4cc49cac95c047589",
+      "size": 17994240
+    },
+    "spectra_linux.tar.gz": {
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261202.0930/spectra_linux.tar.gz",
+      "sha256": "d8591cf6fbbf5351b09fc3b4f80bc774dadbc98f2232baf35e72583dbfd26bf8",
+      "size": 760103401
     }
   }
 }
