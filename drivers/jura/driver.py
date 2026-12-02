@@ -72,7 +72,7 @@ class JuraDriver(BaseApplianceDriver):
                 import jura_protocol as jp
                 if hasattr(conn, "drain_rx"):
                     conn.drain_rx()
-                t0_raw = jp.encode_wire(jp.build_encrypted_frame("@T0\r\n", 0x20))
+                t0_raw = jp.encode_wire(jp.build_encrypted_frame("@T0\r\n", 0x20), getattr(conn, "wire_carrier", None))
                 conn.write(t0_raw)
                 rx = bytearray()
                 deadline = time.time() + 0.8
