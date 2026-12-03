@@ -60,7 +60,7 @@ class TestCzechLocalization(unittest.TestCase):
             }, ""
 
         with patch("spectra_ai._resolve_active_model", return_value=(True, "qwen2.5:0.5b", "")), \
-             patch("spectra_ai._query_ollama_json", side_effect=fake_query), \
+             patch("spectra_ai._query_llama_json", side_effect=fake_query), \
              patch("spectra_ai._maybe_auto_unload"):
             res_triage = spectra_ai.analyze_fault_triage({"machine_model": "S8"}, {}, lang="cs")
             res_sum = spectra_ai.generate_customer_service_summary({"machine_model": "S8"}, 95, lang="cs")

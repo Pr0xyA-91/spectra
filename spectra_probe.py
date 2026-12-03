@@ -292,7 +292,7 @@ def _smart_connect_probe_sweep(conn, on_progress=None) -> Dict[int, int]:
         if not getattr(conn, "is_open", True):
             raise IOError("Serial port disconnected during Smart Connect EEPROM sweep.")
         if on_progress:
-            on_progress(int((page / 32) * 100), page * 16)
+            on_progress(int((page / 32) * 100), page * 4)
         resp = conn.query_encrypted(f"@TR:32,{page:02X}\r\n", key=(0x30 + page) & 0xFF, timeout=0.8)
         if resp:
             parsed = jp.parse_tr32(resp)

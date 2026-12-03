@@ -111,17 +111,25 @@ class BusPirateController:
         raw_read: Callable[[int, float], bytes],
         raw_drain: Optional[Callable[[], None]] = None,
         info: Optional[BusPirateInfo] = None,
+        allow_raw_bus: bool = False,
     ):
         self._raw_write = raw_write
         self._raw_read = raw_read
         self._raw_drain = raw_drain or (lambda: None)
         self.info: BusPirateInfo = info or BusPirateInfo()
+        self.allow_raw_bus: bool = bool(allow_raw_bus)
         self.mode: str = "terminal"  # terminal | bbio | uart | i2c | spi
         self.uart_baudrate: int = 9600
         self.power_enabled: bool = False
         self.pullups_enabled: bool = False
         self._uart_rx_echo: bool = False
         self._uart_rx_buf = bytearray()
+
+    def _require_raw_bus(self, op_name: str) -> None:
+        if not getattr(self, "allow_raw_bus", False):
+            raise PermissionError(
+                f"SAFETY VIOLATION: Bus Pirate raw bus operation '{op_name}' is blocked unless allow_raw_bus=True."
+            )
 
     # ------------------------------------------------------------------
     # Low-level helpers
@@ -424,6 +432,7 @@ class BusPirateController:
         pullups: bool = False,
     ) -> None:
         """Enter Binary I2C mode (I2C1). PSU and pull-ups default to OFF."""
+        self._require_raw_bus("enter_i2c")
         if speed_khz not in I2C_SPEED_CODES:
             raise BusPirateError(f"Unsupported I2C speed {speed_khz} kHz; supported: {sorted(I2C_SPEED_CODES)}")
         self.enter_bitbang()
@@ -447,6 +456,7 @@ class BusPirateController:
         Execute an atomic I2C write-then-read transaction (command 0x08).
         Note: write_data should start with the 8-bit I2C write address byte.
         """
+        self._require_raw_bus("i2c_write_read")
         if self.mode != "i2c":
             self.enter_i2c()
         if len(write_data) > 4096 or read_len > 4096:
@@ -475,12 +485,13 @@ class BusPirateController:
         speed_khz: int = 1000,
         power: bool = False,
         pullups: bool = False,
-        open_drain: bool = False,
+        open_drain: bool = True,
         ckp: int = 0,
         cke: int = 1,
         smp: int = 0,
     ) -> None:
-        """Enter Binary SPI mode (SPI1). PSU and pull-ups default to OFF, 3.3V normal output."""
+        """Enter Binary SPI mode (SPI1). PSU and pull-ups default to OFF, Hi-Z open-drain default."""
+        self._require_raw_bus("enter_spi")
         if speed_khz not in SPI_SPEED_CODES:
             raise BusPirateError(f"Unsupported SPI speed {speed_khz} kHz; supported: {sorted(SPI_SPEED_CODES)}")
         self.enter_bitbang()
@@ -506,6 +517,7 @@ class BusPirateController:
 
     def spi_transfer(self, write_data: bytes, read_len: int = 0) -> bytes:
         """Execute an atomic CS-framed SPI write-then-read transfer (command 0x04)."""
+        self._require_raw_bus("spi_transfer")
         if self.mode != "spi":
             self.enter_spi()
         if len(write_data) > 4096 or read_len > 4096:

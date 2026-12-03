@@ -117,7 +117,7 @@ export default function DebugConsoleModal({ isOpen, onClose, lang = 'en' }) {
   const handleStopAi = async () => {
     try {
       setStoppingAi(true);
-      await fetch('/api/hmi/ollama_control', {
+      await fetch('/api/ai/control', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'stop' }),
@@ -174,7 +174,7 @@ export default function DebugConsoleModal({ isOpen, onClose, lang = 'en' }) {
   const offsetDb = diagnostics?.offset_db || {};
   const offsetDbVersion = offsetDb.offset_db_version || proc.offset_db_version || '';
   const serial = diagnostics?.serial || {};
-  const ollama = diagnostics?.ollama || {};
+  const aiRuntime = diagnostics?.ai_runtime || diagnostics?.ollama || {};
   const threads = diagnostics?.threads || [];
   const children = diagnostics?.children || [];
 
@@ -339,20 +339,20 @@ export default function DebugConsoleModal({ isOpen, onClose, lang = 'en' }) {
               </span>
               <span
                 className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                  ollama.running
+                  aiRuntime.running
                     ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
                     : 'bg-zinc-800 text-zinc-500'
                 }`}
               >
-                {ollama.running ? t('dbgRunning') : t('dbgStopped')}
+                {aiRuntime.running ? t('dbgRunning') : t('dbgStopped')}
               </span>
             </div>
             <div className="text-zinc-200 font-bold text-xs truncate">
-              {ollama.running ? `PID ${ollama.pid || 'External'} (${ollama.active_model || 'Idle'})` : '0 MB (Offline)'}
+              {aiRuntime.running ? `PID ${aiRuntime.pid || 'llama-server'} (${aiRuntime.active_model || 'Idle'})` : '0 MB (Offline)'}
             </div>
             <div className="text-[11px] text-zinc-400 mt-1 flex items-center justify-between">
-              <span>{t('dbgManaged')} {ollama.managed_by_spectra ? t('dbgYes') : t('dbgNo')}</span>
-              {ollama.running && (
+              <span>{t('dbgManaged')} {aiRuntime.managed_by_spectra ? t('dbgYes') : t('dbgNo')}</span>
+              {aiRuntime.running && (
                 <button
                   onClick={handleStopAi}
                   disabled={stoppingAi}

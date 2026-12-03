@@ -83,9 +83,40 @@ class TestStalledPortWriteTimeout(unittest.TestCase):
             serial_io.SERIAL_WRITE_TIMEOUT,
         )
 
+    def test_encrypted_query_on_stalled_port_returns_instead_of_raising(self):
+        _StalledBluetoothSerial.instances.clear()
+        result = {}
+
+        def _query():
+            with mock.patch.object(serial_io, "HAS_TERMIOS", False), \
+                 mock.patch.object(serial_io.serial, "Serial", _StalledBluetoothSerial), \
+                 mock.patch.dict("os.environ", {"SPECTRA_DISABLE_BUSPIRATE": "1"}):
+                conn = serial_io.JuraSerialConnection("COM4")
+                result["answer"] = conn.query_encrypted("@T1", timeout=0.2)
+
+        t = threading.Thread(target=_query, daemon=True)
+        t.start()
+        t.join(10.0)
+        self.assertFalse(t.is_alive(), "encrypted query on a stalled port hung")
+        self.assertIsNone(result["answer"])
+
+    def test_closed_port_still_rejects_unauthorized_command(self):
+        with mock.patch.object(serial_io, "HAS_TERMIOS", False), \
+             mock.patch.object(serial_io.serial, "Serial", _StalledBluetoothSerial), \
+             mock.patch.dict("os.environ", {"SPECTRA_DISABLE_BUSPIRATE": "1"}):
+            conn = serial_io.JuraSerialConnection("COM4")
+            conn.close()
+            with self.assertRaises(PermissionError):
+                conn._query_raw_ascii("AN:01")
+            with self.assertRaises(PermissionError):
+                conn._query_wire_4to1_ascii("AN:01")
+            with self.assertRaises(PermissionError):
+                conn._query_encrypted_raw_frame("@TW:0001")
+
 
 class TestWindowsPortOrdering(unittest.TestCase):
 
+    @unittest.skipUnless(serial_io.HAS_PYSERIAL, "pyserial required")
     def test_usb_adapter_listed_before_bluetooth_and_sol(self):
         fake_ports = [mock.Mock(device=d, description=desc) for d, desc in REPORTED_WINDOWS_PORTS]
         with mock.patch.object(serial_io.sys, "platform", "win32"), \
@@ -108,6 +139,7 @@ class TestWindowsPortOrdering(unittest.TestCase):
         self.assertEqual(rank("COM1 (Communications Port (COM1))"), 1)
         self.assertEqual(rank("COM4 (Standard Serial over Bluetooth link (COM4))"), 2)
         self.assertEqual(rank("COM8 (Intel(R) Active Management Technology - SOL (COM8))"), 2)
+        self.assertEqual(rank("COM6 (USB Bluetooth Adapter (COM6))"), 2)
 
 
 if __name__ == "__main__":

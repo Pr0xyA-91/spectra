@@ -400,8 +400,8 @@ class TestP2AiAndMultiVendorHardening(unittest.TestCase):
         orig_enabled = spectra_ai._ai_enabled
         spectra_ai._ai_enabled = True
         try:
-            with mock.patch("spectra_ai._resolve_active_model", return_value=(True, "qwen2.5:0.5b", "")), \
-                 mock.patch("spectra_ai._query_ollama_json", return_value=({"products": [], "maintenance": [], "cockpit": []}, None)):
+            with mock.patch("spectra_ai._resolve_active_model", return_value=(True, "gemma4:e2b", "")), \
+                 mock.patch("spectra_ai._query_llama_json", return_value=({"products": [], "maintenance": [], "cockpit": []}, None)):
                 res = spectra_ai.extract_joe_from_text_with_ai("Espresso: 10", auto_unload=False)
                 self.assertTrue(res["success"])
                 self.assertFalse(spectra_ai.get_task_progress()["active"])

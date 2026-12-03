@@ -2,9 +2,11 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 
 export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
   const [aiEnabled, setAiEnabled] = useState(false);
+  const [localTransition, setLocalTransition] = useState(null); // null | 'starting' | 'stopping'
   const [aiModel, setAiModel] = useState(() => {
     try {
-      return localStorage.getItem('spectra_ollama_model') || '';
+      const saved = localStorage.getItem('spectra_ai_model') || localStorage.getItem('spectra_ollama_model') || '';
+      return saved === 'llama.cpp' ? '' : saved;
     } catch {
       return '';
     }
@@ -13,6 +15,10 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
   const [aiDownload, setAiDownload] = useState({ active: false });
   const [aiSystem, setAiSystem] = useState(null);
   const [aiAutoUnload, setAiAutoUnload] = useState(true);
+  const [aiAutoUpdateModels, setAiAutoUpdateModels] = useState(false);
+  const [aiEnableReasoning, setAiEnableReasoning] = useState(false);
+  const [aiBenchmarks, setAiBenchmarks] = useState({});
+  const [aiBenchmarkRunning, setAiBenchmarkRunning] = useState(false);
   const [aiBusyCount, setAiBusyCount] = useState(0);
   const [showNoModelPromptModal, setShowNoModelPromptModal] = useState(false);
   const [noModelPromptChoice, setNoModelPromptChoice] = useState('');
@@ -23,8 +29,30 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     aiModelRef.current = aiModel;
   }, [aiModel]);
 
+  const aiSystemRef = useRef(aiSystem);
+  useEffect(() => {
+    aiSystemRef.current = aiSystem;
+  }, [aiSystem]);
+
+  const lastFingerprintsRef = useRef({ task: '', download: '', system: '', benchmarks: '' });
   const statusInFlightRef = useRef(false);
   const statusAbortRef = useRef(null);
+  const toggleInFlightRef = useRef(false);
+  const toggleEpochRef = useRef(0);
+
+  const setIfChanged = (setter, key, nextVal) => {
+    let fp = '';
+    try {
+      fp = JSON.stringify(nextVal);
+    } catch {
+      setter(nextVal);
+      return;
+    }
+    if (lastFingerprintsRef.current[key] !== fp) {
+      lastFingerprintsRef.current[key] = fp;
+      setter(nextVal);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -38,6 +66,7 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
   const fetchAiGlobalStatus = useCallback(async () => {
     if (statusInFlightRef.current) return;
     statusInFlightRef.current = true;
+    const reqEpoch = toggleEpochRef.current;
     const controller = new AbortController();
     statusAbortRef.current = controller;
     try {
@@ -45,17 +74,29 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.success) {
-        setAiEnabled(Boolean(data.ai_enabled));
+        // Never let a stale status poll (started before a user toggle) overwrite aiEnabled
+        if (reqEpoch === toggleEpochRef.current && !toggleInFlightRef.current) {
+          setAiEnabled(Boolean(data.ai_enabled));
+        }
         if (data.preferred_model && !aiModelRef.current) {
           setAiModel(data.preferred_model);
         }
         if (typeof data.auto_unload === 'boolean') {
           setAiAutoUnload(data.auto_unload);
         }
-        setAiTask(data.task || { active: false });
-        setAiDownload(data.download || { active: false });
+        if (typeof data.auto_update_models === 'boolean') {
+          setAiAutoUpdateModels(data.auto_update_models);
+        }
+        if (typeof data.enable_reasoning === 'boolean') {
+          setAiEnableReasoning(data.enable_reasoning);
+        }
+        if (data.benchmarks && typeof data.benchmarks === 'object') {
+          setIfChanged(setAiBenchmarks, 'benchmarks', data.benchmarks);
+        }
+        setIfChanged(setAiTask, 'task', data.task || { active: false });
+        setIfChanged(setAiDownload, 'download', data.download || { active: false });
         if (data.system) {
-          setAiSystem(data.system);
+          setIfChanged(setAiSystem, 'system', data.system);
         }
       }
     } catch (err) {
@@ -67,26 +108,34 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     }
   }, []);
 
-  const handleSaveAiConfig = useCallback(async ({ model, auto_unload }) => {
+  const handleSaveAiConfig = useCallback(async ({ model, auto_unload, auto_update_models, enable_reasoning }) => {
     if (model !== undefined) {
       setAiModel(model);
       try {
-        localStorage.setItem('spectra_ollama_model', model || '');
+        localStorage.setItem('spectra_ai_model', model || '');
       } catch {}
     }
     if (auto_unload !== undefined) {
       setAiAutoUnload(Boolean(auto_unload));
     }
+    if (auto_update_models !== undefined) {
+      setAiAutoUpdateModels(Boolean(auto_update_models));
+    }
+    if (enable_reasoning !== undefined) {
+      setAiEnableReasoning(Boolean(enable_reasoning));
+    }
     try {
       const res = await fetch('/api/ai/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, auto_unload }),
+        body: JSON.stringify({ model, auto_unload, auto_update_models, enable_reasoning }),
       });
       if (res.ok) {
         const data = await res.json();
         if (data.preferred_model) setAiModel(data.preferred_model);
         if (typeof data.auto_unload === 'boolean') setAiAutoUnload(data.auto_unload);
+        if (typeof data.auto_update_models === 'boolean') setAiAutoUpdateModels(data.auto_update_models);
+        if (typeof data.enable_reasoning === 'boolean') setAiEnableReasoning(data.enable_reasoning);
         if (data.system) setAiSystem(data.system);
       }
     } catch {}
@@ -96,12 +145,17 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     fetchAiGlobalStatus();
   }, [fetchAiGlobalStatus]);
 
+  const isBackendStarting =
+    Boolean(aiSystem?.runtime?.starting) && !Boolean(aiSystem?.runtime?.available);
+  const aiTransition = localTransition || (aiEnabled && isBackendStarting ? 'starting' : null);
+
   useEffect(() => {
-    if (!aiTask?.active && !aiDownload?.active && aiBusyCount === 0) return;
+    if (!aiTask?.active && !aiDownload?.active && aiBusyCount === 0 && !isBackendStarting) return;
+    const pollMs = aiDownload?.active ? 750 : 1000;
     const iv = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       fetchAiGlobalStatus();
-    }, 650);
+    }, pollMs);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         fetchAiGlobalStatus();
@@ -111,42 +165,44 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     return () => {
       clearInterval(iv);
       document.removeEventListener('visibilitychange', handleVisibility);
-      if (statusAbortRef.current) {
-        try { statusAbortRef.current.abort(); } catch {}
-        statusAbortRef.current = null;
-      }
-      statusInFlightRef.current = false;
     };
-  }, [aiTask?.active, aiDownload?.active, aiBusyCount, fetchAiGlobalStatus]);
+  }, [aiTask?.active, aiDownload?.active, aiBusyCount, isBackendStarting, fetchAiGlobalStatus]);
 
   const handleToggleAi = useCallback(async (nextEnabled, modelOverride = null) => {
     const targetEnabled = Boolean(nextEnabled);
+    if (toggleInFlightRef.current) {
+      return false;
+    }
+    toggleInFlightRef.current = true;
+    toggleEpochRef.current += 1;
+
+    // Abort any earlier mount/poll /api/ai/status so it cannot overwrite toggle state
+    if (statusAbortRef.current) {
+      try { statusAbortRef.current.abort(); } catch {}
+      statusAbortRef.current = null;
+      statusInFlightRef.current = false;
+    }
+
+    setLocalTransition(targetEnabled ? 'starting' : 'stopping');
+
+    const curSystem = aiSystemRef.current;
     if (!targetEnabled) {
       setAiEnabled(false);
       onDisableAi?.();
-    } else {
-      let currentSystem = aiSystem;
-      if (!currentSystem) {
-        try {
-          const stRes = await fetch('/api/ai/status');
-          if (stRes.ok) {
-            const stData = await stRes.json();
-            if (stData?.system) {
-              currentSystem = stData.system;
-              setAiSystem(stData.system);
-            }
-          }
-        } catch {}
-      }
-      const installedNow = Array.isArray(currentSystem?.ollama?.models)
-        ? currentSystem.ollama.models
+    } else if (curSystem) {
+      // Fast-path client check only when system status is already known;
+      // otherwise let /api/ai/toggle check & start in one atomic round-trip
+      const installedNow = Array.isArray(curSystem?.runtime?.models)
+        ? curSystem.runtime.models
         : [];
       if (installedNow.length === 0) {
         setAiEnabled(false);
         setNoModelPromptChoice(
-          modelOverride || currentSystem?.hardware?.recommended_model || 'qwen2.5:0.5b'
+          modelOverride || curSystem?.hardware?.recommended_model || 'gemma4:e2b'
         );
         setShowNoModelPromptModal(true);
+        setLocalTransition(null);
+        toggleInFlightRef.current = false;
         return false;
       }
     }
@@ -157,16 +213,16 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           enabled: targetEnabled,
-          model: modelOverride || aiModel || undefined,
+          model: modelOverride || aiModelRef.current || undefined,
         }),
       });
       if (res.ok) {
         const data = await res.json();
         if (targetEnabled && (data?.requires_model_install || !data?.success)) {
           setAiEnabled(false);
-          if (data?.status?.system) setAiSystem(data.status.system);
+          if (data?.status?.system) setIfChanged(setAiSystem, 'system', data.status.system);
           setNoModelPromptChoice(
-            modelOverride || data?.status?.system?.hardware?.recommended_model || 'qwen2.5:0.5b'
+            modelOverride || data?.status?.system?.hardware?.recommended_model || 'gemma4:e2b'
           );
           setShowNoModelPromptModal(true);
           return false;
@@ -175,45 +231,51 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
         setAiEnabled(finalEnabled);
         if (data?.preferred_model) setAiModel(data.preferred_model);
         if (data?.status) {
-          setAiTask(data.status.task || { active: false });
-          setAiDownload(data.status.download || { active: false });
-          if (data.status.system) setAiSystem(data.status.system);
+          setIfChanged(setAiTask, 'task', data.status.task || { active: false });
+          setIfChanged(setAiDownload, 'download', data.status.download || { active: false });
+          if (data.status.system) setIfChanged(setAiSystem, 'system', data.status.system);
         }
         return finalEnabled;
       }
     } catch {}
+    finally {
+      setLocalTransition(null);
+      toggleInFlightRef.current = false;
+    }
     if (targetEnabled) setAiEnabled(false);
     return false;
-  }, [aiModel, aiSystem, onDisableAi]);
+  }, [onDisableAi]);
 
   const handleStartPullFromNoModelPrompt = useCallback(async (chosenModel) => {
-    const modelTag = (chosenModel || aiSystem?.hardware?.recommended_model || 'qwen2.5:0.5b').trim();
+    const modelTag = (chosenModel || aiSystemRef.current?.hardware?.recommended_model || 'gemma4:e2b').trim();
     setShowNoModelPromptModal(false);
     setAutoEnableAiAfterPull(true);
     onOpenAiConfig?.();
     await handleSaveAiConfig({ model: modelTag, auto_unload: aiAutoUnload });
     try {
-      await fetch('/api/hmi/ai/control', {
+      await fetch('/api/ai/control', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'pull_async', model: modelTag }),
+        body: JSON.stringify({ action: 'pull', model: modelTag }),
       });
       fetchAiGlobalStatus();
     } catch {}
-  }, [aiSystem, aiAutoUnload, handleSaveAiConfig, fetchAiGlobalStatus, onOpenAiConfig]);
+  }, [aiAutoUnload, handleSaveAiConfig, fetchAiGlobalStatus, onOpenAiConfig]);
 
   useEffect(() => {
     if (!autoEnableAiAfterPull) return;
-    if (!aiDownload?.active && aiDownload?.status === 'COMPLETED') {
+    if (
+      !aiDownload?.active &&
+      aiDownload?.status === 'COMPLETED' &&
+      !aiDownload?.is_engine &&
+      aiDownload?.model !== 'llama.cpp'
+    ) {
       setAutoEnableAiAfterPull(false);
-      (async () => {
-        await fetchAiGlobalStatus();
-        await handleToggleAi(true, aiDownload.model || noModelPromptChoice);
-      })();
+      handleToggleAi(true, aiDownload.model || noModelPromptChoice);
     } else if (!aiDownload?.active && ['ERROR', 'CANCELLED'].includes(aiDownload?.status)) {
       setAutoEnableAiAfterPull(false);
     }
-  }, [autoEnableAiAfterPull, aiDownload, noModelPromptChoice, fetchAiGlobalStatus, handleToggleAi]);
+  }, [autoEnableAiAfterPull, aiDownload, noModelPromptChoice, handleToggleAi]);
 
   const beginAiWork = useCallback(() => {
     setAiBusyCount((c) => c + 1);
@@ -225,14 +287,42 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     fetchAiGlobalStatus();
   }, [fetchAiGlobalStatus]);
 
+  const handleRunAiBenchmark = useCallback(async (modelOverride = null) => {
+    setAiBenchmarkRunning(true);
+    setAiBusyCount((c) => c + 1);
+    try {
+      const res = await fetch('/api/ai/benchmark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelOverride || aiModelRef.current || undefined }),
+      });
+      const data = await res.json();
+      if (data?.benchmarks && typeof data.benchmarks === 'object') {
+        setAiBenchmarks(data.benchmarks);
+      }
+      await fetchAiGlobalStatus();
+      return data;
+    } catch (err) {
+      return { success: false, error: err?.message || 'Benchmark request failed' };
+    } finally {
+      setAiBenchmarkRunning(false);
+      setAiBusyCount((c) => Math.max(0, c - 1));
+    }
+  }, [fetchAiGlobalStatus]);
+
   return {
     aiEnabled,
+    aiTransition,
     aiModel,
     setAiModel,
     aiTask,
     aiDownload,
     aiSystem,
     aiAutoUnload,
+    aiAutoUpdateModels,
+    aiEnableReasoning,
+    aiBenchmarks,
+    aiBenchmarkRunning,
     aiBusyCount,
     showNoModelPromptModal,
     setShowNoModelPromptModal,
@@ -241,6 +331,7 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     fetchAiGlobalStatus,
     handleSaveAiConfig,
     handleToggleAi,
+    handleRunAiBenchmark,
     handleStartPullFromNoModelPrompt,
     beginAiWork,
     endAiWork,

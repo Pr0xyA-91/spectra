@@ -31,8 +31,14 @@ function ConfigModal({
   aiEnabled,
   aiModel,
   aiSystem,
+  aiTask = null,
   aiDownload,
   autoUnload = true,
+  autoUpdateModels = false,
+  enableReasoning = false,
+  aiBenchmarks = {},
+  aiBenchmarkRunning = false,
+  onRunAiBenchmark = null,
   statsData = null,
   onStatsUpdated = null,
   onToggleAi,
@@ -145,13 +151,16 @@ function ConfigModal({
     if (!aiDownload?.active && ['COMPLETED', 'ERROR', 'CANCELLED'].includes(aiDownload?.status)) {
       setIsPullPolling(false);
       if (aiDownload.status === 'COMPLETED') {
-        const pulledModel = aiDownload.model || pullModelInput;
+        const isEngineInstall = Boolean(aiDownload.is_engine) || aiDownload.model === 'llama.cpp';
+        const pulledModel = !isEngineInstall ? (aiDownload.model || pullModelInput) : '';
         setPendingUnpulledModel(null);
-        if (pulledModel && onSaveAiConfig) {
+        if (pulledModel && pulledModel !== 'llama.cpp' && onSaveAiConfig) {
           onSaveAiConfig({ model: pulledModel, auto_unload: autoUnload });
+        } else if (onRefreshAiStatus) {
+          onRefreshAiStatus();
         }
         setStatusBanner({
-          msg: aiDownload.status_text || t('cfgMsgModelReady', { model: pulledModel }),
+          msg: aiDownload.status_text || (isEngineInstall ? 'llama.cpp engine installed.' : t('cfgMsgModelReady', { model: pulledModel })),
           error: false,
         });
       } else if (aiDownload.status === 'ERROR') {
@@ -163,7 +172,7 @@ function ConfigModal({
         setStatusBanner({ msg: t('cfgMsgDlCancelled'), error: true });
       }
     }
-  }, [aiDownload, isPullPolling, pullModelInput, autoUnload, onSaveAiConfig, t]);
+  }, [aiDownload, isPullPolling, pullModelInput, autoUnload, onSaveAiConfig, onRefreshAiStatus, t]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -174,10 +183,11 @@ function ConfigModal({
 
   if (!isOpen) return null;
 
-  const ollamaInfo = aiSystem?.ollama || {};
+  const runtimeInfo = aiSystem?.runtime || {};
   const hardware = aiSystem?.hardware || {};
-  const installedModels = Array.isArray(ollamaInfo.models) ? ollamaInfo.models : [];
-  const loadedModels = Array.isArray(ollamaInfo.loaded_models) ? ollamaInfo.loaded_models : [];
+  const aiUpdates = aiSystem?.updates || {};
+  const installedModels = Array.isArray(runtimeInfo.models) ? runtimeInfo.models : [];
+  const loadedModels = Array.isArray(runtimeInfo.loaded_models) ? runtimeInfo.loaded_models : [];
   const catalog = Array.isArray(hardware.model_catalog) ? hardware.model_catalog : [];
 
   const isModelInstalled = (modelId) => {
@@ -188,17 +198,18 @@ function ConfigModal({
     );
   };
 
-  // Combine installed models + catalog entries for the Default Model selector
+  // Combine installed models + catalog entries for the Default Model selector (never include engine name 'llama.cpp')
+  const cleanAiModel = aiModel && aiModel !== 'llama.cpp' ? aiModel : '';
   const selectableModels = Array.from(
     new Set([
       ...installedModels,
       ...catalog.map((c) => c.id),
-      ...(aiModel ? [aiModel] : [])
+      ...(cleanAiModel ? [cleanAiModel] : [])
     ])
-  );
+  ).filter((m) => m && m !== 'llama.cpp');
 
   const effectiveDefaultModel =
-    pendingUnpulledModel || aiModel || hardware?.default_selected_model || selectableModels[0] || '';
+    pendingUnpulledModel || cleanAiModel || hardware?.default_selected_model || selectableModels[0] || '';
   const promptUnpulledTarget =
     pendingUnpulledModel && !isModelInstalled(pendingUnpulledModel)
       ? pendingUnpulledModel
@@ -209,18 +220,18 @@ function ConfigModal({
     ? catalog.find((c) => c.id === promptUnpulledTarget)
     : null;
 
-  const runOllamaAction = async (action, model = null) => {
+  const runAiAction = async (action, model = null) => {
     setOllamaBusy(true);
     setStatusBanner({ msg: '', error: false });
     try {
-      const res = await fetch('/api/hmi/ai/control', {
+      const res = await fetch('/api/ai/control', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, model })
       });
       const data = await res.json();
       const outcome = (data && data.result && typeof data.result === 'object') ? data.result : data;
-      const errStatuses = ['ERROR', 'BINARY_NOT_FOUND', 'START_TIMEOUT', 'OLLAMA_OFFLINE'];
+      const errStatuses = ['ERROR', 'NOT_INSTALLED', 'NO_MODELS', 'BUSY'];
       const isErr = !res.ok || data.is_error || errStatuses.includes(outcome?.status);
 
       if (isErr) {
@@ -229,7 +240,7 @@ function ConfigModal({
         setStatusBanner({ msg: outcome?.message || `Completed: ${action}`, error: false });
       }
 
-      if (action === 'pull_async' || action === 'pull') {
+      if (['pull', 'download', 'update_model', 'install_engine', 'update_engine'].includes(action)) {
         setIsPullPolling(true);
       }
       if (onRefreshAiStatus) await onRefreshAiStatus();
@@ -331,7 +342,7 @@ function ConfigModal({
     if (onSaveAiConfig) {
       await onSaveAiConfig({ model: modelId, auto_unload: autoUnload });
     }
-    await runOllamaAction('pull_async', modelId);
+    await runAiAction('pull', modelId);
   };
 
   const handleDeleteOverride = async (key) => {
@@ -544,6 +555,60 @@ function ConfigModal({
           </button>
         </div>
 
+        {/* Locked Progress Bar (Always visible above scrollable body while downloading/working) */}
+        {(aiDownload?.active || aiTask?.active || updateProgress?.active) && (() => {
+          const isDl = Boolean(aiDownload?.active);
+          const isTask = !isDl && Boolean(aiTask?.active);
+          const pct = isDl
+            ? Math.min(100, Math.max(2, Math.round(Number(aiDownload.percent || 0))))
+            : isTask
+            ? Math.min(100, Math.max(2, Math.round(Number(aiTask.percent || 0))))
+            : Math.min(100, Math.max(2, Math.round(Number(updateProgress?.percent || 0))));
+          const title = isDl
+            ? (aiDownload.phase_label || `Downloading ${aiDownload.model || 'AI'}...`)
+            : isTask
+            ? (aiTask.task_label || 'Local AI Working...')
+            : (updateProgress?.stage || 'Updating SPECTRA...');
+          const detail = isDl
+            ? (aiDownload.status_text || '')
+            : isTask
+            ? (aiTask.detail || aiTask.step || '')
+            : (updateProgress?.message || '');
+          const speed = isDl && aiDownload.speed_mbps > 0 ? `${aiDownload.speed_mbps} MB/s` : '';
+          const eta = isDl ? aiDownload.eta_sec : isTask ? aiTask.eta_seconds : 0;
+          return (
+            <div className="shrink-0 bg-[#0B0D14]/95 border-b border-cyan-500/50 px-5 py-2.5 font-mono text-xs shadow-[0_4px_18px_rgba(0,240,255,0.16)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-block w-2 h-2 rounded-full bg-[#00F0FF] animate-ping shrink-0" />
+                  <span className="font-extrabold text-[#FCEE09] uppercase tracking-wider shrink-0">{title}</span>
+                  {detail && <span className="text-zinc-300 text-[11px] truncate">{detail}</span>}
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0 text-[11px]">
+                  {speed && <span className="text-cyan-300">{speed}</span>}
+                  {eta > 0 && <span className="text-amber-400">~{Math.ceil(eta)}s ETA</span>}
+                  <span className="font-extrabold text-[#00F0FF]">{pct}%</span>
+                  {isDl && (
+                    <button
+                      type="button"
+                      onClick={() => runAiAction('cancel')}
+                      className="px-2 py-0.5 bg-red-900/80 hover:bg-red-700 border border-red-500/70 text-red-100 font-bold rounded text-[10px] cursor-pointer"
+                    >
+                      {t('cfgBtnCancelPull')}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="w-full h-2 bg-black/80 rounded-full overflow-hidden border border-cyan-900/70 p-[1px]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#FCEE09] via-[#00F0FF] to-purple-500 transition-all duration-300 shadow-[0_0_10px_rgba(0,240,255,0.5)]"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Status Feedback */}
         {statusBanner.msg && (
           <div
@@ -567,7 +632,24 @@ function ConfigModal({
               aiSystem={aiSystem}
               aiDownload={aiDownload}
               autoUnload={autoUnload}
-              ollamaInfo={ollamaInfo}
+              autoUpdateModels={autoUpdateModels}
+              enableReasoning={enableReasoning}
+              aiBenchmarks={aiBenchmarks}
+              aiBenchmarkRunning={aiBenchmarkRunning}
+              onRunAiBenchmark={async (m) => {
+                if (!onRunAiBenchmark) return;
+                const res = await onRunAiBenchmark(m);
+                if (res && !res.success) {
+                  setStatusBanner({ msg: res.error || 'Benchmark failed.', error: true });
+                } else if (res?.benchmark) {
+                  setStatusBanner({
+                    msg: `Benchmark complete (${res.benchmark.model}): ${res.benchmark.tok_per_sec} tok/s (${res.benchmark.speed_tier}).`,
+                    error: false,
+                  });
+                }
+              }}
+              runtimeInfo={runtimeInfo}
+              aiUpdates={aiUpdates}
               hardware={hardware}
               installedModels={installedModels}
               loadedModels={loadedModels}
@@ -580,12 +662,12 @@ function ConfigModal({
               setPendingUnpulledModel={setPendingUnpulledModel}
               pullModelInput={pullModelInput}
               setPullModelInput={setPullModelInput}
-              ollamaBusy={ollamaBusy}
+              aiBusy={ollamaBusy}
               isModelInstalled={isModelInstalled}
               onToggleAi={onToggleAi}
               onSaveAiConfig={onSaveAiConfig}
               onRefreshAiStatus={onRefreshAiStatus}
-              runOllamaAction={runOllamaAction}
+              runAiAction={runAiAction}
               handleSelectDefaultModel={handleSelectDefaultModel}
               handlePullAndUseSelectedModel={handlePullAndUseSelectedModel}
             />

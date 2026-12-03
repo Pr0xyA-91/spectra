@@ -51,7 +51,7 @@ class HmiSemanticAuditMixin:
         3-Tier Offline Semantic Hybrid Auditor:
         - Tier 1: Self-learning binary glossary & semantic term-substitution detection.
         - Tier 2: Zero-dependency cross-locale consensus & vector alignment scoring.
-        - Tier 3: Optional local Ollama reviewer (127.0.0.1:11434 only).
+        - Tier 3: Optional local llama.cpp reviewer (127.0.0.1:11435 only).
         """
         start_time = time.time()
         self._update_semantic_progress(
@@ -196,10 +196,10 @@ class HmiSemanticAuditMixin:
 
             avg_alignment = round(scores_sum / evaluated_count, 3) if evaluated_count else 1.0
 
-            # Tier 3: Local Ollama Reviewer (Strictly 127.0.0.1:11434)
-            tier3_info = self.check_local_ollama()
+            # Tier 3: Direct llama.cpp (llama-server) Reviewer (Strictly 127.0.0.1:11435)
+            tier3_info = self.check_local_llama()
             tier3_reviews: List[Dict[str, Any]] = []
-            total_ollama_ms = 0
+            total_llama_ms = 0
             active_model = None
 
             if not use_ollama:
@@ -212,19 +212,8 @@ class HmiSemanticAuditMixin:
                     eta_sec=0,
                 )
             else:
-                if not tier3_info.get("available") and self._find_ollama_binary():
-                    self._update_semantic_progress(
-                        status="TIER3_STARTUP",
-                        percent=25.0,
-                        phase_label="Tier 3: Spawning Local Ollama Engine...",
-                        detail_text="Starting local daemon on 127.0.0.1:11434...",
-                    )
-                    self.control_local_ollama("start")
-                    tier3_info = self.check_local_ollama()
-
                 hw_info = self.probe_host_hardware()
-                cores = hw_info.get("cpu", {}).get("logical_cores", 2)
-                threads = max(1, min(cores, 8))
+                threads = int(hw_info.get("recommended_threads", 2) or 2)
 
                 installed_models = tier3_info.get("models", [])
                 desired_model = ollama_model or hw_info.get("default_selected_model") or hw_info.get("recommended_model")
@@ -235,18 +224,27 @@ class HmiSemanticAuditMixin:
                 elif installed_models:
                     active_model = installed_models[0]
                 else:
-                    active_model = desired_model or "qwen2.5:1.5b"
-                    tier3_info["status_message"] = f"Model '{active_model}' is not pulled yet. Click 'Pull Selected Model' to install."
+                    active_model = desired_model or "gemma4:e2b"
+                    tier3_info["status_message"] = f"Model '{active_model}' is not downloaded yet. Click 'Download' to install."
 
                 self._update_semantic_progress(
                     status="TIER3_STARTUP",
                     percent=28.0,
-                    phase_label=f"Tier 3: Initializing Local AI Engine ({active_model})...",
-                    detail_text="Connecting to local daemon on 127.0.0.1:11434...",
+                    phase_label=f"Tier 3: Loading llama-server ({active_model})...",
+                    detail_text="Starting direct llama.cpp engine on 127.0.0.1:11435...",
                     model=active_model or "",
                 )
 
-                if tier3_info.get("available") and installed_models and active_model in installed_models:
+                model_ready = False
+                if installed_models and active_model in installed_models:
+                    ok_load, load_msg = self.ensure_model_loaded(active_model, ctx_size=4096, threads=threads)
+                    if ok_load:
+                        model_ready = True
+                        tier3_info = self.check_local_llama()
+                    else:
+                        tier3_info["status_message"] = load_msg
+
+                if model_ready and installed_models and active_model in installed_models:
                     t_loop0 = time.time()
                     _ai_cancel_epoch = None
                     try:
@@ -291,26 +289,25 @@ class HmiSemanticAuditMixin:
                         )
                         payload = json.dumps({
                             "model": active_model,
-                            "prompt": prompt_text,
+                            "messages": [{"role": "user", "content": prompt_text}],
                             "stream": False,
-                            "format": "json",
-                            "options": {
-                                "num_thread": threads,
-                                "temperature": 0.1,
-                            },
-                            "keep_alive": "5m",
+                            "temperature": 0.1,
+                            "max_tokens": 512,
+                            "response_format": {"type": "json_object"},
+                            "chat_template_kwargs": {"enable_thinking": False},
                         }).encode("utf-8")
                         t_req0 = time.time()
                         try:
                             req = urllib.request.Request(
-                                "http://127.0.0.1:11434/api/generate",
+                                "http://127.0.0.1:11435/v1/chat/completions",
                                 data=payload,
                                 headers={"Content-Type": "application/json", "User-Agent": "SPECTRA-Offline-Auditor"}
                             )
                             with urllib.request.urlopen(req, timeout=45.0) as resp:
                                 if resp.status == 200:
                                     res_data = json.loads(resp.read().decode("utf-8"))
-                                    raw_resp = res_data.get("response", "{}").strip()
+                                    choices = res_data.get("choices") or []
+                                    raw_resp = ((choices[0].get("message") or {}).get("content") or "{}").strip() if choices else "{}"
                                     if raw_resp.startswith("```"):
                                         raw_resp = re.sub(r"^```[a-zA-Z]*\s*", "", raw_resp)
                                         raw_resp = re.sub(r"\s*```$", "", raw_resp).strip()
@@ -332,28 +329,29 @@ class HmiSemanticAuditMixin:
                                         "model": active_model,
                                         "is_correct": is_corr,
                                         "verdict": "VERIFIED_OK" if is_corr else "DEFECT_CONFIRMED",
-                                        "reason": llm_resp.get("reason", "") or "Reviewed by local Ollama model.",
+                                        "reason": llm_resp.get("reason", "") or "Reviewed by local Gemma (llama.cpp) model.",
                                         "suggested_translation": llm_resp.get("suggested_translation") or c.get("suggested_val") or c["target_val"],
                                         "elapsed_ms": int((time.time() - t_req0) * 1000),
                                     }
                                     tier3_reviews.append(review)
+                                    c["ai_review"] = review
                                     c["ollama_review"] = review
                                     if not is_corr and review["suggested_translation"]:
                                         c["suggested_val"] = review["suggested_translation"]
                         except Exception:
                             pass
 
-                    total_ollama_ms = int((time.time() - t_loop0) * 1000)
+                    total_llama_ms = int((time.time() - t_loop0) * 1000)
                     if auto_unload:
                         try:
-                            self.control_local_ollama("unload", active_model)
+                            self.control_local_ai("unload", active_model)
                         except Exception:
                             pass
 
             tier3_info["reviews"] = tier3_reviews
             tier3_info["executed"] = bool(use_ollama)
             tier3_info["active_model"] = active_model
-            tier3_info["total_elapsed_ms"] = total_ollama_ms
+            tier3_info["total_elapsed_ms"] = total_llama_ms
             tier3_info["confirmed_defects_count"] = sum(1 for r in tier3_reviews if not r.get("is_correct"))
             tier3_info["verified_ok_count"] = sum(1 for r in tier3_reviews if r.get("is_correct"))
             tier3_info["ram_unloaded"] = bool(auto_unload and tier3_reviews)

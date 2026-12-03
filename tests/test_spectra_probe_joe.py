@@ -195,7 +195,7 @@ class TestSpectraProbeJoe(unittest.TestCase):
         }
         with patch.object(spectra_ai, "_resolve_active_model", return_value=(True, "mock-model", "")), \
              patch.object(spectra_ai, "is_cancel_requested", return_value=False), \
-             patch.object(spectra_ai, "_query_ollama_json", return_value=(None, "timeout")):
+             patch.object(spectra_ai, "_query_llama_json", return_value=(None, "timeout")):
             res = spectra_ai.calibrate_eeprom_offsets_from_joe(bundle)
 
         self.assertTrue(res["success"])

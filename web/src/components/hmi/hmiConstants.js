@@ -1,15 +1,12 @@
 // Shared fallback catalogs, locale lists, and pure helpers for HmiInspectorTab
 
 export const FALLBACK_MODEL_CATALOG = [
-  { id: 'qwen2.5:0.5b', name: 'Qwen 2.5 0.5B (Ultra-Light)', min_ram_mb: 800, disk_mb: 398, languages: '29+ CS/EN/DE/ZH', speed_cpu: 'Fast (~1.5s/phrase)', compatibility: 'RECOMMENDED' },
-  { id: 'qwen2.5:1.5b', name: 'Qwen 2.5 1.5B (Balanced)', min_ram_mb: 1600, disk_mb: 986, languages: '29+ CS/EN/DE/ZH', speed_cpu: 'Medium (~3.5s/phrase)', compatibility: 'COMPATIBLE' },
-  { id: 'llama3.2:1b', name: 'Llama 3.2 1B (Meta)', min_ram_mb: 1200, disk_mb: 1300, languages: 'Multilingual', speed_cpu: 'Fast (~2s/phrase)', compatibility: 'COMPATIBLE' },
-  { id: 'gemma2:2b', name: 'Gemma 2 2B (Google)', min_ram_mb: 2600, disk_mb: 1600, languages: 'Multilingual', speed_cpu: 'Moderate (~5s/phrase)', compatibility: 'COMPATIBLE' },
-  { id: 'llama3.2:3b', name: 'Llama 3.2 3B (Meta)', min_ram_mb: 3200, disk_mb: 2000, languages: 'Multilingual', speed_cpu: 'Moderate (~4s/phrase)', compatibility: 'COMPATIBLE' },
-  { id: 'qwen2.5:3b', name: 'Qwen 2.5 3B (High Accuracy)', min_ram_mb: 3200, disk_mb: 1900, languages: '29+ High Accuracy', speed_cpu: 'Slow without AVX2/GPU', compatibility: 'COMPATIBLE' },
-  { id: 'mistral:7b', name: 'Mistral 7B (Mistral AI)', min_ram_mb: 5500, disk_mb: 4100, languages: 'Multilingual', speed_cpu: 'Requires GPU / >=16GB RAM', compatibility: 'HEAVY_FOR_CPU' },
-  { id: 'qwen2.5:7b', name: 'Qwen 2.5 7B (Studio Grade)', min_ram_mb: 5800, disk_mb: 4700, languages: '29+ Studio Grade', speed_cpu: 'Requires GPU / >=16GB RAM', compatibility: 'HEAVY_FOR_CPU' },
-  { id: 'llama3.1:8b', name: 'Llama 3.1 8B (Meta)', min_ram_mb: 6200, disk_mb: 4900, languages: 'Multilingual', speed_cpu: 'Requires GPU / >=16GB RAM', compatibility: 'HEAVY_FOR_CPU' },
+  { id: 'gemma3:1b', name: 'Gemma 3 1B (Google Ultra-Light)', min_ram_mb: 1100, disk_mb: 815, languages: '140+ Multilingual (CS/DE/EN)', speed_cpu: 'Fast (~2s/prompt)', supports_vision: false, compatibility: 'COMPATIBLE' },
+  { id: 'gemma3:4b', name: 'Gemma 3 4B (Google Lightweight Vision)', min_ram_mb: 3600, disk_mb: 3300, languages: '140+ Multilingual + Photos', speed_cpu: 'Balanced (Vision-Capable)', supports_vision: true, compatibility: 'RECOMMENDED' },
+  { id: 'gemma4:e2b', name: 'Gemma 4 E2B (Google Edge Vision + 128K)', min_ram_mb: 6000, disk_mb: 5500, languages: '140+ Multimodal (Text + Photo)', speed_cpu: 'Fast Edge Multimodal (128K ctx)', supports_vision: true, compatibility: 'COMPATIBLE' },
+  { id: 'gemma4:e4b', name: 'Gemma 4 E4B (Google Workshop Vision + 128K)', min_ram_mb: 10200, disk_mb: 9600, languages: '140+ High-Accuracy + Photos', speed_cpu: 'Best on >=10GB VRAM / 16GB+ RAM', supports_vision: true, compatibility: 'HEAVY_FOR_CPU' },
+  { id: 'gemma4:26b', name: 'Gemma 4 26B MoE (Google Fast Workstation, 4B Active)', min_ram_mb: 19000, disk_mb: 18000, languages: '140+ MoE Workstation + 256K ctx', speed_cpu: '26B Quality at ~4B Speed', supports_vision: true, compatibility: 'HEAVY_FOR_CPU' },
+  { id: 'gemma4:31b', name: 'Gemma 4 31B Dense (Google Studio Frontier)', min_ram_mb: 22000, disk_mb: 20000, languages: '140+ Frontier Dense + 256K ctx', speed_cpu: 'Requires >=20GB VRAM / 32GB+ RAM', supports_vision: true, compatibility: 'HEAVY_FOR_CPU' },
 ];
 
 export const FALLBACK_LANGUAGES = [
@@ -44,8 +41,8 @@ export function buildEffectiveModelCatalog(aiStatus) {
     });
   }
 
-  // 3. Overlay any locally installed models detected in Ollama daemon
-  const installed = aiStatus?.ollama?.models || [];
+  // 3. Overlay any locally installed models detected in local llama.cpp runtime
+  const installed = aiStatus?.runtime?.models || [];
   installed.forEach((ins) => {
     const insId = typeof ins === 'string' ? ins : ins?.name || '';
     if (!insId) return;
@@ -67,7 +64,7 @@ export function buildEffectiveModelCatalog(aiStatus) {
   });
 
   // Mark recommended model if matching backend recommendation
-  const recId = aiStatus?.hardware?.recommended_model || 'qwen2.5:0.5b';
+  const recId = aiStatus?.hardware?.recommended_model || 'gemma3:4b';
   if (catalogMap.has(recId)) {
     catalogMap.get(recId).is_recommended = true;
   }

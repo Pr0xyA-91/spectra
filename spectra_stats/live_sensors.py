@@ -909,9 +909,11 @@ def query_live_sensors(
                         conn.query_encrypted("@t2:818000\r\n", key=0x22, timeout=0.8)
                         conn.query_encrypted("@t3\r\n", key=0x23, timeout=0.6)
                         setattr(conn, "_is_smart_connect", True)
+                        setattr(conn, "wire_mode", "smart_connect")
                         tf_resp = conn.query_encrypted("@TF:\r\n", key=0x42, timeout=1.0)
                 elif tf_resp:
                     setattr(conn, "_is_smart_connect", True)
+                    setattr(conn, "wire_mode", "smart_connect")
             else:
                 wire_tx = jp.encode_wire(jp.build_encrypted_frame("@TF:\r\n", 0x42), getattr(conn, "wire_carrier", None))
                 conn.write(wire_tx)

@@ -1,5 +1,5 @@
-import React from 'react';
-import { Database, Upload, RefreshCw, Search, ShieldCheck, Download } from 'lucide-react';
+import React, { useState } from 'react';
+import { Database, Upload, RefreshCw, Search, ShieldCheck, Download, Sparkles } from 'lucide-react';
 
 export default function MachineLibrarySection({
   t,
@@ -24,6 +24,38 @@ export default function MachineLibrarySection({
 }) {
   const addedMachines = offsetDbCheck?.added_machines || [];
   const updatedMachines = offsetDbCheck?.updated_machines || [];
+  const [aiSearchBusy, setAiSearchBusy] = useState(false);
+  const [aiSearchMatches, setAiSearchMatches] = useState(null);
+  const [aiSearchNote, setAiSearchNote] = useState('');
+
+  const handleAiFleetSearch = async () => {
+    const q = (librarySearch || '').trim();
+    if (!q) {
+      setAiSearchMatches(null);
+      setAiSearchNote('');
+      return;
+    }
+    setAiSearchBusy(true);
+    setAiSearchNote('');
+    try {
+      const res = await fetch('/api/ai/search_machines', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q, machines: machineCatalog }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setAiSearchNote(data.error || 'AI fleet search failed.');
+      } else {
+        setAiSearchMatches(Array.isArray(data.matches) ? data.matches : []);
+        setAiSearchNote(data.explanation || `Matched ${data.count || 0} machine(s).`);
+      }
+    } catch (err) {
+      setAiSearchNote(err.message || 'AI fleet search failed.');
+    } finally {
+      setAiSearchBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -174,20 +206,53 @@ export default function MachineLibrarySection({
         </div>
       )}
 
-      <div className="relative">
-        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-2.5" />
-        <input
-          type="text"
-          value={librarySearch}
-          onChange={(e) => setLibrarySearch(e.target.value)}
-          placeholder={t('cfgLibrarySearchPlaceholder')}
-          className="w-full bg-zinc-950 border border-zinc-700 rounded pl-8 pr-3 py-1.5 text-xs text-white outline-none focus:border-purple-400"
-        />
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-2.5" />
+          <input
+            type="text"
+            value={librarySearch}
+            onChange={(e) => {
+              setLibrarySearch(e.target.value);
+              if (!e.target.value.trim()) {
+                setAiSearchMatches(null);
+                setAiSearchNote('');
+              }
+            }}
+            placeholder={t('cfgLibrarySearchPlaceholder')}
+            className="w-full bg-zinc-950 border border-zinc-700 rounded pl-8 pr-3 py-1.5 text-xs text-white outline-none focus:border-purple-400"
+          />
+        </div>
+        <button
+          type="button"
+          disabled={aiSearchBusy || !librarySearch.trim()}
+          onClick={handleAiFleetSearch}
+          className="px-2.5 py-1.5 bg-purple-800/70 hover:bg-purple-700 disabled:opacity-40 border border-purple-400/60 text-white rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+          title="Natural-language Local AI fleet search"
+        >
+          <Sparkles className="w-3 h-3" />
+          <span>{aiSearchBusy ? '...' : 'AI Search'}</span>
+        </button>
       </div>
+      {aiSearchNote && (
+        <div className="flex items-center justify-between text-[10px] font-mono text-purple-300 bg-purple-950/30 border border-purple-700/50 rounded px-2.5 py-1">
+          <span>{aiSearchNote}</span>
+          {aiSearchMatches !== null && (
+            <button
+              type="button"
+              onClick={() => { setAiSearchMatches(null); setAiSearchNote(''); }}
+              className="text-zinc-400 hover:text-white underline cursor-pointer ml-2"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
-        {machineCatalog
+        {(aiSearchMatches !== null ? aiSearchMatches : machineCatalog)
           .filter((m) => {
+            if (aiSearchMatches !== null) return true;
             const q = librarySearch.trim().toLowerCase();
             if (!q) return true;
             return (

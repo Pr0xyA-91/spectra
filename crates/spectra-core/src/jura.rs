@@ -30,11 +30,6 @@ pub enum JuraCommand {
     ReadOpticalBeanSensor,
     ReadEEPROMWord { addr: u16, mode: AddressingMode },
     ReadEEPROMBlock { block_index: u16, mode: AddressingMode },
-    RecalculateCRC,  // AN:0B (safe checksum rebuild into RE:0075)
-    EnterTestMode,   // AN:20
-    ExitTestMode,    // AN:21
-    PulsePump,       // FA:08 (safe actuator test)
-    ExecuteFunction(u8), // FN:xx
     RawSafe(String), // User custom query verified against safety invariants
 }
 
@@ -274,15 +269,72 @@ impl JuraProtocol {
     /// Strict read-only diagnostic command allowlist (mirrors `serial_io.SAFE_READ_PREFIXES`).
     pub const SAFE_READ_PREFIXES: &'static [&'static str] = &[
         "TY:", "IC:", "HZ:", "CS:", "AS:", "RT:", "RE:", "TL:",
-        "TY$:", "TL$:", "TP$:", "T1$:", "T2$:", "T3$:", "TX$:", "TZ$:",
-        "EX$:", "CS$:", "HZ$:", "RE$:", "RT$:", "DS$:", "GS$:", "SS$:",
-        "ST$:", "IC$:", "RR$:", "AS$:",
+        "TY$:", "TL$:", "CS$:", "IC$:", "HZ$:", "AS$:", "ST$:",
+        "TP$:", "T1$:", "T2$:", "T3$:", "RE$:", "RT$:",
         "@T0", "@T1", "@T2:", "@T3", "@TR:", "@TG:", "@TF:", "@TM:",
     ];
 
+    fn is_exact_hex_len(s: &str, min_len: usize, max_len: usize) -> bool {
+        (min_len..=max_len).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    fn matches_readonly_grammar(upper: &str) -> bool {
+        if matches!(
+            upper,
+            "TY:"
+                | "IC:"
+                | "HZ:"
+                | "CS:"
+                | "AS:"
+                | "TL:"
+                | "TY$:"
+                | "TL$:"
+                | "CS$:"
+                | "IC$:"
+                | "HZ$:"
+                | "AS$:"
+                | "ST$:"
+                | "T1$:"
+                | "T2$:"
+                | "T3$:"
+                | "@T0"
+                | "@T1"
+                | "@T3"
+                | "@TF:"
+                | "@TM:"
+        ) {
+            return true;
+        }
+        if let Some(rest) = upper.strip_prefix("RT:").or_else(|| upper.strip_prefix("RT$:")) {
+            return rest.is_empty()
+                || ((rest.len() == 2 || rest.len() == 4)
+                    && rest.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+        if let Some(rest) = upper.strip_prefix("RE:").or_else(|| upper.strip_prefix("RE$:")) {
+            return (rest.len() == 2 || rest.len() == 4)
+                && rest.bytes().all(|b| b.is_ascii_hexdigit());
+        }
+        if let Some(rest) = upper.strip_prefix("TP$:") {
+            return rest.is_empty() || matches!(rest.as_bytes(), [b'1'..=b'4']);
+        }
+        if let Some(rest) = upper.strip_prefix("@T2:") {
+            return Self::is_exact_hex_len(rest, 2, 16);
+        }
+        if let Some(rest) = upper.strip_prefix("@TR:") {
+            let parts: Vec<&str> = rest.split(',').collect();
+            return (1..=3).contains(&parts.len())
+                && parts.iter().all(|p| Self::is_exact_hex_len(p, 2, 2));
+        }
+        if let Some(rest) = upper.strip_prefix("@TG:") {
+            return Self::is_exact_hex_len(rest, 2, 4);
+        }
+        false
+    }
+
     /// Validates that a hardware command is a single-line, printable ASCII
-    /// read-only diagnostic query. Rejects standby/reset/EEPROM-write commands
-    /// and any unlisted actuator or service command (e.g. `FN:`, `PA:`, `S0:`).
+    /// read-only diagnostic query matching the anchored read-only grammar.
+    /// Rejects standby/reset/EEPROM-write commands, `&`/`;` delimiters, and
+    /// any unlisted actuator or service command (e.g. `FN:`, `PA:`, `S0:`).
     pub fn validate_safety(raw_cmd: &str) -> Result<(), CoreError> {
         // Strip at most one trailing line terminator so embedded CRLF injection fails below.
         let stripped = if let Some(s) = raw_cmd.strip_suffix("\r\n") {
@@ -310,6 +362,12 @@ impl JuraProtocol {
                 "Command contains control characters or non-ASCII bytes".into(),
             ));
         }
+        if stripped.contains('&') || stripped.contains(';') {
+            return Err(CoreError::SafetyViolation(
+                "Multi-command delimiter ('&' or ';') is strictly forbidden in hardware command"
+                    .into(),
+            ));
+        }
         let clean = stripped.to_ascii_uppercase();
         if clean == "AN" || clean.starts_with("AN:") {
             return Err(CoreError::SafetyViolation(format!(
@@ -330,12 +388,9 @@ impl JuraProtocol {
                 "Command '{clean}' mutates EEPROM; forbidden in read-only telemetry profile"
             )));
         }
-        if !Self::SAFE_READ_PREFIXES
-            .iter()
-            .any(|prefix| clean.starts_with(prefix))
-        {
+        if !Self::matches_readonly_grammar(&clean) {
             return Err(CoreError::SafetyViolation(format!(
-                "Command '{clean}' is not in the strict read-only telemetry allowlist"
+                "Command '{clean}' does not match strict read-only telemetry grammar"
             )));
         }
         Ok(())
@@ -360,11 +415,6 @@ impl JuraProtocol {
                 AddressingMode::TwoDigit => format!("RT:{:02X}\r\n", block_index & 0xFF),
                 AddressingMode::FourDigit => format!("RT:{:04X}\r\n", block_index),
             },
-            JuraCommand::RecalculateCRC => "AN:0B\r\n".into(),
-            JuraCommand::EnterTestMode => "AN:20\r\n".into(),
-            JuraCommand::ExitTestMode => "AN:21\r\n".into(),
-            JuraCommand::PulsePump => "FA:08\r\n".into(),
-            JuraCommand::ExecuteFunction(fn_id) => format!("FN:{:02X}\r\n", fn_id),
             JuraCommand::RawSafe(s) => {
                 Self::validate_safety(s)?;
                 format!("{}\r\n", s.trim())
@@ -811,11 +861,14 @@ impl SmartConnectCipher {
         out
     }
 
-    pub fn unescape_frame(data: &[u8]) -> Vec<u8> {
+    pub fn unescape_frame(data: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(data.len());
         let mut i = 0;
         while i < data.len() {
-            if data[i] == 0x1B && i + 1 < data.len() {
+            if data[i] == 0x1B {
+                if i + 1 >= data.len() {
+                    return None;
+                }
                 i += 1;
                 out.push(data[i] ^ 0x80);
             } else {
@@ -823,7 +876,7 @@ impl SmartConnectCipher {
             }
             i += 1;
         }
-        out
+        Some(out)
     }
 
     /// Builds an encrypted Smart Connect frame: '&' + escape(key + crypt(cmd + "\r\n", key)) + '\r\n'
@@ -859,8 +912,8 @@ impl SmartConnectCipher {
         if !clean.starts_with(b"&") || clean.len() < 2 {
             return None;
         }
-        let body = Self::unescape_frame(&clean[1..]);
-        if body.is_empty() {
+        let body = Self::unescape_frame(&clean[1..])?;
+        if body.len() < 2 {
             return None;
         }
         let key = body[0];
@@ -1040,6 +1093,54 @@ impl<T: Transport> JuraClient<T> {
         Err(last_err.unwrap_or(HalError::Timeout(self.timeout)))
     }
 
+    fn select_smart_connect_key(cmd_trimmed: &str) -> u8 {
+        let upper = cmd_trimmed.to_ascii_uppercase();
+        if upper.starts_with("@TF") {
+            0x42
+        } else if upper.starts_with("@T1") {
+            0x21
+        } else if upper.starts_with("@T2") {
+            0x22
+        } else if upper.starts_with("@T3") {
+            0x23
+        } else if upper.starts_with("@TG:43") {
+            0x40
+        } else if upper.starts_with("@TG:C0") {
+            0x41
+        } else {
+            0x20
+        }
+    }
+
+    fn scan_smart_connect_frames(buf: &[u8], cmd_clean: &str) -> Option<String> {
+        let mut search_idx = 0usize;
+        while search_idx < buf.len() {
+            let Some(rel_amp) = buf[search_idx..].iter().position(|&b| b == b'&') else {
+                break;
+            };
+            let amp = search_idx + rel_amp;
+            let Some(rel_end) = buf[amp..].windows(2).position(|w| w == b"\r\n") else {
+                break;
+            };
+            let end = amp + rel_end;
+            if let Some(nested_rel) = buf[amp + 1..end].iter().position(|&b| b == b'&') {
+                search_idx = amp + 1 + nested_rel;
+                continue;
+            }
+            let frame = &buf[amp..end + 2];
+            let Some(pt) = SmartConnectCipher::decode_frame(frame) else {
+                search_idx = amp + 1;
+                continue;
+            };
+            search_idx = end + 2;
+            if pt.trim() == cmd_clean {
+                continue;
+            }
+            return Some(pt);
+        }
+        None
+    }
+
     async fn send_command_with_carrier(
         &mut self,
         cmd: &JuraCommand,
@@ -1047,15 +1148,32 @@ impl<T: Transport> JuraClient<T> {
     ) -> HalResult<JuraResponse> {
         let formatted = JuraProtocol::format_command(cmd)
             .map_err(|e| HalError::HardwareFault(e.to_string()))?;
+        JuraProtocol::validate_safety(&formatted)
+            .map_err(|e| HalError::HardwareFault(e.to_string()))?;
+
+        let cmd_clean = formatted.trim();
+        let is_smart_connect = cmd_clean.starts_with('@');
+
+        let tx_wire: Vec<u8> = if is_smart_connect {
+            let sc_key = Self::select_smart_connect_key(cmd_clean);
+            let sc_frame = SmartConnectCipher::build_frame(formatted.as_bytes(), sc_key);
+            if self.obfuscate_4byte {
+                JuraProtocol::encode_wire_bytes_with_carrier(&sc_frame, carrier)
+            } else {
+                sc_frame
+            }
+        } else if self.obfuscate_4byte {
+            JuraProtocol::encode_wire_frame_with_carrier(&formatted, carrier)
+        } else {
+            formatted.as_bytes().to_vec()
+        };
 
         if self.obfuscate_4byte {
-            let wire = JuraProtocol::encode_wire_frame_with_carrier(&formatted, carrier);
-            jura_codec::write_paced_groups(&mut self.transport, &wire, self.inter_byte_delay)
+            jura_codec::write_paced_groups(&mut self.transport, &tx_wire, self.inter_byte_delay)
                 .await?;
         } else {
-            let wire = formatted.as_bytes().to_vec();
             self.transport
-                .write_raw(&wire, Some(self.inter_byte_delay))
+                .write_raw(&tx_wire, Some(self.inter_byte_delay))
                 .await?;
         }
 
@@ -1095,11 +1213,20 @@ impl<T: Transport> JuraClient<T> {
                     decoded_bytes.push(jura_codec::decode_quad(&quad)?);
                     decoded_groups += 1;
                 }
-                if decoded_bytes.ends_with(b"\r\n")
+                if is_smart_connect {
+                    if let Some(pt) = Self::scan_smart_connect_frames(&decoded_bytes, cmd_clean) {
+                        return Ok(JuraResponse::Ack(pt.trim().to_string()));
+                    }
+                } else if decoded_bytes.ends_with(b"\r\n")
                     || decoded_bytes.ends_with(b"\n")
                     || decoded_bytes.ends_with(b"\r")
                 {
                     break;
+                }
+            } else if is_smart_connect {
+                let scan_slice = raw_buf.strip_prefix(tx_wire.as_slice()).unwrap_or(&raw_buf);
+                if let Some(pt) = Self::scan_smart_connect_frames(scan_slice, cmd_clean) {
+                    return Ok(JuraResponse::Ack(pt.trim().to_string()));
                 }
             } else if (raw_buf.contains(&b'\n') || raw_buf.contains(&b'\r'))
                 && std::str::from_utf8(&raw_buf)
@@ -1107,6 +1234,10 @@ impl<T: Transport> JuraClient<T> {
             {
                 break;
             }
+        }
+
+        if is_smart_connect {
+            return Err(HalError::Timeout(self.timeout));
         }
 
         let decoded_str = if self.obfuscate_4byte {
@@ -1630,6 +1761,129 @@ mod tests {
         }
         assert!(SmartConnectCipher::decode_frame(b"invalid").is_none());
         assert!(SmartConnectCipher::decode_frame(b"&\r\n").is_none());
+        assert!(SmartConnectCipher::decode_frame(b"&\x1B\r\n").is_none());
+        assert!(SmartConnectCipher::decode_frame(b"&\x20\x1B\r\n").is_none());
+        assert!(SmartConnectCipher::decode_frame(b"&\x20\r\n").is_none());
+    }
+
+    #[test]
+    fn test_validate_safety_strict_grammar_and_delimiter_rejection() {
+        for good in [
+            "TY:", "IC:", "HZ:", "CS:", "AS:", "TL:",
+            "TY$:", "TL$:", "CS$:", "IC$:", "HZ$:", "AS$:", "ST$:",
+            "TP$:", "TP$:1", "TP$:4", "T1$:", "T2$:", "T3$:",
+            "RT:", "RT:70", "RT:0180", "RT$:", "RT$:00", "RT$:0180",
+            "RE:7E", "RE:0028", "RE$:00", "RE$:0010",
+            "@T0", "@T1", "@T3", "@TF:", "@TM:",
+            "@t2:818000", "@TR:32", "@TR:32,00", "@TR:32,00,01", "@TG:43", "@TG:C0",
+        ] {
+            assert_eq!(JuraProtocol::validate_safety(good), Ok(()), "Expected Ok for {good}");
+        }
+
+        for bad in [
+            "@TR:00&@tw:00,0000",
+            "@T0&@tw:00,0000",
+            "TY:;WE:0000,0000",
+            "TY:WE:0000,0000",
+            "RT:0000,WE:0000,0000",
+            "@T0WE:0000,0000",
+            "TX$:01",
+            "TZ$:",
+            "EX$:",
+            "DS$:",
+            "GS$:",
+            "SS$:",
+            "RR$:",
+            "RE:",
+            "RE:123",
+            "RT:123",
+            "TP$:5",
+            "@TR:32,00,01,02",
+            "@TG:43001",
+        ] {
+            assert!(
+                matches!(JuraProtocol::validate_safety(bad), Err(CoreError::SafetyViolation(_))),
+                "Expected SafetyViolation for {bad}"
+            );
+        }
+    }
+
+    struct MockSmartConnectTransport {
+        rx_wire: Vec<u8>,
+        pending_reply: Vec<u8>,
+    }
+
+    impl Transport for MockSmartConnectTransport {
+        fn write_raw<'a>(
+            &'a mut self,
+            payload: &'a [u8],
+            _d: Option<Duration>,
+        ) -> spectra_hal::BoxFuture<'a, HalResult<()>> {
+            Box::pin(async move {
+                self.rx_wire.extend_from_slice(payload);
+                let (decoded, rem) = JuraProtocol::decode_wire_bytes(&self.rx_wire);
+                if rem.is_empty() && decoded.ends_with(b"\r\n") {
+                    if let Some(pt) = SmartConnectCipher::decode_frame(&decoded) {
+                        let clean = pt.trim();
+                        // Optical echo first
+                        self.pending_reply.extend_from_slice(&self.rx_wire);
+                        if clean == "@T0" {
+                            let reply = SmartConnectCipher::build_frame(b"@t0", 0x20);
+                            self.pending_reply.extend_from_slice(
+                                &JuraProtocol::encode_wire_bytes_with_carrier(&reply, jura_codec::CARRIER_5B),
+                            );
+                        } else if clean == "@TF:" {
+                            let reply = SmartConnectCipher::build_frame(b"@tf:0000,0000", 0x42);
+                            self.pending_reply.extend_from_slice(
+                                &JuraProtocol::encode_wire_bytes_with_carrier(&reply, jura_codec::CARRIER_5B),
+                            );
+                        }
+                    }
+                    self.rx_wire.clear();
+                }
+                Ok(())
+            })
+        }
+
+        fn read_raw<'a>(
+            &'a mut self,
+            buf: &'a mut [u8],
+            timeout: Duration,
+        ) -> spectra_hal::BoxFuture<'a, HalResult<usize>> {
+            Box::pin(async move {
+                if self.pending_reply.is_empty() {
+                    return Err(HalError::Timeout(timeout));
+                }
+                let n = buf.len().min(self.pending_reply.len());
+                buf[..n].copy_from_slice(&self.pending_reply[..n]);
+                self.pending_reply.drain(..n);
+                Ok(n)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn test_jura_client_smart_connect_encrypted_roundtrip() {
+        let uart = MockSmartConnectTransport {
+            rx_wire: vec![],
+            pending_reply: vec![],
+        };
+        let mut client = JuraClient::new(uart)
+            .with_carrier(jura_codec::CARRIER_5B)
+            .with_inter_byte_delay(Duration::from_millis(0))
+            .with_timeout(Duration::from_millis(100));
+
+        let r0 = client
+            .send_command(&JuraCommand::RawSafe("@T0".into()))
+            .await
+            .expect("@T0 roundtrip");
+        assert_eq!(r0, JuraResponse::Ack("@t0".into()));
+
+        let r_tf = client
+            .send_command(&JuraCommand::RawSafe("@TF:".into()))
+            .await
+            .expect("@TF: roundtrip");
+        assert_eq!(r_tf, JuraResponse::Ack("@tf:0000,0000".into()));
     }
 
     #[test]

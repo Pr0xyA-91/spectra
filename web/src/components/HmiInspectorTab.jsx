@@ -148,7 +148,7 @@ function HmiInspectorTab({
     const controller = new AbortController();
     progressAbortRef.current = controller;
     try {
-      const res = await fetch('/api/hmi/ollama_progress', { signal: controller.signal });
+      const res = await fetch('/api/ai/progress', { signal: controller.signal });
       const data = await res.json();
       if (data && data.success && data.progress) {
         const prog = data.progress;
@@ -202,7 +202,7 @@ function HmiInspectorTab({
   // Check if download is already in progress when entering tab
   useEffect(() => {
     if (subTab === 'semantic') {
-      fetch('/api/hmi/ollama_progress')
+      fetch('/api/ai/progress')
         .then((r) => r.json())
         .then((d) => {
           if (d && d.success && d.progress && d.progress.active) {
@@ -270,14 +270,14 @@ function HmiInspectorTab({
     setIsOperatingOllama(true);
     setStatusMessage(null);
     try {
-      const res = await fetch('/api/hmi/ollama_control', {
+      const res = await fetch('/api/ai/control', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, model: modelTarget || ollamaModel }),
       });
       const data = await res.json();
       const resObj = data.result || {};
-      const isErr = data.is_error || !data.success || ['ERROR', 'BINARY_NOT_FOUND', 'OLLAMA_OFFLINE', 'START_TIMEOUT'].includes(resObj.status);
+      const isErr = data.is_error || !data.success || ['ERROR', 'NOT_INSTALLED', 'NO_MODELS', 'BUSY'].includes(resObj.status);
 
       if (data.ai_status || resObj.ai_status) {
         setAiStatus(data.ai_status || resObj.ai_status);

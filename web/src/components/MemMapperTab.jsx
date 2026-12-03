@@ -14,6 +14,7 @@ import { copyTextSafe } from '../utils/fetchSafe';
 
 function MemMapperTab({
   theme,
+  lang = 'en',
   selectedPort,
   liveData = null,
   liveDataRef = null,
@@ -58,6 +59,57 @@ function MemMapperTab({
   // Differential Scope Event Stream Log
   const [diffEvents, setDiffEvents] = useState([]);
   const [isDiffPaused, setIsDiffPaused] = useState(false);
+  const [diffActionText, setDiffActionText] = useState('');
+  const [diffExplainBusy, setDiffExplainBusy] = useState(false);
+  const [diffExplainResult, setDiffExplainResult] = useState(null);
+  const [diffExplainError, setDiffExplainError] = useState('');
+
+  const handleExplainDiff = async () => {
+    if (!aiEnabled) {
+      setDiffExplainError('Local AI is OFF. Enable Local AI first.');
+      return;
+    }
+    const changed = registers.filter((r) => r.is_changed);
+    if (changed.length === 0) {
+      setDiffExplainError('No changed registers detected yet. Capture a baseline and trigger a machine action first.');
+      return;
+    }
+    setDiffExplainBusy(true);
+    setDiffExplainError('');
+    beginAiWork?.();
+    try {
+      const diffEntries = changed.slice(0, 30).map((r) => ({
+        addr: r.hex_addr || `0x${r.addr.toString(16).toUpperCase().padStart(4, '0')}`,
+        old_val: r.baseline_val,
+        new_val: r.val,
+        delta: Number(r.val || 0) - Number(r.baseline_val || 0),
+      }));
+      const currentLive = liveDataRef?.current ?? liveData;
+      const res = await fetch('/api/ai/explain_diff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          diff_entries: diffEntries,
+          user_action: diffActionText.trim() || 'Machine operation on bench',
+          model_family: machineModel || currentLive?.machine_model || '',
+          ef_code: currentLive?.ef_code || '',
+          model: aiModel || '',
+          lang: lang || 'en',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setDiffExplainError(data.error || 'Failed to explain diff.');
+      } else {
+        setDiffExplainResult(data);
+      }
+    } catch (err) {
+      setDiffExplainError(err.message || 'Diff explanation request failed.');
+    } finally {
+      setDiffExplainBusy(false);
+      endAiWork?.();
+    }
+  };
 
   // --------------------------------------------------------------------------
   // Sub-Tab 2: Raw Sensor Telemetry State
@@ -765,6 +817,49 @@ function MemMapperTab({
             />
           }
         />
+      )}
+
+      {subTab === 'eeprom' && (
+        <div className="p-3 bg-black/40 border border-purple-800/50 rounded space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-purple-300 uppercase">✦ AI Live Diff Assistant</span>
+            <input
+              type="text"
+              value={diffActionText}
+              onChange={(e) => setDiffActionText(e.target.value)}
+              placeholder="Action performed (e.g. Brewed 2x Espresso, ran coffee rinse)..."
+              className="flex-1 min-w-[200px] bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1 text-xs text-white font-mono outline-none focus:border-purple-400"
+            />
+            <button
+              type="button"
+              disabled={!aiEnabled || diffExplainBusy}
+              onClick={handleExplainDiff}
+              className="px-3 py-1 bg-purple-700 hover:bg-purple-600 disabled:opacity-40 border border-purple-400/60 text-white font-bold rounded text-[11px] cursor-pointer"
+            >
+              {diffExplainBusy ? 'Analyzing Diff...' : '✦ Explain Diff'}
+            </button>
+          </div>
+          {diffExplainError && (
+            <div className="text-[11px] font-mono text-rose-300 bg-rose-950/40 border border-rose-700/50 rounded p-2">{diffExplainError}</div>
+          )}
+          {diffExplainResult && (
+            <div className="space-y-1.5 text-xs font-mono">
+              <div className="text-zinc-200">{diffExplainResult.summary}</div>
+              {Array.isArray(diffExplainResult.hypotheses) && diffExplainResult.hypotheses.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                  {diffExplainResult.hypotheses.map((h, i) => (
+                    <div key={i} className="p-2 bg-zinc-950/80 border border-zinc-800 rounded text-[11px]">
+                      <span className="text-cyan-300 font-bold">{h.addr}</span> →{' '}
+                      <span className="text-emerald-300 font-bold">{h.likely_name}</span>{' '}
+                      <span className="text-zinc-500">[{h.confidence}]</span>
+                      <div className="text-zinc-400 text-[10px] mt-0.5">{h.reason}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {/* ==================================================================== */}

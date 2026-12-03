@@ -321,6 +321,20 @@ impl JuraSession {
         Ok(enforce)
     }
 
+    fn validate_single_smart_connect_readonly(frame: &[u8]) -> bool {
+        if !frame.starts_with(b"&") || !(frame.ends_with(b"\r\n") || frame.ends_with(b"\n") || frame.ends_with(b"\r")) {
+            return false;
+        }
+        let body = frame.strip_suffix(b"\r\n").or_else(|| frame.strip_suffix(b"\n")).or_else(|| frame.strip_suffix(b"\r")).unwrap_or(frame);
+        if body[1..].contains(&b'&') {
+            return false;
+        }
+        if let Some(pt) = SmartConnectCipher::decode_frame(frame) {
+            return JuraProtocol::validate_safety(&pt).is_ok();
+        }
+        false
+    }
+
     fn validate_raw_hex_readonly(raw_bytes: &[u8]) -> PyResult<()> {
         if raw_bytes.is_empty() || raw_bytes.len() > 256 {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -336,12 +350,21 @@ impl JuraSession {
             }
         }
 
-        // Case 2: 4:1 wire-encoded Jura carrier frame
+        // Case 1b: Single valid '&' Smart Connect read-only frame
+        if Self::validate_single_smart_connect_readonly(raw_bytes) {
+            return Ok(());
+        }
+
+        // Case 2: 4:1 wire-encoded Jura carrier frame (plaintext or single '&' Smart Connect read-only frame)
         if raw_bytes.len().is_multiple_of(4) {
             if let Ok(decoded) = JuraProtocol::decode_wire_frame(raw_bytes) {
                 if JuraProtocol::validate_safety(&decoded).is_ok() {
                     return Ok(());
                 }
+            }
+            let (dec_bytes, rem) = JuraProtocol::decode_wire_bytes(raw_bytes);
+            if rem.is_empty() && Self::validate_single_smart_connect_readonly(&dec_bytes) {
+                return Ok(());
             }
         }
 
@@ -1373,5 +1396,25 @@ mod tests {
             "",
             "",
         ));
+    }
+
+    #[test]
+    fn test_validate_raw_hex_readonly_smart_connect_frames() {
+        let safe_raw = SmartConnectCipher::build_frame(b"@T0", 0x20);
+        assert!(JuraSession::validate_raw_hex_readonly(&safe_raw).is_ok());
+
+        let safe_wire = JuraProtocol::encode_wire_bytes(&safe_raw);
+        assert!(JuraSession::validate_raw_hex_readonly(&safe_wire).is_ok());
+
+        // Multi-& frame must be rejected
+        let mut multi_raw = safe_raw.clone();
+        multi_raw.extend_from_slice(&SmartConnectCipher::build_frame(b"@tw:00,0000", 0x20));
+        assert!(JuraSession::validate_raw_hex_readonly(&multi_raw).is_err());
+
+        // Single-& frame carrying unsafe command must be rejected
+        let unsafe_raw = SmartConnectCipher::build_frame(b"@tw:00,0000", 0x20);
+        assert!(JuraSession::validate_raw_hex_readonly(&unsafe_raw).is_err());
+        let unsafe_wire = JuraProtocol::encode_wire_bytes(&unsafe_raw);
+        assert!(JuraSession::validate_raw_hex_readonly(&unsafe_wire).is_err());
     }
 }

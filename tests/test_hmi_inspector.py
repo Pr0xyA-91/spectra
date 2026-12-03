@@ -644,7 +644,7 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
         self.assertIn("default_selected_model", hw)
         self.assertIn("model_catalog", hw)
 
-        self.assertIn(hw["tier"], {"HIGH_END_GPU", "WORKSTATION_MID", "BALANCED_CPU", "ULTRA_LIGHT_CPU"})
+        self.assertIn(hw["tier"], {"STUDIO_WORKSTATION", "HIGH_END_GPU", "WORKSTATION_MID", "BALANCED_CPU", "ULTRA_LIGHT_CPU"})
         self.assertGreaterEqual(hw["cpu"]["logical_cores"], 1)
         self.assertGreater(hw["memory"]["ram_total_mb"], 0)
         self.assertGreater(hw["memory"]["ram_available_mb"], 0)
@@ -657,7 +657,7 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
         self.assertEqual(rec_entry["compatibility"], "RECOMMENDED")
 
     def test_simulated_hardware_profiles(self):
-        """Verify adaptive model recommendations under simulated hardware conditions."""
+        """Verify adaptive Google Gemma 3 / 4 model recommendations under simulated hardware conditions."""
         # 1. 4 GB Dual-Core Laptop without AVX2 (e.g. Ivy Bridge i5-3320M)
         hw_laptop = KalermHmiInspector.probe_host_hardware(
             override_ram_mb=3500,
@@ -665,26 +665,26 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
             override_gpu={"has_discrete_gpu": False, "vram_total_mb": 0}
         )
         self.assertEqual(hw_laptop["tier"], "ULTRA_LIGHT_CPU")
-        self.assertEqual(hw_laptop["recommended_model"], "qwen2.5:0.5b")
+        self.assertEqual(hw_laptop["recommended_model"], "gemma3:1b")
         self.assertTrue(hw_laptop["auto_unload_recommended"])
 
-        # 2. Balanced CPU Host with AVX2 (6 GB available RAM)
+        # 2. Balanced CPU Host with AVX2 (8 GB total -> ~5.7 GB available RAM)
         hw_bal = KalermHmiInspector.probe_host_hardware(
-            override_ram_mb=6000,
+            override_ram_mb=8000,
             override_avx2=True,
             override_gpu={"has_discrete_gpu": False, "vram_total_mb": 0}
         )
         self.assertEqual(hw_bal["tier"], "BALANCED_CPU")
-        self.assertEqual(hw_bal["recommended_model"], "qwen2.5:1.5b")
+        self.assertEqual(hw_bal["recommended_model"], "gemma3:4b")
 
-        # 3. Workstation Host with AVX2 (12 GB available RAM)
+        # 3. Workstation Host with AVX2 (16 GB total -> ~11.5 GB available RAM)
         hw_mid = KalermHmiInspector.probe_host_hardware(
-            override_ram_mb=12000,
+            override_ram_mb=16000,
             override_avx2=True,
             override_gpu={"has_discrete_gpu": False, "vram_total_mb": 0}
         )
         self.assertEqual(hw_mid["tier"], "WORKSTATION_MID")
-        self.assertEqual(hw_mid["recommended_model"], "qwen2.5:3b")
+        self.assertEqual(hw_mid["recommended_model"], "gemma4:e2b")
 
         # 4. Workstation with Discrete GPU (12 GB VRAM + 32 GB RAM)
         hw_gpu = KalermHmiInspector.probe_host_hardware(
@@ -692,63 +692,65 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
             override_gpu={"has_discrete_gpu": True, "vram_total_mb": 12000, "gpu_name": "NVIDIA RTX 4080", "gpu_vendor": "nvidia"}
         )
         self.assertEqual(hw_gpu["tier"], "HIGH_END_GPU")
-        self.assertEqual(hw_gpu["recommended_model"], "qwen2.5:7b")
+        self.assertEqual(hw_gpu["recommended_model"], "gemma4:e4b")
         self.assertFalse(hw_gpu["auto_unload_recommended"])
 
     def test_ai_system_status_and_control(self):
-        """Verify composite AI system status reporting and safe Ollama controller actions."""
+        """Verify composite AI system status reporting and safe direct llama.cpp controller actions."""
         status = KalermHmiInspector.get_ai_system_status()
+        self.assertEqual(status["backend"], "llama.cpp")
         self.assertIn("hardware", status)
-        self.assertIn("ollama", status)
+        self.assertIn("runtime", status)
+        self.assertIn("updates", status)
         self.assertIn("binary_installed", status)
         self.assertIn("binary_path", status)
-        self.assertIn("is_managed_process", status)
+        self.assertIn("latest_engine_tag", status)
 
-        # Unload action should never crash even when daemon is offline
-        res = KalermHmiInspector.control_local_ollama("unload")
-        self.assertEqual(res["status"], "SUCCESS")
+        # Unload action should never crash even when llama-server is stopped
+        res = KalermHmiInspector.control_local_ai("unload")
+        self.assertEqual(res["status"], "STOPPED")
 
         # Unknown action returns structured error
-        err_res = KalermHmiInspector.control_local_ollama("invalid_cmd")
-        self.assertEqual(err_res["status"], "UNKNOWN_ACTION")
+        err_res = KalermHmiInspector.control_local_ai("invalid_cmd")
+        self.assertEqual(err_res["status"], "ERROR")
 
-    def test_ollama_streaming_progress_and_cancel(self):
-        """Verify real-time download state tracker, progress calculation, and cancel_pull."""
+    def test_llama_streaming_progress_and_cancel(self):
+        """Verify real-time download state tracker, progress calculation, and cancel."""
         # Initial progress
-        prog = KalermHmiInspector.get_ollama_download_progress()
+        prog = KalermHmiInspector.get_ai_download_progress()
         self.assertIn("active", prog)
         self.assertIn("status", prog)
         self.assertIn("percent", prog)
         self.assertIn("speed_mbps", prog)
         self.assertIn("eta_sec", prog)
 
-        # Binary discovery should locate installed portable binary
-        bin_path = KalermHmiInspector._find_ollama_binary()
+        # Binary discovery should locate installed llama-server binary if present
+        bin_path = KalermHmiInspector.find_llama_server_binary()
         if bin_path:
             self.assertTrue(os.path.isfile(bin_path))
             status = KalermHmiInspector.get_ai_system_status()
             self.assertTrue(status["binary_installed"])
 
         # Test simulated progress updates
-        KalermHmiInspector._update_download_progress(
+        KalermHmiInspector._update_dl_state(
             active=True,
             status="PULLING_MODEL",
-            model="qwen2.5:0.5b",
+            model="gemma4:e2b",
             completed_bytes=100 * 1024 * 1024,
             total_bytes=400 * 1024 * 1024,
             percent=25.0,
             speed_mbps=12.5,
             eta_sec=24,
         )
-        updated = KalermHmiInspector.get_ollama_download_progress()
+        updated = KalermHmiInspector.get_ai_download_progress()
         self.assertTrue(updated["active"])
         self.assertEqual(updated["status"], "PULLING_MODEL")
         self.assertEqual(updated["percent"], 25.0)
         self.assertEqual(updated["speed_mbps"], 12.5)
         self.assertEqual(updated["eta_sec"], 24)
 
-        # Test cancel_pull action
-        cancel_res = KalermHmiInspector.control_local_ollama("cancel_pull")
+        # Test cancel action
+        cancel_res = KalermHmiInspector.control_local_ai("cancel")
         self.assertEqual(cancel_res["status"], "CANCEL_REQUESTED")
         with KalermHmiInspector._download_lock:
             self.assertTrue(KalermHmiInspector._download_state["cancel_requested"])
@@ -761,13 +763,12 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
                 "cancel_requested": False,
             })
 
-    def test_semantic_audit_with_mocked_ollama(self):
+    def test_semantic_audit_with_mocked_llama(self):
         """
-        Verify Tier 3 Ollama neural audit loop with mocked response:
-        checks tier3_ollama reviews, verdict, confirmed_defects_count,
-        and annotates candidate phrases with c['ollama_review'].
+        Verify Tier 3 direct llama.cpp neural audit loop with mocked OpenAI-compatible response:
+        checks reviews, verdict, confirmed_defects_count, and candidate annotations.
         """
-        temp_dir = tempfile.mkdtemp(prefix="spectra_test_ollama_audit_")
+        temp_dir = tempfile.mkdtemp(prefix="spectra_test_llama_audit_")
         try:
             extra_cs = [("common_milk_system_clean", "Vyčistěte systém vody")]
             extra_en = [("common_milk_system_clean", "Clean milk system")]
@@ -777,18 +778,23 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
                 f.write(raw)
             insp = KalermHmiInspector(bin_path)
 
-            with patch.object(KalermHmiInspector, "check_local_ollama") as mock_chk, \
+            with patch.object(KalermHmiInspector, "check_local_llama") as mock_chk, \
+                 patch.object(KalermHmiInspector, "ensure_model_loaded", return_value=(True, "ALREADY_RUNNING")), \
                  patch("urllib.request.urlopen") as mock_url:
-                mock_chk.return_value = {"available": True, "models": ["qwen2.5:1.5b"]}
+                mock_chk.return_value = {"available": True, "binary_installed": True, "models": ["gemma4:e2b"]}
 
                 resp_obj = MagicMock()
                 resp_obj.status = 200
                 llm_content = {
-                    "response": json.dumps({
-                        "is_correct": False,
-                        "reason": "Water concept used instead of milk.",
-                        "suggested_translation": "Vyčistěte systém mléka",
-                    })
+                    "choices": [{
+                        "message": {
+                            "content": json.dumps({
+                                "is_correct": False,
+                                "reason": "Water concept used instead of milk.",
+                                "suggested_translation": "Vyčistěte systém mléka",
+                            })
+                        }
+                    }]
                 }
                 resp_obj.read.return_value = json.dumps(llm_content).encode("utf-8")
                 resp_obj.__enter__.return_value = resp_obj
@@ -799,12 +805,12 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
                     "cs-CZ",
                     use_ollama=True,
                     auto_unload=True,
-                    ollama_model="qwen2.5:1.5b",
+                    ollama_model="gemma4:e2b",
                 )
 
                 t3 = sem.get("tier3_ollama", {})
                 self.assertTrue(t3.get("executed"))
-                self.assertEqual(t3.get("active_model"), "qwen2.5:1.5b")
+                self.assertEqual(t3.get("active_model"), "gemma4:e2b")
                 reviews = t3.get("reviews", [])
                 self.assertGreaterEqual(len(reviews), 1)
 
@@ -817,7 +823,7 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
                 self.assertEqual(t3.get("verified_ok_count"), 0)
                 self.assertTrue(t3.get("ram_unloaded"))
 
-                # Verify c['ollama_review'] on candidate in flagged_phrases
+                # Verify c['ai_review'] on candidate in flagged_phrases
                 flagged = sem.get("flagged_phrases", [])
                 scanned_c = next((c for c in flagged if c["key"] == "common_milk_system_clean"), None)
                 self.assertIsNotNone(scanned_c)
@@ -827,12 +833,12 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
-    def test_semantic_audit_ollama_autostart_and_keep_alive(self):
+    def test_semantic_audit_llama_autostart_and_unload(self):
         """
-        Verify that run_semantic_audit auto-starts Ollama daemon when offline,
-        sends keep_alive: 5m inside candidate loop, and unloads once afterwards.
+        Verify that run_semantic_audit loads the Gemma model via ensure_model_loaded
+        and unloads llama-server once afterwards when auto_unload=True.
         """
-        temp_dir = tempfile.mkdtemp(prefix="spectra_test_ollama_autostart_")
+        temp_dir = tempfile.mkdtemp(prefix="spectra_test_llama_autostart_")
         try:
             extra_cs = [("common_milk_system_clean", "Vyčistěte systém vody")]
             extra_en = [("common_milk_system_clean", "Clean milk system")]
@@ -842,22 +848,24 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
                 f.write(raw)
             insp = KalermHmiInspector(bin_path)
 
-            call_counts = {"check": 0}
-            def fake_check(timeout=0.35):
-                call_counts["check"] += 1
-                if call_counts["check"] == 1:
-                    return {"available": False, "endpoint": "http://127.0.0.1:11434", "models": []}
-                return {"available": True, "endpoint": "http://127.0.0.1:11434", "models": ["qwen2.5:1.5b"]}
-
-            with patch.object(KalermHmiInspector, "check_local_ollama", side_effect=fake_check), \
-                 patch.object(KalermHmiInspector, "_find_ollama_binary", return_value="/usr/bin/ollama"), \
-                 patch.object(KalermHmiInspector, "control_local_ollama") as mock_ctrl, \
-                 patch("urllib.request.urlopen") as mock_url:
+            with patch.object(
+                KalermHmiInspector,
+                "check_local_llama",
+                return_value={"available": True, "binary_installed": True, "endpoint": "http://127.0.0.1:11435", "models": ["gemma4:e2b"]},
+            ), patch.object(
+                KalermHmiInspector, "ensure_model_loaded", return_value=(True, "STARTED (ngl=auto)")
+            ) as mock_load, patch.object(
+                KalermHmiInspector, "control_local_ai", return_value={"status": "STOPPED"}
+            ) as mock_ctrl, patch("urllib.request.urlopen") as mock_url:
 
                 resp_obj = MagicMock()
                 resp_obj.status = 200
                 llm_content = {
-                    "response": "```json\n{\"is_correct\": true, \"reason\": \"Correct context.\", \"suggested_translation\": \"Vyčistěte systém vody\"}\n```"
+                    "choices": [{
+                        "message": {
+                            "content": "```json\n{\"is_correct\": true, \"reason\": \"Correct context.\", \"suggested_translation\": \"Vyčistěte systém vody\"}\n```"
+                        }
+                    }]
                 }
                 resp_obj.read.return_value = json.dumps(llm_content).encode("utf-8")
                 resp_obj.__enter__.return_value = resp_obj
@@ -868,13 +876,11 @@ class TestHardwareProbeAndOllamaManager(unittest.TestCase):
                     "cs-CZ",
                     use_ollama=True,
                     auto_unload=True,
-                    ollama_model="qwen2.5:1.5b",
+                    ollama_model="gemma4:e2b",
                 )
 
-                # Verify control_local_ollama was called with 'start'
-                mock_ctrl.assert_any_call("start")
-                # Verify control_local_ollama was called with 'unload' after the loop
-                mock_ctrl.assert_any_call("unload", "qwen2.5:1.5b")
+                mock_load.assert_called_once()
+                mock_ctrl.assert_any_call("unload", "gemma4:e2b")
 
                 t3 = sem.get("tier3_ollama", {})
                 self.assertEqual(t3.get("verified_ok_count"), 1)

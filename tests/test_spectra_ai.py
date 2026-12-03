@@ -21,7 +21,15 @@ from tests.test_hmi_inspector import create_synthetic_elf_binary
 
 class _FakeHttpResponse(io.BytesIO):
     def __init__(self, payload: dict, status: int = 200):
-        super().__init__(json.dumps(payload).encode("utf-8"))
+        # Support both raw dict JSON and llama-server OpenAI SSE stream convenience
+        if isinstance(payload, dict) and "response" in payload and "choices" not in payload:
+            sse = (
+                "data: " + json.dumps({"choices": [{"delta": {"content": payload["response"]}, "finish_reason": "stop"}]}) + "\n\n"
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            super().__init__(sse)
+        else:
+            super().__init__(json.dumps(payload).encode("utf-8"))
         self.status = status
 
     def __enter__(self):
@@ -55,96 +63,77 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
             })
 
     def tearDown(self):
-        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ollama", return_value={"status": "STOPPED"}):
+        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ai", return_value={"status": "STOPPED"}):
             spectra_ai.set_ai_enabled(False)
 
     def test_default_state_is_off(self):
         """AI must default to OFF so it does not consume RAM/CPU on startup."""
         self.assertFalse(spectra_ai.is_ai_enabled())
 
-    def test_resolve_active_model_accepts_control_start_success_status(self):
-        """When Ollama daemon is offline and control_local_ollama('start') returns SUCCESS, resolution succeeds."""
+    def test_resolve_active_model_selects_installed_gemma_model(self):
+        """When llama-server binary and Gemma model are installed, resolution succeeds."""
         spectra_ai._ai_enabled = True
-        calls = {"n": 0}
-
-        def fake_chk(timeout=0.5):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return {"available": False, "models": []}
-            return {"available": True, "models": [{"name": "qwen2.5:1.5b"}]}
-
-        with patch.object(hmi_inspector.KalermHmiInspector, "check_local_ollama", side_effect=fake_chk), patch.object(
+        with patch.object(
             hmi_inspector.KalermHmiInspector,
-            "control_local_ollama",
-            return_value={"status": "SUCCESS", "message": "Embedded Ollama daemon started"},
-        ) as mock_ctrl:
+            "check_local_llama",
+            return_value={"available": False, "binary_installed": True, "models": ["gemma4:e2b"]},
+        ):
             ok, model_name, err = spectra_ai._resolve_active_model()
 
         self.assertTrue(ok)
-        self.assertEqual(model_name, "qwen2.5:1.5b")
+        self.assertEqual(model_name, "gemma4:e2b")
         self.assertIsNone(err)
-        mock_ctrl.assert_called_once_with("start")
 
     def test_update_ai_config_persists_model_without_enabling_ai(self):
-        """update_ai_config updates default model and auto_unload while keeping AI OFF."""
+        """update_ai_config updates default model, auto_unload & auto_update_models while keeping AI OFF."""
         with tempfile.TemporaryDirectory() as td:
             cfg_file = os.path.join(td, "ai_config.json")
             with patch.object(spectra_ai, "AI_CONFIG_FILE", cfg_file), patch.object(
                 hmi_inspector.KalermHmiInspector,
                 "get_ai_system_status",
-                return_value={"hardware": {"default_selected_model": "qwen2.5:0.5b"}},
+                return_value={"hardware": {"default_selected_model": "gemma4:e2b"}},
             ), patch.object(
                 hmi_inspector.KalermHmiInspector,
-                "get_ollama_download_progress",
+                "get_ai_download_progress",
                 return_value={"active": False},
             ):
-                res = spectra_ai.update_ai_config(model="qwen2.5:3b", auto_unload=False)
+                res = spectra_ai.update_ai_config(model="gemma4:e4b", auto_unload=False, auto_update_models=True)
                 self.assertTrue(res["success"])
                 self.assertFalse(res["ai_enabled"])
-                self.assertEqual(res["preferred_model"], "qwen2.5:3b")
+                self.assertEqual(res["preferred_model"], "gemma4:e4b")
                 self.assertFalse(res["auto_unload"])
+                self.assertTrue(res["auto_update_models"])
                 with open(cfg_file, "r", encoding="utf-8") as fh:
                     saved = json.load(fh)
-                self.assertEqual(saved["preferred_model"], "qwen2.5:3b")
+                self.assertEqual(saved["preferred_model"], "gemma4:e4b")
                 self.assertFalse(saved["auto_unload"])
+                self.assertTrue(saved["auto_update_models"])
 
-    def test_control_local_ollama_delete_model(self):
-        """control_local_ollama('delete', model) sends DELETE /api/delete cleanly."""
-        captured_reqs = []
+    def test_control_local_ai_delete_model(self):
+        """control_local_ai('delete', model) removes the GGUF model directory cleanly from disk."""
+        with tempfile.TemporaryDirectory() as td:
+            model_dir = os.path.join(td, "gemma3_1b")
+            os.makedirs(model_dir, exist_ok=True)
+            with open(os.path.join(model_dir, "gemma-3-1b-it-Q4_K_M.gguf"), "wb") as fh:
+                fh.write(b"GGUF")
+            with patch.object(hmi_inspector.KalermHmiInspector, "get_models_dir", return_value=td):
+                res = hmi_inspector.KalermHmiInspector.control_local_ai("delete", "gemma3:1b")
 
-        def fake_urlopen(req, timeout=10.0):
-            captured_reqs.append((req.full_url, req.get_method(), json.loads(req.data.decode("utf-8"))))
-            return _FakeHttpResponse({}, status=200)
+            self.assertEqual(res["status"], "DELETED")
+            self.assertFalse(os.path.exists(model_dir))
 
-        with patch.object(
-            hmi_inspector.KalermHmiInspector,
-            "check_local_ollama",
-            return_value={"available": True, "models": ["qwen2.5:1.5b"]},
-        ), patch.object(
-            hmi_inspector.KalermHmiInspector,
-            "get_ai_system_status",
-            return_value={"ollama": {"available": True, "models": []}},
-        ), patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            res = hmi_inspector.KalermHmiInspector.control_local_ollama("delete", "qwen2.5:1.5b")
-
-        self.assertEqual(res["status"], "SUCCESS")
-        self.assertEqual(res["deleted_model"], "qwen2.5:1.5b")
-        self.assertEqual(captured_reqs[0][1], "DELETE")
-        self.assertTrue(captured_reqs[0][0].endswith("/api/delete"))
-        self.assertEqual(captured_reqs[0][2]["name"], "qwen2.5:1.5b")
-
-    def test_turning_off_cancels_task_and_stops_ollama(self):
-        """set_ai_enabled(False) must set cancel_requested, clear active task, and stop Ollama."""
+    def test_turning_off_cancels_task_and_stops_llama(self):
+        """set_ai_enabled(False) must set cancel_requested, clear active task, and stop llama-server."""
         spectra_ai._ai_enabled = True
         spectra_ai.update_task_progress(active=True, task_id="test_task", percent=55, detail="Running...")
         with patch.object(
             hmi_inspector.KalermHmiInspector,
-            "control_local_ollama",
+            "control_local_ai",
             return_value={"status": "STOPPED"},
         ) as mock_ctrl, patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
-            return_value={"hardware": {"default_selected_model": "qwen2.5:1.5b"}},
+            return_value={"hardware": {"default_selected_model": "gemma4:e2b"}},
         ):
             res = spectra_ai.set_ai_enabled(False)
 
@@ -157,19 +146,17 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
         self.assertEqual(task["step"], "STOPPED")
         mock_ctrl.assert_called_once_with("stop")
 
-    def test_turning_on_with_start_runtime_starts_offline_ollama(self):
-        """set_ai_enabled(True, start_runtime=True) auto-starts local Ollama when offline."""
+    def test_turning_on_with_start_runtime_starts_offline_llama(self):
+        """set_ai_enabled(True, start_runtime=True) auto-starts llama-server when offline."""
         fake_before = {
-            "hardware": {"default_selected_model": "qwen2.5:1.5b"},
-            "ollama": {"available": False, "models": ["qwen2.5:1.5b"], "loaded_models": []},
+            "hardware": {"default_selected_model": "gemma4:e2b"},
+            "runtime": {"available": False, "models": ["gemma4:e2b"], "loaded_models": []},
             "binary_installed": True,
-            "is_managed_process": False,
         }
         fake_after = {
-            "hardware": {"default_selected_model": "qwen2.5:1.5b"},
-            "ollama": {"available": True, "models": ["qwen2.5:1.5b"], "loaded_models": []},
+            "hardware": {"default_selected_model": "gemma4:e2b"},
+            "runtime": {"available": True, "models": ["gemma4:e2b"], "loaded_models": ["gemma4:e2b"]},
             "binary_installed": True,
-            "is_managed_process": True,
         }
         with tempfile.TemporaryDirectory() as td:
             cfg_file = os.path.join(td, "ai_config.json")
@@ -179,16 +166,20 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
                 side_effect=[fake_before, fake_after],
             ), patch.object(
                 hmi_inspector.KalermHmiInspector,
-                "control_local_ollama",
+                "check_local_llama",
+                return_value={"available": False, "binary_installed": True, "models": ["gemma4:e2b"]},
+            ), patch.object(
+                hmi_inspector.KalermHmiInspector,
+                "control_local_ai",
                 return_value={"status": "STARTED"},
             ) as mock_ctrl, patch.object(
                 hmi_inspector.KalermHmiInspector,
-                "get_ollama_download_progress",
+                "get_ai_download_progress",
                 return_value={"active": False},
             ):
                 res = spectra_ai.set_ai_enabled(
                     True,
-                    model="qwen2.5:1.5b",
+                    model="gemma4:e2b",
                     require_installed_model=True,
                     start_runtime=True,
                 )
@@ -196,7 +187,7 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
         self.assertTrue(res["success"])
         self.assertTrue(res["ai_enabled"])
         self.assertEqual(res["start_result"]["status"], "STARTED")
-        mock_ctrl.assert_called_once_with("start")
+        mock_ctrl.assert_called_once_with("start", model="gemma4:e2b")
 
     def test_all_ai_features_fail_cleanly_when_off(self):
         """When AI is OFF, all orchestrator endpoints refuse cleanly without touching Ollama."""
@@ -216,12 +207,20 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
         self.assertIn("OFF", sum_res["error"])
         self.assertEqual(joe_res, {})
 
-    def _mock_ollama_available(self):
-        return patch.object(
+    def _mock_llama_available(self):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(patch.object(
             hmi_inspector.KalermHmiInspector,
-            "check_local_ollama",
-            return_value={"available": True, "models": [{"name": "qwen2.5:1.5b"}]},
-        )
+            "check_local_llama",
+            return_value={"available": True, "binary_installed": True, "models": ["gemma4:e2b"]},
+        ))
+        stack.enter_context(patch.object(
+            hmi_inspector.KalermHmiInspector,
+            "ensure_model_loaded",
+            return_value=(True, "ALREADY_RUNNING"),
+        ))
+        return stack
 
     def test_suggest_eeprom_mappings_success_and_progress_reset(self):
         spectra_ai._ai_enabled = True
@@ -234,13 +233,13 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
                 "reasoning": "Value changed during milk calibration cycle.",
             })
         }
-        with self._mock_ollama_available(), patch.object(
+        with self._mock_llama_available(), patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
             return_value={"hardware": {"recommended_threads": 4}},
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
-            "control_local_ollama",
+            "control_local_ai",
             return_value={"status": "UNLOADED"},
         ), patch("urllib.request.urlopen", return_value=_FakeHttpResponse(fake_llm)):
             res = spectra_ai.suggest_eeprom_mappings(
@@ -265,13 +264,13 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
                 "bench_checks": ["Measure TB2 NTC resistance", "Inspect thermal fuse continuity"],
             })
         }
-        with self._mock_ollama_available(), patch.object(
+        with self._mock_llama_available(), patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
             return_value={"hardware": {"recommended_threads": 2}},
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
-            "control_local_ollama",
+            "control_local_ai",
             return_value={"status": "UNLOADED"},
         ), patch("urllib.request.urlopen", return_value=_FakeHttpResponse(fake_llm)):
             res = spectra_ai.analyze_fault_triage(
@@ -292,13 +291,13 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
                 "recommended_next_service": "Schedule a routine descaling cycle next month.",
             })
         }
-        with self._mock_ollama_available(), patch.object(
+        with self._mock_llama_available(), patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
             return_value={"hardware": {"recommended_threads": 2}},
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
-            "control_local_ollama",
+            "control_local_ai",
             return_value={"status": "UNLOADED"},
         ), patch("urllib.request.urlopen", return_value=_FakeHttpResponse(fake_llm)):
             res = spectra_ai.generate_customer_service_summary(
@@ -321,13 +320,13 @@ class TestSpectraAiOrchestrator(unittest.TestCase):
                 }
             })
         }
-        with self._mock_ollama_available(), patch.object(
+        with self._mock_llama_available(), patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
             return_value={"hardware": {"recommended_threads": 2}},
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
-            "control_local_ollama",
+            "control_local_ai",
             return_value={"status": "UNLOADED"},
         ), patch("urllib.request.urlopen", return_value=_FakeHttpResponse(fake_llm)):
             mapped = spectra_ai.match_joe_labels_with_ai(
@@ -430,7 +429,7 @@ class TestEepromOffsetCalibrationAndReporting(unittest.TestCase):
             spectra_ai._task_state["cancel_requested"] = False
 
     def tearDown(self):
-        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ollama", return_value={"status": "STOPPED"}):
+        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ai", return_value={"status": "STOPPED"}):
             spectra_ai.set_ai_enabled(False)
 
     def test_calibrate_offsets_ground_truth_guardrail_and_local_apply(self):
@@ -483,15 +482,19 @@ class TestEepromOffsetCalibrationAndReporting(unittest.TestCase):
 
         with patch.object(
             hmi_inspector.KalermHmiInspector,
-            "check_local_ollama",
-            return_value={"available": True, "models": [{"name": "qwen2.5:1.5b"}]},
+            "check_local_llama",
+            return_value={"available": True, "binary_installed": True, "models": ["gemma4:e2b"]},
+        ), patch.object(
+            hmi_inspector.KalermHmiInspector,
+            "ensure_model_loaded",
+            return_value=(True, "ALREADY_RUNNING"),
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
             return_value={"hardware": {"recommended_threads": 2}},
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
-            "control_local_ollama",
+            "control_local_ai",
             return_value={"status": "UNLOADED"},
         ), patch("urllib.request.urlopen", return_value=_FakeHttpResponse(fake_llm)):
             cal_res = spectra_ai.calibrate_eeprom_offsets_from_joe(sample_bundle)
@@ -577,17 +580,18 @@ class TestStreamingAndVisionCalibration(unittest.TestCase):
             spectra_ai._auto_unload = False
 
     def tearDown(self):
-        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ollama", return_value={"status": "STOPPED"}):
+        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ai", return_value={"status": "STOPPED"}):
             spectra_ai.set_ai_enabled(False)
 
-    def test_streaming_ndjson_assembly_and_midstream_cancel(self):
-        """_query_ollama_json assembles multi-chunk NDJSON and aborts if cancelled."""
-        ndjson_lines = (
-            json.dumps({"response": '{"summary": "Heater ', "done": False}) + "\n"
-            + json.dumps({"response": 'nominal", "urgency": "low"}', "done": True}) + "\n"
+    def test_streaming_sse_assembly_and_midstream_cancel(self):
+        """_query_llama_json assembles multi-chunk OpenAI SSE and aborts if cancelled."""
+        sse_lines = (
+            "data: " + json.dumps({"choices": [{"delta": {"content": '{"summary": "Heater '}, "finish_reason": None}]}) + "\n\n"
+            "data: " + json.dumps({"choices": [{"delta": {"content": 'nominal", "urgency": "low"}'}, "finish_reason": "stop"}]}) + "\n\n"
+            "data: [DONE]\n\n"
         ).encode("utf-8")
 
-        class _NdjsonResp(io.BytesIO):
+        class _SseResp(io.BytesIO):
             def __init__(self, raw_bytes):
                 super().__init__(raw_bytes)
                 self.status = 200
@@ -603,8 +607,12 @@ class TestStreamingAndVisionCalibration(unittest.TestCase):
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
             return_value={"hardware": {"recommended_threads": 2}},
-        ), patch("urllib.request.urlopen", return_value=_NdjsonResp(ndjson_lines)):
-            parsed, err = spectra_ai._query_ollama_json("Test prompt", "gemma3:1b")
+        ), patch.object(
+            hmi_inspector.KalermHmiInspector,
+            "ensure_model_loaded",
+            return_value=(True, "ALREADY_RUNNING"),
+        ), patch("urllib.request.urlopen", return_value=_SseResp(sse_lines)):
+            parsed, err = spectra_ai._query_llama_json("Test prompt", "gemma3:1b")
 
         self.assertIsNone(err)
         self.assertEqual(parsed.get("summary"), "Heater nominal")
@@ -613,12 +621,12 @@ class TestStreamingAndVisionCalibration(unittest.TestCase):
         # Cancel mid-flight
         with spectra_ai._ai_lock:
             spectra_ai._task_state["cancel_requested"] = True
-        parsed2, err2 = spectra_ai._query_ollama_json("Test prompt", "gemma3:1b")
+        parsed2, err2 = spectra_ai._query_llama_json("Test prompt", "gemma3:1b")
         self.assertIsNone(parsed2)
         self.assertIn("Cancelled", err2)
 
     def test_extract_joe_from_image_requires_vision_or_uses_gemma3_4b(self):
-        """Screenshot extraction uses gemma3:4b when present and passes clean base64 images payload."""
+        """Screenshot extraction uses gemma3:4b when present and passes OpenAI image_url payload."""
         captured_payloads = []
 
         class _VisionResp(io.BytesIO):
@@ -632,22 +640,24 @@ class TestStreamingAndVisionCalibration(unittest.TestCase):
 
         def fake_urlopen(req, timeout=120):
             captured_payloads.append(json.loads(req.data.decode("utf-8")))
+            content = json.dumps({
+                "products": [{"name": "Espresso", "count": 412}, {"name": "Coffee", "count": 199}],
+                "maintenance": [{"name": "Cleaning", "count": 14}],
+                "cockpit": [{"name": "Filter", "percent": 80}],
+                "notes": "Read cleanly from legacy service screen",
+            })
             return _VisionResp(
-                (json.dumps({
-                    "response": json.dumps({
-                        "products": [{"name": "Espresso", "count": 412}, {"name": "Coffee", "count": 199}],
-                        "maintenance": [{"name": "Cleaning", "count": 14}],
-                        "cockpit": [{"name": "Filter", "percent": 80}],
-                        "notes": "Read cleanly from legacy service screen",
-                    }),
-                    "done": True,
-                }) + "\n").encode("utf-8")
+                ("data: " + json.dumps({"choices": [{"delta": {"content": content}, "finish_reason": "stop"}]}) + "\n\ndata: [DONE]\n\n").encode("utf-8")
             )
 
         with patch.object(
             hmi_inspector.KalermHmiInspector,
-            "check_local_ollama",
-            return_value={"available": True, "models": [{"name": "gemma3:1b"}, {"name": "gemma3:4b"}]},
+            "check_local_llama",
+            return_value={"available": True, "binary_installed": True, "models": ["gemma3:1b", "gemma3:4b"]},
+        ), patch.object(
+            hmi_inspector.KalermHmiInspector,
+            "ensure_model_loaded",
+            return_value=(True, "ALREADY_RUNNING"),
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
@@ -657,7 +667,8 @@ class TestStreamingAndVisionCalibration(unittest.TestCase):
 
         self.assertTrue(res["success"])
         self.assertEqual(res["model"], "gemma3:4b")
-        self.assertEqual(captured_payloads[0]["images"], ["ZmFrZWltYWdl"])
+        msg_content = captured_payloads[0]["messages"][0]["content"]
+        self.assertTrue(any(p.get("type") == "image_url" and "ZmFrZWltYWdl" in p["image_url"]["url"] for p in msg_content))
         self.assertEqual(len(res["joe_data"]["products"]), 2)
         self.assertEqual(res["joe_data"]["products"]["Espresso"], 412)
 
@@ -676,15 +687,15 @@ class TestStreamingAndVisionCalibration(unittest.TestCase):
             return_value={"success": True, "method": "vision:gemma3:4b", "model": "gemma3:4b", "joe_data": extracted_joe},
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
-            "check_local_ollama",
-            return_value={"available": True, "models": [{"name": "gemma3:4b"}]},
+            "check_local_llama",
+            return_value={"available": True, "binary_installed": True, "models": ["gemma3:4b"]},
         ), patch.object(
             hmi_inspector.KalermHmiInspector,
             "get_ai_system_status",
             return_value={"hardware": {"recommended_threads": 2}},
         ), patch.object(
             spectra_ai,
-            "_query_ollama_json",
+            "_query_llama_json",
             return_value=({"products": [], "maintenance": [], "notes": "Exact match"}, None),
         ):
             res = spectra_ai.calibrate_offsets_from_upload(
@@ -729,47 +740,46 @@ class TestTlsUtilsAndEngineDownload(unittest.TestCase):
                 self.assertEqual(os.environ.get("SSL_CERT_FILE"), tf.name)
                 self.assertEqual(os.environ.get("REQUESTS_CA_BUNDLE"), tf.name)
 
-    def test_download_engine_archive_schannel_fallback_on_windows_cert_error(self):
-        import ssl
-        import tempfile
-        import urllib.error
-        import tls_utils
+    def test_ai_manifest_and_direct_llama_update_detection(self):
+        """Verify ai_manifest.json integrity and automated engine + GGUF model update detection."""
+        manifest = hmi_inspector.KalermHmiInspector.load_ai_manifest(prefer_remote=False)
+        self.assertEqual(manifest["engine"]["name"], "llama.cpp")
+        self.assertIn("linux_x86_64_vulkan", manifest["engine"]["assets"])
+        self.assertIn("linux_x86_64_cpu", manifest["engine"]["assets"])
+        model_ids = [m["id"] for m in manifest["models"]]
+        for expected in ("gemma3:1b", "gemma3:4b", "gemma4:e2b", "gemma4:e4b", "gemma4:26b", "gemma4:31b"):
+            self.assertIn(expected, model_ids)
 
-        tls_err = urllib.error.URLError(ssl.SSLCertVerificationError(1, "CERTIFICATE_VERIFY_FAILED"))
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dest = os.path.join(tmpdir, "ollama-windows-amd64.zip")
-            with patch("urllib.request.urlopen", side_effect=tls_err), patch.object(
-                hmi_inspector.os, "name", "nt"
-            ), patch.object(tls_utils, "windows_schannel_download") as schannel_mock:
-                ok = hmi_inspector.KalermHmiInspector._download_engine_archive(
-                    "https://ollama.com/download/ollama-windows-amd64.zip",
-                    dest,
-                )
-            self.assertTrue(ok)
-            schannel_mock.assert_called_once()
-            self.assertEqual(
-                schannel_mock.call_args.args[:2],
-                ("https://ollama.com/download/ollama-windows-amd64.zip", dest),
-            )
+        # Simulate an outdated engine tag + outdated GGUF SHA-256 + deprecated legacy GGUF
+        with tempfile.TemporaryDirectory() as td:
+            models_dir = os.path.join(td, "models")
+            base_dir = os.path.join(td, "llama-cpp")
+            os.makedirs(base_dir, exist_ok=True)
+            with open(os.path.join(base_dir, "engine_meta.json"), "w", encoding="utf-8") as ef:
+                json.dump({"tag": "b00001", "variant": "linux_x86_64_vulkan", "managed": True}, ef)
 
-    def test_download_engine_archive_no_schannel_fallback_on_posix(self):
-        import ssl
-        import tempfile
-        import urllib.error
-        import tls_utils
+            g3_dir = os.path.join(models_dir, "gemma3_1b")
+            os.makedirs(g3_dir, exist_ok=True)
+            with open(os.path.join(g3_dir, "gemma-3-1b-it-Q4_K_M.gguf"), "wb") as gf:
+                gf.write(b"GGUF_OLD")
+            with open(os.path.join(g3_dir, "model_meta.json"), "w", encoding="utf-8") as mf:
+                json.dump({"id": "gemma3:1b", "gguf_file": "gemma-3-1b-it-Q4_K_M.gguf", "gguf_sha256": "0" * 64}, mf)
 
-        tls_err = urllib.error.URLError(ssl.SSLCertVerificationError(1, "CERTIFICATE_VERIFY_FAILED"))
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dest = os.path.join(tmpdir, "ollama-linux-amd64.tgz")
-            with patch("urllib.request.urlopen", side_effect=tls_err), patch.object(
-                hmi_inspector.os, "name", "posix"
-            ), patch.object(tls_utils, "windows_schannel_download") as schannel_mock:
-                with self.assertRaises(urllib.error.URLError):
-                    hmi_inspector.KalermHmiInspector._download_engine_archive(
-                        "https://ollama.com/download/ollama-linux-amd64.tgz",
-                        dest,
-                    )
-            schannel_mock.assert_not_called()
+            # Deprecated legacy model file
+            with open(os.path.join(models_dir, "qwen2.5-legacy.gguf"), "wb") as lf:
+                lf.write(b"OLD")
+
+            with patch.object(hmi_inspector.KalermHmiInspector, "get_models_dir", return_value=models_dir), patch.object(
+                hmi_inspector.KalermHmiInspector, "get_llama_base_dir", return_value=base_dir
+            ):
+                upd = hmi_inspector.KalermHmiInspector.check_ai_updates(check_remote=False)
+
+            self.assertTrue(upd["engine_update_available"])
+            self.assertEqual(upd["installed_engine_tag"], "b00001")
+            self.assertTrue(upd["has_updates"])
+            self.assertEqual(len(upd["model_updates"]), 1)
+            self.assertEqual(upd["model_updates"][0]["id"], "gemma3:1b")
+            self.assertIn("qwen2.5-legacy.gguf", upd["deprecated_models"])
 
 
 class TestWin32DialogFocus(unittest.TestCase):
@@ -819,34 +829,36 @@ class TestWin32DialogFocus(unittest.TestCase):
 
 class TestOnDiskModelDetectionAndToggleGuard(unittest.TestCase):
     def tearDown(self):
-        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ollama", return_value={"status": "STOPPED"}):
+        with patch.object(hmi_inspector.KalermHmiInspector, "control_local_ai", return_value={"status": "STOPPED"}):
             spectra_ai.set_ai_enabled(False)
 
-    def test_discover_local_ollama_models_on_disk_when_daemon_stopped(self):
-        """Installed Ollama manifests on disk must be reported even when 127.0.0.1:11434 is stopped."""
+    def test_discover_local_gguf_models_on_disk_when_server_stopped(self):
+        """Installed Gemma GGUF models on disk must be reported even when llama-server is stopped."""
         with tempfile.TemporaryDirectory() as td:
-            manifest_file = os.path.join(td, "manifests", "registry.ollama.ai", "library", "qwen2.5", "0.5b")
-            os.makedirs(os.path.dirname(manifest_file), exist_ok=True)
-            with open(manifest_file, "w", encoding="utf-8") as fh:
-                fh.write('{"schemaVersion": 2}')
+            model_dir = os.path.join(td, "gemma4_e2b")
+            os.makedirs(model_dir, exist_ok=True)
+            with open(os.path.join(model_dir, "gemma-4-E2B-it-Q4_K_M.gguf"), "wb") as fh:
+                fh.write(b"GGUF_DATA")
+            with open(os.path.join(model_dir, "model_meta.json"), "w", encoding="utf-8") as mf:
+                json.dump({"id": "gemma4:e2b", "gguf_file": "gemma-4-E2B-it-Q4_K_M.gguf"}, mf)
 
-            with patch.dict(os.environ, {"OLLAMA_MODELS": td}, clear=False), patch.object(
-                os.path, "expanduser", side_effect=lambda p: p.replace("~", td) if "~" in p else p
-            ), patch("urllib.request.urlopen", side_effect=ConnectionRefusedError("daemon stopped")):
-                chk = hmi_inspector.KalermHmiInspector.check_local_ollama(timeout=0.05)
+            with patch.object(hmi_inspector.KalermHmiInspector, "get_models_dir", return_value=td), patch(
+                "urllib.request.urlopen", side_effect=ConnectionRefusedError("server stopped")
+            ):
+                chk = hmi_inspector.KalermHmiInspector.check_local_llama(timeout=0.05)
 
             self.assertFalse(chk["available"])
-            self.assertEqual(chk["models"], ["qwen2.5:0.5b"])
+            self.assertEqual(chk["models"], ["gemma4:e2b"])
 
     def test_set_ai_enabled_refuses_when_no_models_installed(self):
         """set_ai_enabled(True, require_installed_model=True) rejects activation if 0 models are installed."""
         with tempfile.TemporaryDirectory() as td:
             cfg_file = os.path.join(td, "ai_config.json")
-            empty_status = {"hardware": {"default_selected_model": "qwen2.5:0.5b"}, "ollama": {"available": False, "models": []}}
+            empty_status = {"hardware": {"default_selected_model": "gemma4:e2b"}, "runtime": {"available": False, "models": []}}
             with patch.object(spectra_ai, "AI_CONFIG_FILE", cfg_file), patch.object(
                 hmi_inspector.KalermHmiInspector, "get_ai_system_status", return_value=empty_status
             ), patch.object(
-                hmi_inspector.KalermHmiInspector, "get_ollama_download_progress", return_value={"active": False}
+                hmi_inspector.KalermHmiInspector, "get_ai_download_progress", return_value={"active": False}
             ):
                 res_empty = spectra_ai.set_ai_enabled(True, model="gemma3:1b", require_installed_model=True)
                 self.assertFalse(res_empty["success"])
@@ -855,14 +867,14 @@ class TestOnDiskModelDetectionAndToggleGuard(unittest.TestCase):
                 self.assertFalse(spectra_ai.is_ai_enabled())
 
                 has_model_status = {
-                    "hardware": {"default_selected_model": "qwen2.5:0.5b"},
-                    "ollama": {"available": False, "models": ["qwen2.5:0.5b"]},
+                    "hardware": {"default_selected_model": "gemma4:e2b"},
+                    "runtime": {"available": False, "models": ["gemma4:e2b"]},
                 }
                 with patch.object(hmi_inspector.KalermHmiInspector, "get_ai_system_status", return_value=has_model_status):
                     res_ok = spectra_ai.set_ai_enabled(True, model="gemma3:1b", require_installed_model=True)
                     self.assertTrue(res_ok["success"])
                     self.assertTrue(res_ok["ai_enabled"])
-                    self.assertEqual(res_ok["preferred_model"], "qwen2.5:0.5b")
+                    self.assertEqual(res_ok["preferred_model"], "gemma4:e2b")
 
 
 class TestTxtCalibrationIdentityAndHarvester(unittest.TestCase):
@@ -908,7 +920,7 @@ class TestTxtCalibrationIdentityAndHarvester(unittest.TestCase):
             return_value=False,
         ), patch.object(
             spectra_ai,
-            "_query_ollama_json",
+            "_query_llama_json",
             side_effect=[(ai_txt_reply, ""), (ai_cal_reply, "")],
         ), patch.object(spectra_ai, "_maybe_auto_unload"):
             res = spectra_ai.calibrate_offsets_from_upload(
@@ -1221,6 +1233,117 @@ class TestTxtCalibrationIdentityAndHarvester(unittest.TestCase):
                 web_server._active_session = orig_sess
                 httpd.shutdown()
                 httpd.server_close()
+
+
+class TestLlamaCpuFallback(unittest.TestCase):
+    def test_cpu_fallback_disables_vulkan_device_fit_and_mmproj_offload(self):
+        from spectra_hmi.llama_service import HmiLlamaMixin
+
+        launched_cmds = []
+
+        class _FakeProc:
+            def __init__(self, rc):
+                self._rc = rc
+                self.returncode = rc
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+                self.returncode = 0
+
+            def wait(self, timeout=None):
+                return self._rc
+
+        def _fake_popen(cmd, **kwargs):
+            launched_cmds.append(list(cmd))
+            # First attempt (-ngl auto) exits early simulating unsupported Vulkan iGPU
+            if len(launched_cmds) == 1:
+                return _FakeProc(rc=1)
+            return _FakeProc(rc=None)
+
+        fake_models = [{
+            "id": "gemma3:4b",
+            "gguf_path": "/tmp/fake-gemma3.gguf",
+            "mmproj_path": "/tmp/fake-mmproj.gguf",
+        }]
+
+        prev_unsupported = getattr(HmiLlamaMixin, "_vulkan_runtime_unsupported", False)
+        HmiLlamaMixin._vulkan_runtime_unsupported = False
+        HmiLlamaMixin._llama_process = None
+        HmiLlamaMixin._active_llama_model = ""
+        HmiLlamaMixin._active_llama_ctx = 0
+        try:
+            with tempfile.TemporaryDirectory() as td, \
+                patch.object(HmiLlamaMixin, "get_llama_base_dir", return_value=td), \
+                patch.object(HmiLlamaMixin, "list_installed_models_detailed", return_value=(fake_models, [])), \
+                patch.object(HmiLlamaMixin, "find_llama_server_binary", return_value="/tmp/llama-server"), \
+                patch.object(HmiLlamaMixin, "detect_vulkan_available", return_value=True), \
+                patch.object(HmiLlamaMixin, "_probe_llama_health", side_effect=[
+                    (False, "offline"),  # re-adopt check
+                    (False, "offline"),  # stop_llama_server orphan check
+                    (True, "ok"),        # health check on CPU fallback
+                ]), \
+                patch("subprocess.Popen", side_effect=_fake_popen):
+                ok, msg = HmiLlamaMixin.ensure_model_loaded("gemma3:4b", ctx_size=4096, threads=2, timeout=5.0)
+
+            self.assertTrue(ok, msg)
+            self.assertEqual(msg, "STARTED (ngl=0)")
+            self.assertEqual(len(launched_cmds), 2)
+            # First attempt uses -ngl auto without CPU-only flags, with bounded --reasoning-budget
+            self.assertIn("auto", launched_cmds[0])
+            self.assertIn("--reasoning-budget", launched_cmds[0])
+            self.assertEqual(launched_cmds[0][launched_cmds[0].index("--reasoning-budget") + 1], "1024")
+            self.assertNotIn("--device", launched_cmds[0])
+            self.assertNotIn("--no-mmproj-offload", launched_cmds[0])
+            # Second attempt (-ngl 0) explicitly disables Vulkan device, --fit, and mmproj GPU offload
+            cpu_cmd = launched_cmds[1]
+            self.assertIn("-ngl", cpu_cmd)
+            self.assertEqual(cpu_cmd[cpu_cmd.index("-ngl") + 1], "0")
+            self.assertIn("--reasoning-budget", cpu_cmd)
+            self.assertEqual(cpu_cmd[cpu_cmd.index("--reasoning-budget") + 1], "1024")
+            self.assertIn("--device", cpu_cmd)
+            self.assertEqual(cpu_cmd[cpu_cmd.index("--device") + 1], "none")
+            self.assertIn("--fit", cpu_cmd)
+            self.assertEqual(cpu_cmd[cpu_cmd.index("--fit") + 1], "off")
+            self.assertIn("--no-mmproj-offload", cpu_cmd)
+            self.assertTrue(getattr(HmiLlamaMixin, "_vulkan_runtime_unsupported", False))
+        finally:
+            HmiLlamaMixin.stop_llama_server()
+            HmiLlamaMixin._vulkan_runtime_unsupported = prev_unsupported
+
+    def test_local_ai_benchmark_persists_speed_and_recommendation(self):
+        fake_resp = {
+            "choices": [{"message": {"content": '{"status":"ok","summary":"nominal"}'}}],
+            "timings": {"predicted_n": 32, "prompt_n": 28, "predicted_per_second": 3.4, "prompt_per_second": 21.5},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = os.path.join(td, "ai_config.json")
+            orig_benches = dict(spectra_ai._benchmarks)
+            try:
+                spectra_ai._benchmarks.clear()
+                with patch.object(spectra_ai, "AI_CONFIG_FILE", cfg_path), \
+                    patch.object(hmi_inspector.KalermHmiInspector, "list_installed_models_detailed", return_value=([{"id": "gemma4:e2b"}], [])), \
+                    patch.object(hmi_inspector.KalermHmiInspector, "find_llama_server_binary", return_value="/tmp/llama-server"), \
+                    patch.object(hmi_inspector.KalermHmiInspector, "get_ai_system_status", return_value={"hardware": {"recommended_threads": 2}}), \
+                    patch.object(hmi_inspector.KalermHmiInspector, "ensure_model_loaded", return_value=(True, "STARTED (ngl=0)")), \
+                    patch.object(hmi_inspector.KalermHmiInspector, "stop_llama_server", return_value={"status": "STOPPED"}), \
+                    patch("urllib.request.urlopen", return_value=_FakeHttpResponse(fake_resp)):
+                    res = spectra_ai.run_local_ai_benchmark("gemma4:e2b")
+
+                self.assertTrue(res["success"], res)
+                b = res["benchmark"]
+                self.assertEqual(b["speed_tier"], "slow")
+                self.assertEqual(b["recommended_wall_time_sec"], 600)
+                self.assertAlmostEqual(b["tok_per_sec"], 3.4, places=1)
+                self.assertTrue(os.path.isfile(cfg_path))
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                self.assertIn("gemma4:e2b", saved.get("benchmarks", {}))
+            finally:
+                spectra_ai._benchmarks.clear()
+                spectra_ai._benchmarks.update(orig_benches)
 
 
 if __name__ == "__main__":
