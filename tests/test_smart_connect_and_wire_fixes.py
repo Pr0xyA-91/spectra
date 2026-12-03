@@ -602,7 +602,13 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
 
     def test_publish_release_excludes_restore_eeprom(self):
         """publish_release.sh must exclude contrib/restore_eeprom.py from public releases."""
-        pub_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "publish_release.sh")
+        repo_root = os.path.dirname(os.path.dirname(__file__))
+        pub_path = os.path.join(repo_root, "publish_release.sh")
+        if not os.path.isfile(pub_path):
+            # In sanitized public distributions both publish_release.sh and contrib/restore_eeprom.py are stripped.
+            restore_path = os.path.join(repo_root, "contrib", "restore_eeprom.py")
+            self.assertFalse(os.path.exists(restore_path), "contrib/restore_eeprom.py must not exist in public releases")
+            return
         with open(pub_path, "r", encoding="utf-8") as fh:
             text = fh.read()
         self.assertIn('"contrib/restore_eeprom.py"', text)

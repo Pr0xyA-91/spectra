@@ -25,7 +25,10 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-import contrib.restore_eeprom as restore_eeprom_mod
+try:
+    import contrib.restore_eeprom as restore_eeprom_mod
+except ModuleNotFoundError:
+    restore_eeprom_mod = None
 import github_auth
 import gui_web
 import hmi_inspector
@@ -115,6 +118,7 @@ class TestF02EepromRestoreAndLabApiInterlocks(unittest.TestCase):
         finally:
             conn.close()
 
+    @unittest.skipIf(restore_eeprom_mod is None, "contrib.restore_eeprom is private and excluded from public releases")
     def test_restore_eeprom_aborts_before_crc_on_partial_failure_and_creates_backup(self):
         sent_lab_cmds = []
 
