@@ -476,6 +476,138 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
         self.assertEqual(probe_order, ["wire_4to1"])
         self.assertEqual(conn2.wire_mode, "wire_4to1_ascii")
 
+    def test_strict_readonly_grammar_and_low_level_tx_guards(self):
+        """Anchored grammar rejects &/argument smuggling & unverified $: opcodes; low-level _query_* enforce guard."""
+        valid_cmds = (
+            "TY:", "IC:", "HZ:", "CS:", "AS:", "TL:",
+            "TY$:", "TL$:", "CS$:", "IC$:", "HZ$:", "AS$:", "ST$:",
+            "TP$:", "TP$:1", "TP$:4", "T1$:", "T2$:", "T3$:",
+            "RT:", "RT:70", "RT:0180", "RT$:", "RT$:00", "RT$:0180",
+            "RE:7E", "RE:0028", "RE$:00", "RE$:0010",
+            "@T0", "@T1", "@T3", "@TF:", "@TM:",
+            "@t2:818000", "@TR:32", "@TR:32,00", "@TR:32,00,01", "@TG:43", "@TG:C0",
+        )
+        for cmd in valid_cmds:
+            self.assertTrue(len(serial_io.validate_readonly_command(cmd)) > 0, msg=f"Should accept {cmd!r}")
+
+        invalid_cmds = (
+            "@TR:00&@tw:00,0000",
+            "@T0&@tw:00,0000",
+            "TY:;WE:0000,0000",
+            "TY:WE:0000,0000",
+            "RT:0000,WE:0000,0000",
+            "@T0WE:0000,0000",
+            "TX$:01",
+            "TZ$:",
+            "EX$:",
+            "DS$:",
+            "GS$:",
+            "SS$:",
+            "RR$:",
+            "TS$:4,01",
+            "RE:",
+            "RE:123",
+            "RT:123",
+            "TP$:5",
+            "@TR:32,00,01,02",
+            "@TG:43001",
+        )
+        for bad in invalid_cmds:
+            with self.assertRaises(PermissionError, msg=f"Should reject {bad!r}"):
+                serial_io.validate_readonly_command(bad)
+
+        conn = serial_io.JuraSerialConnection("DEMO / SIMULATION (Jura S8)")
+        try:
+            conn.is_demo = False
+            conn.is_open = True
+            conn.write = lambda data, inter_byte_delay=0.0, group_size=1: len(data)
+            conn.read = lambda max_bytes=256, timeout_sec=0.05: b""
+            conn.drain_rx = lambda: None
+            for fn in (
+                lambda: conn._query_raw_ascii("WE:0000,0000", timeout=0.02),
+                lambda: conn._query_wire_4to1_ascii("WE:0000,0000", timeout=0.02),
+                lambda: conn._query_hardware_ascii("WE:0000,0000", timeout=0.02),
+                lambda: conn._query_encrypted_raw_frame("@tw:00,0000", timeout=0.02),
+                lambda: conn._query_encrypted_wire_4to1("@tw:00,0000", timeout=0.02),
+            ):
+                with self.assertRaises(PermissionError):
+                    fn()
+        finally:
+            conn.is_demo = True
+            conn.close()
+
+    def test_decode_encrypted_frame_rejects_truncated_escape_and_degenerate_frames(self):
+        """decode_encrypted_frame returns None for b'&\\x1B\\r\\n' and truncated trailing 0x1B."""
+        self.assertIsNone(jp.decode_encrypted_frame(b"&\x1B\r\n"))
+        self.assertIsNone(jp.decode_encrypted_frame(b"& \x1B\r\n"))
+        self.assertIsNone(jp.decode_encrypted_frame(b"&\x20\r\n"))  # key only, 0 payload bytes
+
+    def test_encrypted_wire_4to1_carrier_fallback_and_phase_resync(self):
+        """_query_encrypted_wire_4to1 falls back 0x5B->0xDB and resyncs 1..3 leading glitch bytes."""
+        # Part A: 0x5B ignored, 0xDB accepted
+        conn = FakeSmartConnectWireTransport(echo_tx=True)
+        conn.wire_carrier = None
+        orig_mock_proc = conn.mock_machine.process_input
+
+        def db_only_write(data: bytes, inter_byte_delay: float = 0.0, group_size: int = 1) -> int:
+            if data and (data[0] & 0x80) == 0:
+                return len(data)  # silently ignore 0x5B carrier
+            if conn._echo_tx:
+                conn._rx_queue.extend(data)
+            reply = orig_mock_proc(data)
+            if reply:
+                conn._rx_queue.extend(reply)
+            return len(data)
+
+        conn.write = db_only_write
+        with patch("time.sleep", return_value=None):
+            res = conn._query_encrypted_wire_4to1("@T0\r\n", key=0x20, timeout=0.15)
+        self.assertIsNotNone(res)
+        self.assertIn("@t0", res.lower())
+        self.assertEqual(conn.wire_carrier, jp.WIRE_CARRIER_DB)
+
+        # Part B: 1..3 leading UART glitch bytes before valid 4:1 reply (echo_tx=False)
+        for glitch_len in (1, 2, 3):
+            conn_g = serial_io.JuraSerialConnection("DEMO / SIMULATION (Jura S8)")
+            conn_g.is_demo = False
+            conn_g.is_open = True
+            conn_g.wire_carrier = jp.WIRE_CARRIER_5B
+            reply_wire = jp.encode_wire(jp.build_encrypted_frame("@t0\r\n", 0x30), jp.WIRE_CARRIER_5B)
+            rx_stream = bytearray(b"\xFF" * glitch_len) + reply_wire
+            conn_g.drain_rx = lambda: None
+            conn_g.write = lambda data, inter_byte_delay=0.0, group_size=1: len(data)
+            conn_g.read = lambda max_bytes=512, timeout_sec=0.05, buf=rx_stream: (
+                bytes(buf[:max_bytes]), buf.__delitem__(slice(0, max_bytes))
+            )[0]
+            with patch("time.sleep", return_value=None):
+                pt = conn_g._query_encrypted_wire_4to1("@T0\r\n", key=0x20, timeout=0.15)
+            self.assertIsNotNone(pt, msg=f"Failed phase resync for glitch_len={glitch_len}")
+            self.assertIn("@t0", pt.lower())
+
+    def test_live_sensors_sets_wire_mode_and_probe_progress_word_count(self):
+        """live_sensors fallback sets wire_mode='smart_connect' and spectra_probe reports page*4."""
+        conn = FakeSmartConnectWireTransport(ty_reply=None, echo_tx=True)
+        orig_qa = conn.query_ascii
+        conn.query_ascii = lambda cmd, timeout=1.0: orig_qa(cmd, timeout=0.02)
+        with patch("time.sleep", return_value=None):
+            sc.query_live_sensors("/dev/ttyUSB0", conn=conn, fast_poll=True)
+        self.assertEqual(conn.wire_mode, "smart_connect")
+
+        conn2 = FakeSmartConnectWireTransport(ty_reply=None, echo_tx=True)
+        prog_events = []
+        with patch("time.sleep", return_value=None):
+            spectra_probe._smart_connect_probe_sweep(conn2, on_progress=lambda pct, wc: prog_events.append((pct, wc)))
+        self.assertIn((0, 0), prog_events)
+        self.assertIn((int((1 / 32) * 100), 4), prog_events)
+
+    def test_publish_release_excludes_restore_eeprom(self):
+        """publish_release.sh must exclude contrib/restore_eeprom.py from public releases."""
+        pub_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "publish_release.sh")
+        with open(pub_path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn('"contrib/restore_eeprom.py"', text)
+        self.assertIn("contrib/restore_eeprom", text.split("Security Verification", 1)[1])
+
 
 if __name__ == "__main__":
     unittest.main()

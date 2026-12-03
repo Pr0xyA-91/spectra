@@ -520,13 +520,21 @@ class PostHardwareRoutesMixin:
                 self._send_json({"success": False, "error": str(e), "report": None})
             return True
 
-        elif url.path in ("/api/hmi/ollama_control", "/api/hmi/ai/control"):
+        elif url.path in ("/api/ai/control", "/api/hmi/ai/control"):
             try:
-                body = data
-                action = body.get("action", "")
-                model = body.get("model")
+                body = data if isinstance(data, dict) else {}
+                raw_action = body.get("action", "")
+                raw_model = body.get("model")
+                if not isinstance(raw_action, str) or (raw_model is not None and not isinstance(raw_model, str)):
+                    self._send_json(
+                        {"success": False, "is_error": True, "error": "Invalid action or model parameter type."},
+                        status=400,
+                    )
+                    return True
+                action = raw_action.strip()
+                model = raw_model.strip() if isinstance(raw_model, str) else None
                 import hmi_inspector
-                if action == "stop":
+                if action.lower() == "stop":
                     try:
                         import spectra_ai
                         res = spectra_ai.set_ai_enabled(False, model=model)
@@ -536,13 +544,13 @@ class PostHardwareRoutesMixin:
                         return True
                     except Exception:
                         pass
-                res = hmi_inspector.KalermHmiInspector.control_local_ollama(action=action, model=model)
+                res = hmi_inspector.KalermHmiInspector.control_local_ai(action=action, model=model)
                 invalidate_debug_ai_cache()
-                is_error = res.get("status") in ("ERROR", "BINARY_NOT_FOUND", "OLLAMA_OFFLINE", "START_TIMEOUT")
-                ai_status = hmi_inspector.KalermHmiInspector.get_ai_system_status()
+                is_error = res.get("status") in ("ERROR", "NOT_INSTALLED", "NO_MODELS", "BUSY")
+                ai_status = hmi_inspector.KalermHmiInspector.get_ai_system_status(use_cache=False)
                 self._send_json({"success": not is_error, "is_error": is_error, "result": res, "ai_status": ai_status})
-            except Exception as e:
-                self._send_json({"success": False, "is_error": True, "error": str(e)})
+            except Exception:
+                self._send_json({"success": False, "is_error": True, "error": "Local AI control request failed."}, status=500)
             return True
 
         # 16. API: Native App Mode Lifecycle (Heartbeat & Window Closed)

@@ -158,30 +158,30 @@ class TestSec05HttpHostOriginAndSecFetchSite(unittest.TestCase):
                 urllib.request.urlopen(req_bad, timeout=5)
             self.assertEqual(ctx.exception.code, 403)
 
-    def test_debug_diagnostics_reports_live_ollama_fields(self):
+    def test_debug_diagnostics_reports_live_llama_fields(self):
         import hmi_inspector
 
         fake_proc = mock.MagicMock()
         fake_proc.pid = 43210
         fake_proc.poll.return_value = None
         fake_sys = {
-            "ollama": {
+            "runtime": {
                 "available": True,
-                "models": [{"name": "qwen2.5:1.5b"}],
-                "loaded_models": ["qwen2.5:1.5b"],
+                "models": ["gemma4:e2b"],
+                "loaded_models": ["gemma4:e2b"],
             },
-            "is_managed_process": True,
+            "engine_tag": "b12927",
         }
         sec_mod.invalidate_debug_ai_cache()
         try:
             with mock.patch.object(hmi_inspector.KalermHmiInspector, "get_ai_system_status", return_value=fake_sys), \
-                 mock.patch.object(hmi_inspector.KalermHmiInspector, "_ollama_process", fake_proc):
+                 mock.patch.object(hmi_inspector.KalermHmiInspector, "_llama_process", fake_proc):
                 diag = sec_mod.get_debug_diagnostics()
-            self.assertTrue(diag["ollama"]["running"])
-            self.assertTrue(diag["ollama"]["managed_by_spectra"])
-            self.assertEqual(diag["ollama"]["pid"], 43210)
-            self.assertEqual(diag["ollama"]["loaded_models"], ["qwen2.5:1.5b"])
-            self.assertEqual(diag["ollama"]["active_model"], "qwen2.5:1.5b")
+            self.assertTrue(diag["ai_runtime"]["running"])
+            self.assertTrue(diag["ai_runtime"]["managed_by_spectra"])
+            self.assertEqual(diag["ai_runtime"]["pid"], 43210)
+            self.assertEqual(diag["ai_runtime"]["loaded_models"], ["gemma4:e2b"])
+            self.assertEqual(diag["ai_runtime"]["active_model"], "gemma4:e2b")
         finally:
             sec_mod.invalidate_debug_ai_cache()
 

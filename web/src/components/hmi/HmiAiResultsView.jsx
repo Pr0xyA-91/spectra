@@ -21,7 +21,7 @@ export function HmiAiResultsView({
       {/* KPI Summary Badges */}
       <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
         <span className="px-2.5 py-1 rounded bg-purple-950/80 border border-purple-700 text-purple-300 font-bold">
-          Model: {tier3.active_model || ollamaModel || 'qwen2.5:1.5b'}
+          Model: {tier3.active_model || ollamaModel || 'gemma3:4b'}
         </span>
         <span className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-700 text-gray-200">
           Scanned: <span className="font-bold text-white">{aiReviews.length}</span> phrases

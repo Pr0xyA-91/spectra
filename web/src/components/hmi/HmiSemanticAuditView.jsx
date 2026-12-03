@@ -78,7 +78,7 @@ export default function HmiSemanticAuditView({
                   ? 'bg-purple-950/80 border-purple-500 text-purple-300 animate-pulse'
                   : semanticReport?.tier3_ollama?.available
                   ? 'bg-emerald-950/80 border-emerald-700 text-emerald-300'
-                  : aiStatus?.ollama?.available
+                  : aiStatus?.runtime?.available
                   ? 'bg-cyan-950/80 border-cyan-700 text-cyan-300'
                   : 'bg-zinc-900 border-zinc-700 text-gray-500'
               }`}
@@ -88,8 +88,8 @@ export default function HmiSemanticAuditView({
                 ? 'Active — Scanning...'
                 : semanticReport?.tier3_ollama?.available
                 ? `Active — ${semanticReport.tier3_ollama.active_model || 'Model Loaded'}`
-                : aiStatus?.ollama?.available
-                ? `Online — Ready [${aiStatus.ollama.loaded_models?.[0]?.name || aiStatus.ollama.loaded_models?.[0] || ollamaModel || 'Ready'}]`
+                : aiStatus?.runtime?.available
+                ? `Online — Ready [${aiStatus?.runtime?.loaded_models?.[0]?.name || aiStatus?.runtime?.loaded_models?.[0] || ollamaModel || 'Ready'}]`
                 : 'Offline / Inactive'}
               )
             </span>
@@ -126,7 +126,7 @@ export default function HmiSemanticAuditView({
                 }}
                 className="rounded bg-black/60 border-zinc-700 text-purple-500 focus:ring-purple-500"
               />
-              <span>Query Local AI (127.0.0.1:11434 — default OFF)</span>
+              <span>Query Local AI (127.0.0.1:11435 — default OFF)</span>
             </label>
           </div>
 
@@ -173,7 +173,7 @@ export default function HmiSemanticAuditView({
       </div>
 
       {/* Warning Banner when useOllama is checked but no models installed */}
-      {useOllama && (semanticReport?.tier3_ollama?.status_message || (aiStatus?.ollama?.available && (!aiStatus.ollama.models || aiStatus.ollama.models.length === 0))) && (
+      {useOllama && (semanticReport?.tier3_ollama?.status_message || (aiStatus?.runtime?.available && (!aiStatus?.runtime?.models || aiStatus?.runtime?.models.length === 0))) && (
         <div className="p-3 bg-amber-950/60 border border-amber-600/80 rounded flex flex-wrap items-center justify-between gap-2 text-amber-200">
           <div className="flex items-center space-x-2">
             <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />

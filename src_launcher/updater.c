@@ -17,8 +17,8 @@
 #include "win_safe.h"
 #include "zip_extract.h"
 
-#define SPECTRA_BUILD        "20261202.0930"
-#define SPECTRA_VERSION      "Build 20261202.0930"
+#define SPECTRA_BUILD        "20261203.1755"
+#define SPECTRA_VERSION      "Build 20261203.1755"
 #define SPECTRA_EDITION      "Windows Standalone Multi-Manufacturer"
 
 static void log_updater(const wchar_t *fmt, ...) {

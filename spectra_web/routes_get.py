@@ -643,14 +643,24 @@ class GetRoutesMixin:
                 self._send_json({"success": False, "error": str(e)})
             return True
 
-        # 12d. API: Kalerm HMI Ollama Download & Engine Install Streaming Progress
-        elif url.path in ("/api/hmi/ollama_progress", "/api/hmi/ollama/progress"):
+        # 12d. API: Direct llama.cpp Download & Engine Install Streaming Progress
+        elif url.path in ("/api/ai/progress", "/api/hmi/ai/progress"):
             try:
                 import hmi_inspector
-                prog = hmi_inspector.KalermHmiInspector.get_ollama_download_progress()
+                prog = hmi_inspector.KalermHmiInspector.get_ai_download_progress()
                 self._send_json({"success": True, "progress": prog})
             except Exception as e:
                 self._send_json({"success": False, "error": str(e), "progress": {}})
+            return True
+
+        # 12d-2. API: Check for llama.cpp engine & Gemma GGUF model updates
+        elif url.path == "/api/ai/updates":
+            try:
+                import hmi_inspector
+                updates = hmi_inspector.KalermHmiInspector.check_ai_updates(check_remote=True)
+                self._send_json({"success": True, "updates": updates})
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e), "updates": {}})
             return True
 
         # 12e. API: Kalerm HMI Deep Semantic Hybrid Scan Streaming Progress

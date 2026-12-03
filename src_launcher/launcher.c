@@ -15,8 +15,8 @@
 #include "win_safe.h"
 #include "zip_extract.h"
 
-#define SPECTRA_BUILD        "20261202.0930"
-#define SPECTRA_VERSION      "Build 20261202.0930"
+#define SPECTRA_BUILD        "20261203.1755"
+#define SPECTRA_VERSION      "Build 20261203.1755"
 #define SPECTRA_EDITION      "Windows Standalone Multi-Manufacturer"
 
 // ============================================================================
@@ -350,22 +350,23 @@ static BOOL find_python(wchar_t *out_path, size_t max_len, const wchar_t *app_di
         return TRUE;
     }
 
-    // 2. Search in system PATH
+    // 2. Search in system PATH (reject reparse points; disable unsafe CWD search)
+    SetSearchPathMode(BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE);
     if (prefer_gui) {
-        if (SearchPathW(NULL, L"pythonw.exe", NULL, MAX_PATH, candidate, NULL) > 0) {
+        if (SearchPathW(NULL, L"pythonw.exe", NULL, MAX_PATH, candidate, NULL) > 0 && is_not_reparse_point(candidate)) {
             safe_wcopy(out_path, max_len, candidate);
             return TRUE;
         }
     }
-    if (SearchPathW(NULL, L"python.exe", NULL, MAX_PATH, candidate, NULL) > 0) {
+    if (SearchPathW(NULL, L"python.exe", NULL, MAX_PATH, candidate, NULL) > 0 && is_not_reparse_point(candidate)) {
         safe_wcopy(out_path, max_len, candidate);
         return TRUE;
     }
-    if (SearchPathW(NULL, L"py.exe", NULL, MAX_PATH, candidate, NULL) > 0) {
+    if (SearchPathW(NULL, L"py.exe", NULL, MAX_PATH, candidate, NULL) > 0 && is_not_reparse_point(candidate)) {
         safe_wcopy(out_path, max_len, candidate);
         return TRUE;
     }
-    if (SearchPathW(NULL, L"python3.exe", NULL, MAX_PATH, candidate, NULL) > 0) {
+    if (SearchPathW(NULL, L"python3.exe", NULL, MAX_PATH, candidate, NULL) > 0 && is_not_reparse_point(candidate)) {
         safe_wcopy(out_path, max_len, candidate);
         return TRUE;
     }

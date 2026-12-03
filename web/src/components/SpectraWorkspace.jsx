@@ -22,7 +22,7 @@ import {
 } from './workspace/TelemetryTabsView';
 
 export { THEMES };
-export const FALLBACK_BUILD = '20261202.0930';
+export const FALLBACK_BUILD = '20261203.1755';
 
 const SensorsTabView = React.lazy(() => import('./workspace/SensorsTabView'));
 const MemMapperTab = React.lazy(() => import('./MemMapperTab'));
@@ -179,12 +179,17 @@ export default function SpectraWorkspace({
 
   const {
     aiEnabled,
+    aiTransition,
     aiModel,
     setAiModel,
     aiTask,
     aiDownload,
     aiSystem,
     aiAutoUnload,
+    aiAutoUpdateModels,
+    aiEnableReasoning,
+    aiBenchmarks,
+    aiBenchmarkRunning,
     aiBusyCount,
     showNoModelPromptModal,
     setShowNoModelPromptModal,
@@ -193,6 +198,7 @@ export default function SpectraWorkspace({
     fetchAiGlobalStatus,
     handleSaveAiConfig,
     handleToggleAi,
+    handleRunAiBenchmark,
     handleStartPullFromNoModelPrompt,
     beginAiWork,
     endAiWork,
@@ -509,55 +515,78 @@ export default function SpectraWorkspace({
 
   return (
     <div className={`min-h-screen flex flex-col justify-between ${theme.bg} ${theme.font} transition-opacity duration-300 ${bootReady ? 'opacity-100' : 'opacity-0'} select-none ${theme.isScanline ? 'cyber-scanlines' : ''}`}>
-      {/* ZONE 1: TOP BRANDING & HARDWARE CONNECTION BAR */}
-      <WorkspaceHeader
-        theme={theme}
-        t={t}
-        effectiveBuild={effectiveBuild}
-        spectraActivity={spectraActivity}
-        updateInfo={updateInfo}
-        isCheckingUpdates={isCheckingUpdates}
-        onOpenUpdates={handleOpenUpdates}
-        offsetDbCheck={offsetDbCheck}
-        onOpenOffsetDb={handleOpenOffsetDb}
-        selectedPort={selectedPort}
-        availablePorts={availablePorts}
-        onSelectPort={handleSelectPort}
-        onRefreshPorts={handleRefreshPorts}
-        onQuerySensors={handleQuerySensorsClick}
-        isPolling={isPolling}
-        setIsPolling={setIsPolling}
-        isInterrogating={isInterrogating}
-        interrogationProgress={interrogationProgress}
-        onRunInterrogation={runFullInterrogation}
-        statsData={statsData}
-        onOpenServiceReport={handleOpenServiceReportDefault}
-        onOpenExportModal={handleOpenExportModal}
-        activeTab={activeTab}
-        onOpenFirmwareInspector={handleOpenFirmwareInspector}
-        aiEnabled={aiEnabled}
-        aiModel={aiModel}
-        aiTask={aiTask}
-        onToggleAi={handleToggleAi}
-        onOpenConfig={handleOpenAiConfigSection}
-        onOpenUserGuide={handleOpenUserGuide}
-        scaleMode={scaleMode}
-        setScaleMode={setScaleMode}
-        currentScale={currentScale}
-        isDebugOpen={isDebugOpen}
-        setIsDebugOpen={setIsDebugOpen}
-        debugCounts={debugCounts}
-        onOpenIssueModal={handleOpenIssueModal}
-      />
+      {/* ZONE 1: PINNED TOP HEADER + LOCKED GLOBAL PROGRESS BARS (AI & MACHINE PULL) */}
+      <div className="sticky top-0 z-50">
+        <WorkspaceHeader
+          theme={theme}
+          t={t}
+          effectiveBuild={effectiveBuild}
+          spectraActivity={spectraActivity}
+          updateInfo={updateInfo}
+          isCheckingUpdates={isCheckingUpdates}
+          onOpenUpdates={handleOpenUpdates}
+          offsetDbCheck={offsetDbCheck}
+          onOpenOffsetDb={handleOpenOffsetDb}
+          selectedPort={selectedPort}
+          availablePorts={availablePorts}
+          onSelectPort={handleSelectPort}
+          onRefreshPorts={handleRefreshPorts}
+          onQuerySensors={handleQuerySensorsClick}
+          isPolling={isPolling}
+          setIsPolling={setIsPolling}
+          isInterrogating={isInterrogating}
+          interrogationProgress={interrogationProgress}
+          onRunInterrogation={runFullInterrogation}
+          statsData={statsData}
+          onOpenServiceReport={handleOpenServiceReportDefault}
+          onOpenExportModal={handleOpenExportModal}
+          activeTab={activeTab}
+          onOpenFirmwareInspector={handleOpenFirmwareInspector}
+          aiEnabled={aiEnabled}
+          aiTransition={aiTransition}
+          aiModel={aiModel}
+          aiTask={aiTask}
+          onToggleAi={handleToggleAi}
+          onOpenConfig={handleOpenAiConfigSection}
+          onOpenUserGuide={handleOpenUserGuide}
+          scaleMode={scaleMode}
+          setScaleMode={setScaleMode}
+          currentScale={currentScale}
+          isDebugOpen={isDebugOpen}
+          setIsDebugOpen={setIsDebugOpen}
+          debugCounts={debugCounts}
+          onOpenIssueModal={handleOpenIssueModal}
+        />
 
-      {/* GLOBAL AI PROGRESS & KILL-SWITCH STATUS BAR */}
-      <AiStatusBar
-        lang={lang}
-        aiEnabled={aiEnabled}
-        aiTask={aiTask}
-        aiDownload={aiDownload}
-        onTurnAiOff={handleTurnAiOff}
-      />
+        {/* GLOBAL AI PROGRESS & KILL-SWITCH STATUS BAR */}
+        <AiStatusBar
+          lang={lang}
+          aiEnabled={aiEnabled}
+          aiTask={aiTask}
+          aiDownload={aiDownload}
+          onTurnAiOff={handleTurnAiOff}
+        />
+
+        {/* HIGH-VISIBILITY PROGRESS BAR FIELD DURING MACHINE DATA PULL */}
+        {isInterrogating && (
+          <div className="bg-[#121218]/95 border-b border-[#FCEE09]/50 px-4 py-2.5 text-xs font-mono backdrop-blur-md shadow-lg animate-pulse">
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center space-x-2 text-[#FCEE09]">
+                <Zap className="w-4 h-4 text-[#FCEE09]" />
+                <span className="font-extrabold uppercase tracking-wider">{t('readingMachineData')}</span>
+                <span className="text-zinc-300 font-bold">{interrogationStage}</span>
+              </div>
+              <span className="font-extrabold text-[#FCEE09] text-sm">{interrogationProgress}%</span>
+            </div>
+            <div className="w-full h-2.5 bg-black/70 rounded-full overflow-hidden border border-zinc-800 shadow-inner">
+              <div
+                className="h-full bg-gradient-to-r from-[#FCEE09] via-yellow-400 to-[#00F0FF] transition-all duration-300 ease-out shadow-[0_0_10px_rgba(252,238,9,0.5)]"
+                style={{ width: `${interrogationProgress}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* SIGNED MACHINE OFFSET DB UPDATE NOTIFICATION BANNER (Explicit 1-Click Sync, Never Silent) */}
       {offsetDbCheck?.update_available && !offsetDbBannerDismissed && (
@@ -602,26 +631,6 @@ export default function SpectraWorkspace({
             >
               <X className="w-3.5 h-3.5" />
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* HIGH-VISIBILITY PROGRESS BAR FIELD DURING MACHINE DATA PULL */}
-      {isInterrogating && (
-        <div className="bg-[#121218] border-b border-[#FCEE09]/50 px-4 py-2.5 text-xs font-mono shadow-lg animate-pulse">
-          <div className="flex items-center justify-between mb-1.5">
-            <div className="flex items-center space-x-2 text-[#FCEE09]">
-              <Zap className="w-4 h-4 text-[#FCEE09]" />
-              <span className="font-extrabold uppercase tracking-wider">{t('readingMachineData')}</span>
-              <span className="text-zinc-300 font-bold">{interrogationStage}</span>
-            </div>
-            <span className="font-extrabold text-[#FCEE09] text-sm">{interrogationProgress}%</span>
-          </div>
-          <div className="w-full h-2.5 bg-black/70 rounded-full overflow-hidden border border-zinc-800 shadow-inner">
-            <div
-              className="h-full bg-gradient-to-r from-[#FCEE09] via-yellow-400 to-[#00F0FF] transition-all duration-300 ease-out shadow-[0_0_10px_rgba(252,238,9,0.5)]"
-              style={{ width: `${interrogationProgress}%` }}
-            />
           </div>
         </div>
       )}
@@ -742,6 +751,9 @@ export default function SpectraWorkspace({
                 setBusEvents={setBusEvents}
                 isStreamPaused={isStreamPaused}
                 setIsStreamPaused={setIsStreamPaused}
+                aiModel={aiModel}
+                beginAiWork={beginAiWork}
+                endAiWork={endAiWork}
               />
             </Suspense>
           </ErrorBoundary>
@@ -818,6 +830,7 @@ export default function SpectraWorkspace({
             <Suspense fallback={TabSuspenseFallback}>
               <MemMapperTab
                 theme={theme}
+                lang={lang}
                 selectedPort={selectedPort}
                 liveDataRef={liveDataRef}
                 machineModel={liveData?.machine_model || ''}
@@ -840,7 +853,7 @@ export default function SpectraWorkspace({
                 lang={lang}
                 aiEnabled={aiEnabled}
                 onToggleAi={handleToggleAi}
-                onGlobalModelChange={setAiModel}
+                onGlobalModelChange={(m) => handleSaveAiConfig({ model: m })}
                 beginAiWork={beginAiWork}
                 endAiWork={endAiWork}
               />
@@ -920,8 +933,14 @@ export default function SpectraWorkspace({
               aiEnabled={aiEnabled}
               aiModel={aiModel}
               aiSystem={aiSystem}
+              aiTask={aiTask}
               aiDownload={aiDownload}
               autoUnload={aiAutoUnload}
+              autoUpdateModels={aiAutoUpdateModels}
+              enableReasoning={aiEnableReasoning}
+              aiBenchmarks={aiBenchmarks}
+              aiBenchmarkRunning={aiBenchmarkRunning}
+              onRunAiBenchmark={handleRunAiBenchmark}
               statsData={statsData}
               onStatsUpdated={setStatsData}
               onToggleAi={handleToggleAi}

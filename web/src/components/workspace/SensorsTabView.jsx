@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Terminal,
   Play,
   Pause,
   SlidersHorizontal,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import OscilloscopeStripChart from '../OscilloscopeStripChart';
 import DigitalTwinSchematic from '../DigitalTwinSchematic';
@@ -26,6 +27,9 @@ export default function SensorsTabView({
   setBusEvents,
   isStreamPaused,
   setIsStreamPaused,
+  aiModel = '',
+  beginAiWork = null,
+  endAiWork = null,
 }) {
   const liveCaps = liveData?.capabilities || {};
   const showAsShuntCard = Boolean(
@@ -36,6 +40,58 @@ export default function SensorsTabView({
   const switchesList = Array.isArray(liveData?.switches) ? liveData.switches : [];
   const sensorsList = Array.isArray(liveData?.sensors) ? liveData.sensors : [];
   const okSensorsCount = sensorsList.filter((s) => s.ok !== false).length;
+
+  const sampleRingRef = useRef([]);
+  const [anomBusy, setAnomBusy] = useState(false);
+  const [anomResult, setAnomResult] = useState(null);
+  const [anomError, setAnomError] = useState('');
+
+  useEffect(() => {
+    if (!telem || Object.keys(telem).length === 0) return;
+    sampleRingRef.current = [
+      ...sampleRingRef.current.slice(-39),
+      {
+        ts: new Date().toISOString().slice(11, 19),
+        tb1: telem.thermoblock_coffee_c ?? telem.tb1_temp_c ?? null,
+        tb2: telem.thermoblock_steam_c ?? telem.tb2_temp_c ?? null,
+        flow: telem.flowmeter_pulses ?? telem.flow_rate ?? null,
+        shunt: telem.heater_ntc_shunt_ratio ?? null,
+        ready: liveData?.machine_ready ?? null,
+      },
+    ];
+  }, [telem, liveData?.machine_ready]);
+
+  const handleAnalyzeTelemetryCurve = async () => {
+    setAnomBusy(true);
+    setAnomError('');
+    beginAiWork?.();
+    try {
+      const res = await fetch('/api/ai/telemetry_anomaly', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          samples: sampleRingRef.current,
+          sensors: telem || {},
+          alerts: statsData?.alerts || [],
+          model_family: statsData?.machine_model || '',
+          ef_code: statsData?.ef_code || '',
+          model: aiModel || undefined,
+          lang: lang || 'en',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setAnomError(data.error || 'Telemetry AI analysis failed.');
+      } else {
+        setAnomResult(data);
+      }
+    } catch (err) {
+      setAnomError(err.message || 'Telemetry AI request failed.');
+    } finally {
+      setAnomBusy(false);
+      endAiWork?.();
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -230,6 +286,58 @@ export default function SensorsTabView({
             )}
           </div>
         </div>
+      </div>
+
+      {/* Local AI Oscilloscope & Telemetry Anomaly Explainer */}
+      <div className={`p-3.5 border rounded ${theme.surfaceClass}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+            <span>AI Oscilloscope &amp; Telemetry Anomaly Explainer</span>
+            <span className="text-[10px] font-mono text-zinc-400">({sampleRingRef.current.length} samples)</span>
+          </div>
+          <button
+            type="button"
+            disabled={anomBusy}
+            onClick={handleAnalyzeTelemetryCurve}
+            className="px-3 py-1 bg-purple-700 hover:bg-purple-600 disabled:opacity-40 border border-purple-400/60 text-white font-bold rounded text-[11px] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>{anomBusy ? 'Analyzing...' : '✦ AI Analyze Curve'}</span>
+          </button>
+        </div>
+        {anomError && (
+          <div className="mt-2 p-2 bg-rose-950/50 border border-rose-700/60 rounded text-[11px] font-mono text-rose-300">
+            {anomError}
+          </div>
+        )}
+        {anomResult && (
+          <div className="mt-2.5 space-y-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                anomResult.status === 'CRITICAL'
+                  ? 'bg-rose-950 text-rose-300 border-rose-600'
+                  : anomResult.status === 'WARNING'
+                  ? 'bg-amber-950 text-amber-300 border-amber-600'
+                  : 'bg-emerald-950 text-emerald-300 border-emerald-600'
+              }`}>
+                {anomResult.status}
+              </span>
+              <span className="text-zinc-200">{anomResult.summary}</span>
+            </div>
+            {Array.isArray(anomResult.anomalies) && anomResult.anomalies.length > 0 && (
+              <div className="space-y-1">
+                {anomResult.anomalies.map((a, idx) => (
+                  <div key={idx} className="p-2 bg-black/40 border border-zinc-800 rounded text-[11px] font-mono">
+                    <div className="text-amber-300 font-bold">{a.component} [{a.severity}] — {a.observation}</div>
+                    <div className="text-zinc-400">Cause: {a.likely_cause}</div>
+                    <div className="text-cyan-300">Next: {a.next_step}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

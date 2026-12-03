@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """
-SPECTRA Central Local AI Orchestrator (Ollama 127.0.0.1:11434)
-==============================================================
-Provides opt-in, default-OFF local LLM capabilities across SPECTRA:
-1. Memory Mapper: EEPROM differential & unknown register labeling
-2. Diagnostic Advisor: Live telemetry fault triage & bench checklist
-3. Service Receipt: Customer-friendly plain-language inspection summary
-4. J.O.E. Correlator: Cross-language beverage/maintenance label matching
+SPECTRA Central Local AI Orchestrator (Direct llama.cpp / llama-server 127.0.0.1:11435)
+========================================================================================
+Provides opt-in, default-OFF local Google Gemma 4 / Gemma 3 LLM capabilities across SPECTRA:
+1. Memory Mapper: EEPROM differential & unknown register labeling + Diff Explainer
+2. Diagnostic Advisor: Live telemetry fault triage, visual photo triage & bench checklist
+3. Service Receipt: Customer-friendly inspection summary & preventive parts checklist
+4. J.O.E. Correlator: Cross-language beverage/maintenance label matching & multi-photo OCR
+5. Sensors & Machine Library: Telemetry curve anomaly analysis & natural-language fleet search
 
 Design invariants:
 - Default state is strictly OFF (`_ai_enabled = False`) so zero RAM/CPU is used unless opted in.
 - User can turn AI OFF at any time via `set_ai_enabled(False)`, cancelling active tasks and
-  stopping/unloading the local Ollama model immediately.
+  stopping `llama-server` immediately to release 100% of RAM/VRAM.
 - All long-running tasks publish live progress state for the global UI status bar.
 """
 
+import base64
 import json
 import os
 import re
@@ -41,11 +43,27 @@ _ai_lock = threading.Lock()
 _ai_enabled: bool = False  # Always strictly OFF on startup so 0 RAM/CPU is used unless opted in
 _preferred_model: str = ""
 _auto_unload: bool = True
+_auto_update_models: bool = False
+_enable_reasoning: bool = False
+_benchmarks: Dict[str, Dict[str, Any]] = {}
 _cancel_epoch: int = 0
 
 
+_MODEL_ID_RE = re.compile(r"^[a-zA-Z0-9._:/-]{1,128}$")
+_MAX_PROMPT_CHARS = 65536
+
+
+def _sanitize_model_id(name: Optional[str]) -> str:
+    val = str(name or "").strip()
+    if not val or val.lower() in ("llama.cpp", "llama-server", "ollama"):
+        return ""
+    if not _MODEL_ID_RE.match(val):
+        return ""
+    return val
+
+
 def _load_persisted_ai_prefs() -> None:
-    global _preferred_model, _auto_unload
+    global _preferred_model, _auto_unload, _auto_update_models, _enable_reasoning, _benchmarks
     cfg_path = AI_CONFIG_FILE if os.path.exists(AI_CONFIG_FILE) else _LEGACY_AI_CONFIG_FILE
     if not os.path.exists(cfg_path):
         return
@@ -54,15 +72,30 @@ def _load_persisted_ai_prefs() -> None:
             cfg = json.load(f)
         if isinstance(cfg, dict):
             if cfg.get("preferred_model"):
-                _preferred_model = str(cfg["preferred_model"]).strip()
+                _preferred_model = _sanitize_model_id(cfg["preferred_model"])
             if "auto_unload" in cfg:
                 _auto_unload = bool(cfg["auto_unload"])
+            if "auto_update_models" in cfg:
+                _auto_update_models = bool(cfg["auto_update_models"])
+            if "enable_reasoning" in cfg:
+                _enable_reasoning = bool(cfg["enable_reasoning"])
+            if isinstance(cfg.get("benchmarks"), dict):
+                _benchmarks = dict(cfg["benchmarks"])
     except Exception:
         pass
 
 
-def _save_persisted_ai_prefs(preferred_model: str, auto_unload: bool) -> None:
+def _save_persisted_ai_prefs(
+    preferred_model: str,
+    auto_unload: bool,
+    auto_update_models: Optional[bool] = None,
+    enable_reasoning: Optional[bool] = None,
+    benchmarks: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> None:
     tmp_path = ""
+    eff_auto_upd = _auto_update_models if auto_update_models is None else bool(auto_update_models)
+    eff_reasoning = _enable_reasoning if enable_reasoning is None else bool(enable_reasoning)
+    eff_benchmarks = _benchmarks if benchmarks is None else dict(benchmarks)
     try:
         parent = os.path.dirname(os.path.abspath(AI_CONFIG_FILE))
         if parent:
@@ -81,7 +114,13 @@ def _save_persisted_ai_prefs(preferred_model: str, auto_unload: bool) -> None:
             encoding="utf-8",
         ) as f:
             json.dump(
-                {"preferred_model": preferred_model, "auto_unload": bool(auto_unload)},
+                {
+                    "preferred_model": preferred_model,
+                    "auto_unload": bool(auto_unload),
+                    "auto_update_models": eff_auto_upd,
+                    "enable_reasoning": eff_reasoning,
+                    "benchmarks": eff_benchmarks,
+                },
                 f,
                 indent=2,
             )
@@ -116,6 +155,8 @@ _task_state: Dict[str, Any] = {
     "model": "",
     "cancel_requested": False,
     "error": "",
+    "slow_warning": "",
+    "tok_per_sec": 0.0,
     "started_at": 0.0,
 }
 
@@ -146,20 +187,34 @@ def get_preferred_model() -> str:
 def set_preferred_model(model: Optional[str]) -> None:
     global _preferred_model
     if model is not None:
+        clean = _sanitize_model_id(model)
+        if not clean and str(model).strip():
+            return
         with _ai_lock:
-            _preferred_model = str(model).strip()
-            _save_persisted_ai_prefs(_preferred_model, _auto_unload)
+            _preferred_model = clean
+            _save_persisted_ai_prefs(_preferred_model, _auto_unload, _auto_update_models)
 
 
-def update_ai_config(model: Optional[str] = None, auto_unload: Optional[bool] = None) -> Dict[str, Any]:
-    """Update persistent AI preferences (default model, auto_unload) without changing enabled state."""
-    global _preferred_model, _auto_unload
+def update_ai_config(
+    model: Optional[str] = None,
+    auto_unload: Optional[bool] = None,
+    auto_update_models: Optional[bool] = None,
+    enable_reasoning: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Update persistent AI preferences (default model, auto_unload, auto_update_models, enable_reasoning)."""
+    global _preferred_model, _auto_unload, _auto_update_models, _enable_reasoning
     with _ai_lock:
         if model is not None:
-            _preferred_model = str(model).strip()
+            clean = _sanitize_model_id(model)
+            if clean or not str(model).strip():
+                _preferred_model = clean
         if auto_unload is not None:
             _auto_unload = bool(auto_unload)
-        _save_persisted_ai_prefs(_preferred_model, _auto_unload)
+        if auto_update_models is not None:
+            _auto_update_models = bool(auto_update_models)
+        if enable_reasoning is not None:
+            _enable_reasoning = bool(enable_reasoning)
+        _save_persisted_ai_prefs(_preferred_model, _auto_unload, _auto_update_models, _enable_reasoning)
     return {"success": True, **get_ai_global_status()}
 
 
@@ -176,6 +231,8 @@ def update_task_progress(
     eta_seconds: Optional[int] = None,
     model: Optional[str] = None,
     error: Optional[str] = None,
+    slow_warning: Optional[str] = None,
+    tok_per_sec: Optional[float] = None,
 ) -> None:
     """Thread-safe update for the global AI progress status bar."""
     with _ai_lock:
@@ -184,8 +241,12 @@ def update_task_progress(
             if active and _task_state.get("started_at", 0.0) <= 0.0:
                 _task_state["started_at"] = time.time()
                 _task_state["cancel_requested"] = False
+                _task_state["slow_warning"] = ""
+                _task_state["tok_per_sec"] = 0.0
             elif not active:
                 _task_state["started_at"] = 0.0
+                _task_state["slow_warning"] = ""
+                _task_state["tok_per_sec"] = 0.0
         if task_id is not None:
             _task_state["task_id"] = task_id
         if task_label is not None:
@@ -206,6 +267,10 @@ def update_task_progress(
             _task_state["model"] = model
         if error is not None:
             _task_state["error"] = error
+        if slow_warning is not None:
+            _task_state["slow_warning"] = slow_warning
+        if tok_per_sec is not None:
+            _task_state["tok_per_sec"] = round(float(tok_per_sec), 2)
 
 
 def get_task_progress() -> Dict[str, Any]:
@@ -234,7 +299,7 @@ def get_task_progress() -> Dict[str, Any]:
 
 
 def _is_model_in_installed(model_id: str, installed: List[str]) -> bool:
-    """Return True when `model_id` matches any locally installed Ollama model tag."""
+    """Return True when `model_id` matches any locally installed Gemma GGUF model ID."""
     target = (model_id or "").strip()
     if not target or not installed:
         return False
@@ -256,9 +321,9 @@ def set_ai_enabled(
 ) -> Dict[str, Any]:
     """
     Enable or disable Local AI globally.
-    Turning OFF immediately cancels active AI tasks and stops/unloads the Ollama process.
-    When `require_installed_model` is True, refuses to enable AI if 0 models are installed.
-    When `start_runtime` is True, starts the local Ollama daemon on 127.0.0.1:11434 if offline.
+    Turning OFF immediately cancels active AI tasks and stops `llama-server` to free 100% of RAM/VRAM.
+    When `require_installed_model` is True, refuses to enable AI if 0 GGUF models are installed.
+    When `start_runtime` is True, starts `llama-server` on 127.0.0.1:11435 with the active model.
     """
     global _ai_enabled, _preferred_model, _auto_unload, _cancel_epoch
 
@@ -267,7 +332,7 @@ def set_ai_enabled(
         sys_status_initial = hmi_inspector.KalermHmiInspector.get_ai_system_status()
         installed = [
             m.get("name") if isinstance(m, dict) else str(m)
-            for m in ((sys_status_initial.get("ollama") or {}).get("models") or [])
+            for m in ((sys_status_initial.get("runtime") or {}).get("models") or [])
             if (m.get("name") if isinstance(m, dict) else str(m)).strip()
         ]
         if not installed:
@@ -277,7 +342,7 @@ def set_ai_enabled(
                 "success": False,
                 "requires_model_install": True,
                 "ai_enabled": False,
-                "error": "No local AI model is installed yet. Please download a model first.",
+                "error": "No local Gemma GGUF model is installed yet. Please download a model first.",
                 "preferred_model": get_preferred_model(),
                 "status": get_ai_global_status(),
             }
@@ -287,17 +352,18 @@ def set_ai_enabled(
             candidate = req_model or _preferred_model
             if not _is_model_in_installed(candidate, installed):
                 _preferred_model = installed[0]
-                _save_persisted_ai_prefs(_preferred_model, _auto_unload)
+                _save_persisted_ai_prefs(_preferred_model, _auto_unload, _auto_update_models)
                 model = _preferred_model
 
+    clean_model = _sanitize_model_id(model) if model is not None else ""
     with _ai_lock:
         _ai_enabled = bool(enabled)
-        if model is not None and str(model).strip():
-            _preferred_model = str(model).strip()
+        if clean_model:
+            _preferred_model = clean_model
         if auto_unload is not None:
             _auto_unload = bool(auto_unload)
-        if model is not None or auto_unload is not None:
-            _save_persisted_ai_prefs(_preferred_model, _auto_unload)
+        if clean_model or auto_unload is not None:
+            _save_persisted_ai_prefs(_preferred_model, _auto_unload, _auto_update_models)
         if not _ai_enabled:
             _cancel_epoch += 1
             _task_state["cancel_requested"] = True
@@ -314,20 +380,22 @@ def set_ai_enabled(
     start_result = None
     if not enabled:
         try:
-            stop_result = hmi_inspector.KalermHmiInspector.control_local_ollama("stop")
+            stop_result = hmi_inspector.KalermHmiInspector.control_local_ai("stop")
         except Exception as e:
             stop_result = {"status": "ERROR", "message": str(e)}
     elif start_runtime:
-        already_online = bool(((sys_status_initial or {}).get("ollama") or {}).get("available"))
-        if not already_online:
+        already_online = bool(((sys_status_initial or {}).get("runtime") or {}).get("available"))
+        if not already_online and sys_status_initial is None:
             try:
-                chk = hmi_inspector.KalermHmiInspector.check_local_ollama(timeout=0.35)
+                chk = hmi_inspector.KalermHmiInspector.check_local_llama(timeout=0.5)
                 already_online = bool(chk.get("available"))
             except Exception:
                 already_online = False
         if not already_online:
             try:
-                start_result = hmi_inspector.KalermHmiInspector.control_local_ollama("start")
+                start_result = hmi_inspector.KalermHmiInspector.control_local_ai(
+                    "start", model=get_preferred_model() or None
+                )
             except Exception as e:
                 start_result = {"status": "ERROR", "message": str(e)}
 
@@ -344,19 +412,26 @@ def set_ai_enabled(
 
 
 def get_ai_global_status() -> Dict[str, Any]:
-    """Return full global AI status: opt-in toggle state, active task progress, downloads, and hardware/daemon status."""
+    """Return full global AI status: opt-in toggle state, active task progress, downloads, and llama.cpp runtime."""
+    # Read download progress BEFORE scanning disk so COMPLETED status always reflects newly installed GGUFs
+    dl_prog = hmi_inspector.KalermHmiInspector.get_ai_download_progress()
     sys_status = hmi_inspector.KalermHmiInspector.get_ai_system_status()
-    dl_prog = hmi_inspector.KalermHmiInspector.get_ollama_download_progress()
     task = get_task_progress()
     with _ai_lock:
         enabled = _ai_enabled
-        pref_model = _preferred_model
+        pref_model = _sanitize_model_id(_preferred_model)
         auto_unl = _auto_unload
+        auto_upd = _auto_update_models
+        en_reason = _enable_reasoning
+        benches = dict(_benchmarks)
 
     return {
         "ai_enabled": enabled,
         "preferred_model": pref_model or sys_status.get("hardware", {}).get("default_selected_model", ""),
         "auto_unload": auto_unl,
+        "auto_update_models": auto_upd,
+        "enable_reasoning": en_reason,
+        "benchmarks": benches,
         "task": task,
         "download": dl_prog,
         "system": sys_status,
@@ -367,7 +442,7 @@ def _is_vision_model(model_name: str) -> bool:
     low = (model_name or "").lower()
     return any(
         tok in low
-        for tok in ("gemma3:4b", "gemma3:12b", "gemma3:27b", "vl", "llava", "minicpm-v", "vision", "moondream", "bakllava")
+        for tok in ("gemma4", "gemma3:4b", "gemma3:12b", "gemma3:27b", "vl", "llava", "minicpm-v", "vision", "moondream", "bakllava")
     )
 
 
@@ -376,27 +451,21 @@ def _resolve_active_model(
     require_vision: bool = False,
 ) -> Tuple[bool, str, Optional[str]]:
     """
-    Ensure Local AI is enabled, the local runtime is reachable (starting if installed),
-    and select an installed model. Returns (ok, model_name, error_msg).
+    Ensure Local AI is enabled, llama-server binary is present, and an installed
+    Google Gemma GGUF model is selected. Returns (ok, model_id, error_msg).
     """
     if not is_ai_enabled():
         return False, "", "Local AI is currently OFF. Enable Local AI to run this feature."
 
     cls = hmi_inspector.KalermHmiInspector
-    chk = cls.check_local_ollama(timeout=0.5)
-    if not chk.get("available"):
-        start_res = cls.control_local_ollama("start")
-        if start_res.get("status") not in ("ALREADY_RUNNING", "STARTED", "SUCCESS"):
-            return False, "", start_res.get("message") or "Local AI runtime is unavailable."
-        chk = cls.check_local_ollama(timeout=1.0)
-
-    if not chk.get("available"):
-        return False, "", "Local AI runtime on 127.0.0.1:11434 is not responding."
+    chk = cls.check_local_llama(timeout=0.45)
+    if not chk.get("binary_installed"):
+        return False, "", "llama-server engine is not installed. Open Config -> Local AI & Models to install llama.cpp."
 
     installed = [m.get("name") if isinstance(m, dict) else str(m) for m in (chk.get("models") or [])]
     installed = [m for m in installed if m]
     if not installed:
-        return False, "", "No Local AI models installed. Open Config -> Local AI & Models to pull a model."
+        return False, "", "No Local AI models installed. Open Config -> Local AI & Models to download a Gemma model."
 
     cand = (requested_model or get_preferred_model() or "").strip()
     if require_vision:
@@ -410,13 +479,12 @@ def _resolve_active_model(
         return (
             False,
             "",
-            "No vision-capable Local AI model installed (e.g. gemma3:4b). Pull 'gemma3:4b' in Config -> Local AI & Models to read screenshots, or upload a CSV file.",
+            "No vision-capable Local AI model installed (e.g. gemma4:e2b or gemma3:4b). Download one in Config -> Local AI & Models to read screenshots, or upload a CSV file.",
         )
 
     if cand and cand in installed:
         return True, cand, None
     if cand:
-        # Match prefix (e.g. 'qwen2.5:1.5b' vs 'qwen2.5:1.5b-instruct')
         for m in installed:
             if m == cand or m.startswith(cand + ":"):
                 return True, m, None
@@ -434,95 +502,259 @@ def _parse_json_response(raw_text: str) -> Dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _query_ollama_json(
+def _adaptive_num_ctx(model: str, requested_ctx: int) -> int:
+    """Scale context window cleanly for larger Google Gemma 4 / Gemma 3 models."""
+    low = (model or "").lower()
+    if any(tok in low for tok in ("26b", "31b", "27b", "12b", "gemma4")):
+        return max(int(requested_ctx or 2048), 8192)
+    if any(tok in low for tok in ("4b", "7b", "8b")):
+        return max(int(requested_ctx or 2048), 4096)
+    return max(int(requested_ctx or 2048), 2048)
+
+
+def _detect_image_mime(b64_data: str) -> str:
+    s = (b64_data or "").lstrip()
+    if s.startswith("iVBOR"):
+        return "image/png"
+    if s.startswith("UklGR"):
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _query_llama_json(
     prompt: str,
     model: str,
-    timeout: float = 90.0,
+    timeout: float = 180.0,
     temperature: float = 0.15,
     images: Optional[List[str]] = None,
     num_ctx: int = 2048,
-    num_predict: int = 512,
-    max_wall_time: float = 240.0,
+    num_predict: int = 1536,
+    max_wall_time: float = 600.0,
+    json_schema: Optional[Dict[str, Any]] = None,
+    allow_reasoning: bool = True,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Invoke local AI /api/generate with NDJSON streaming + cancellation support."""
+    """
+    Invoke direct llama-server OpenAI-compatible /v1/chat/completions with SSE streaming,
+    structured JSON schema enforcement, multimodal base64 image input & live cancellation.
+    """
     if is_cancel_requested():
         return None, "Cancelled by user (AI turned off)."
 
-    sys_status = hmi_inspector.KalermHmiInspector.get_ai_system_status()
-    threads = int(sys_status.get("hardware", {}).get("recommended_threads", 2) or 2)
+    cls = hmi_inspector.KalermHmiInspector
+    sys_status = cls.get_ai_system_status()
+    hw_info = sys_status.get("hardware") or {}
+    threads = int(hw_info.get("recommended_threads", 2) or 2)
+    eff_ctx = _adaptive_num_ctx(model, num_ctx)
+
+    with _ai_lock:
+        use_reasoning = bool(allow_reasoning and _enable_reasoning)
+        bench = dict(_benchmarks.get(model) or {})
+
+    # Adaptive timeout & upfront slow-hardware heads-up
+    measured_tps = float(bench.get("tok_per_sec") or 0.0)
+    has_discrete_gpu = bool((hw_info.get("gpu") or {}).get("has_discrete_gpu"))
+    hw_tier = str(hw_info.get("tier") or "")
+    is_slow_host = (measured_tps > 0.0 and measured_tps < 6.0) or (
+        measured_tps <= 0.0 and not has_discrete_gpu and hw_tier in ("ULTRA_LIGHT_CPU", "BALANCED_CPU")
+    )
+
+    eff_wall_time = max(float(max_wall_time), float(bench.get("recommended_wall_time_sec") or 0.0))
+    if is_slow_host or use_reasoning:
+        eff_wall_time = max(eff_wall_time, 600.0)
+    eff_socket_timeout = max(float(timeout), 180.0 if (is_slow_host or bool(images)) else float(timeout))
+    soft_warn_sec = 240.0
+
+    if is_slow_host:
+        speed_note = f"~{measured_tps:.1f} tok/s" if measured_tps > 0.0 else "CPU-only"
+        rea_note = " (Deep Reasoning ON may take 5+ min)" if use_reasoning else ""
+        update_task_progress(
+            slow_warning=(
+                f"Slower hardware detected ({speed_note}) — inference may take 1–4 min{rea_note}. "
+                f"You can click Turn AI Off anytime to cancel."
+            )
+        )
+
+    prev_detail: Optional[str] = None
+    if not (sys_status.get("runtime") or {}).get("available"):
+        with _ai_lock:
+            if _task_state.get("active"):
+                prev_detail = str(_task_state.get("detail") or "")
+                _task_state["detail"] = f"Loading AI model ({model})..."
+
+    ok_load, load_msg = cls.ensure_model_loaded(model, ctx_size=eff_ctx, threads=threads)
+    if prev_detail is not None:
+        with _ai_lock:
+            if _task_state.get("active") and _task_state.get("detail") == f"Loading AI model ({model})...":
+                _task_state["detail"] = prev_detail
+    if not ok_load:
+        return None, load_msg
+
+    if len(prompt) > _MAX_PROMPT_CHARS:
+        prompt = prompt[:_MAX_PROMPT_CHARS] + "\n...[truncated]"
+
+    if images:
+        content_parts: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+        for img_b64 in images:
+            clean_b64 = (img_b64 or "").strip()
+            if not clean_b64:
+                continue
+            if clean_b64.startswith("data:"):
+                if not re.match(r"^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$", clean_b64, re.IGNORECASE):
+                    return None, "Invalid image data URI (only PNG, JPEG, or WebP base64 images are allowed)."
+                data_uri = clean_b64
+            else:
+                mime = _detect_image_mime(clean_b64)
+                data_uri = f"data:{mime};base64,{clean_b64}"
+            content_parts.append({"type": "image_url", "image_url": {"url": data_uri}})
+        user_content: Any = content_parts
+    else:
+        user_content = prompt
+
+    if isinstance(json_schema, dict) and json_schema:
+        response_format: Dict[str, Any] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "spectra_response",
+                "strict": True,
+                "schema": json_schema,
+            },
+        }
+    else:
+        response_format = {"type": "json_object"}
+
+    # Give extra token headroom for bounded thinking (<=1024 tokens) so JSON output is never starved
+    eff_max_tokens = int(num_predict) + (1024 if use_reasoning else 0)
 
     req_body: Dict[str, Any] = {
         "model": model,
-        "prompt": prompt,
+        "messages": [
+            {"role": "user", "content": user_content},
+        ],
         "stream": True,
-        "format": "json",
-        "options": {
-            "num_thread": threads,
-            "temperature": temperature,
-            "num_ctx": num_ctx,
-            "num_predict": num_predict,
-        },
-        "keep_alive": "5m",
+        "temperature": temperature,
+        "max_tokens": eff_max_tokens,
+        "response_format": response_format,
+        "chat_template_kwargs": {"enable_thinking": use_reasoning},
     }
-    if images:
-        req_body["images"] = images
 
     payload = json.dumps(req_body).encode("utf-8")
-
     req = urllib.request.Request(
-        "http://127.0.0.1:11434/api/generate",
+        "http://127.0.0.1:11435/v1/chat/completions",
         data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "SPECTRA-Local-AI"},
+        headers={"Content-Type": "application/json", "User-Agent": "SPECTRA-Direct-Llama"},
     )
     t_start = time.time()
+    t_first_tok: Optional[float] = None
+    last_progress_ts = 0.0
     accumulated: List[str] = []
     accumulated_bytes = 0
-    max_response_bytes = 4 * 1024 * 1024  # 4 MiB cap
+    max_response_bytes = 4 * 1024 * 1024  # 4 MiB cap (content + reasoning)
     token_count = 0
+    reasoning_chunks = 0
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=eff_socket_timeout) as resp:
             if resp.status != 200:
-                return None, f"Local AI HTTP {resp.status}"
-            for raw_line in resp:
+                return None, f"llama-server HTTP {resp.status}"
+            while True:
+                raw_line = resp.readline(262144)
+                if not raw_line:
+                    break
                 if is_cancel_requested():
                     return None, "Cancelled by user (AI turned off)."
-                elapsed = time.time() - t_start
-                if elapsed > max_wall_time:
-                    return None, f"Local AI inference exceeded {int(max_wall_time)}s wall-clock limit."
+                now_ts = time.time()
+                elapsed = now_ts - t_start
+                if elapsed > eff_wall_time:
+                    return None, f"Local AI inference exceeded {int(eff_wall_time)}s wall-clock limit."
 
                 line_str = raw_line.decode("utf-8", errors="replace").strip()
                 if not line_str:
                     continue
+                if line_str.startswith("data:"):
+                    line_str = line_str[5:].strip()
+                if line_str == "[DONE]":
+                    break
                 try:
                     chunk = json.loads(line_str)
                 except Exception:
                     continue
                 if chunk.get("error"):
-                    return None, f"Local AI runtime error: {chunk.get('error')}"
-                piece = chunk.get("response") or ""
+                    err_obj = chunk.get("error")
+                    err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                    return None, f"llama-server runtime error: {err_msg}"
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                piece = delta.get("content") or ""
                 if piece:
+                    if t_first_tok is None:
+                        t_first_tok = now_ts
                     piece_len = len(piece.encode("utf-8", errors="ignore"))
                     if accumulated_bytes + piece_len > max_response_bytes:
                         return None, "Local AI response exceeded 4 MiB safety limit."
                     accumulated.append(piece)
                     accumulated_bytes += piece_len
                     token_count += 1
-                    if token_count == 1 or token_count % 8 == 0:
+                    if token_count == 1 or (now_ts - last_progress_ts) >= 0.35:
+                        last_progress_ts = now_ts
+                        total_gen = token_count + reasoning_chunks
+                        gen_dt = max(0.1, now_ts - t_first_tok)
+                        live_tps = total_gen / gen_dt
+                        warn_msg = None
+                        if elapsed >= soft_warn_sec:
+                            mins, secs = divmod(int(elapsed), 60)
+                            warn_msg = (
+                                f"Running past 4m ({mins}m {secs:02d}s • {live_tps:.1f} tok/s) — still generating. "
+                                f"Wait to finish or click Turn AI Off to cancel."
+                            )
                         update_task_progress(
-                            detail=f"Streaming from {model} ({token_count} chunks, {int(elapsed)}s)..."
+                            detail=f"Streaming from {model} ({token_count} chunks, {live_tps:.1f} tok/s, {int(elapsed)}s)...",
+                            tok_per_sec=live_tps,
+                            slow_warning=warn_msg,
                         )
-                if chunk.get("done"):
+                elif delta.get("reasoning_content"):
+                    if t_first_tok is None:
+                        t_first_tok = now_ts
+                    r_piece = str(delta.get("reasoning_content") or "")
+                    r_len = len(r_piece.encode("utf-8", errors="ignore"))
+                    if accumulated_bytes + r_len > max_response_bytes:
+                        return None, "Local AI response exceeded 4 MiB safety limit."
+                    accumulated_bytes += r_len
+                    reasoning_chunks += 1
+                    if reasoning_chunks == 1 or (now_ts - last_progress_ts) >= 0.35:
+                        last_progress_ts = now_ts
+                        total_gen = token_count + reasoning_chunks
+                        gen_dt = max(0.1, now_ts - t_first_tok)
+                        live_tps = total_gen / gen_dt
+                        warn_msg = None
+                        if elapsed >= soft_warn_sec:
+                            mins, secs = divmod(int(elapsed), 60)
+                            warn_msg = (
+                                f"Running past 4m ({mins}m {secs:02d}s • {live_tps:.1f} tok/s) — still reasoning. "
+                                f"Wait to finish or click Turn AI Off to cancel."
+                            )
+                        update_task_progress(
+                            detail=f"Reasoning ({model}, {reasoning_chunks} chunks, {live_tps:.1f} tok/s, {int(elapsed)}s)...",
+                            tok_per_sec=live_tps,
+                            slow_warning=warn_msg,
+                        )
+                if choices[0].get("finish_reason"):
                     break
 
             raw_response = "".join(accumulated).strip()
             if not raw_response:
-                return None, "Local AI returned an empty response."
+                if reasoning_chunks > 0:
+                    return None, (
+                        f"llama-server spent all {eff_max_tokens} tokens on internal reasoning "
+                        f"without emitting JSON output. Try disabling Deep Reasoning in Settings."
+                    )
+                return None, "llama-server returned an empty response."
             parsed = _parse_json_response(raw_response)
             return parsed, None
     except urllib.error.HTTPError as he:
-        return None, f"Local AI HTTP {he.code}: {he.reason}"
+        return None, f"llama-server HTTP {he.code}: {he.reason}"
     except Exception as e:
-        return None, f"Local AI query error: {e}"
+        return None, f"llama-server query error: {e}"
 
 
 def _maybe_auto_unload(model: str) -> None:
@@ -530,9 +762,150 @@ def _maybe_auto_unload(model: str) -> None:
         should_unload = _auto_unload
     if should_unload and model:
         try:
-            hmi_inspector.KalermHmiInspector.control_local_ollama("unload", model)
+            hmi_inspector.KalermHmiInspector.control_local_ai("unload", model)
         except Exception:
             pass
+
+
+def run_local_ai_benchmark(model: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Run a quick ~32-token synthetic benchmark against local llama-server to measure
+    real prompt & generation tok/s, persist per-model speed metrics, and compute
+    recommended timeout / reasoning guidance for this host.
+    """
+    global _benchmarks
+    cls = hmi_inspector.KalermHmiInspector
+    installed_detailed, _ = cls.list_installed_models_detailed()
+    installed_ids = [m["id"] for m in installed_detailed]
+    if not installed_ids:
+        return {"success": False, "error": "No local Gemma GGUF models installed yet."}
+    if not cls.find_llama_server_binary():
+        return {"success": False, "error": "llama-server engine is not installed yet."}
+
+    with _ai_lock:
+        if _task_state.get("active"):
+            return {"success": False, "error": "Another Local AI task is currently running. Wait or turn AI off first."}
+        pref = _sanitize_model_id(_preferred_model)
+        target_model = _sanitize_model_id(model) or pref
+        if not target_model or target_model not in installed_ids:
+            target_model = installed_ids[0]
+        _task_state.update({
+            "active": True,
+            "task_id": "ai_benchmark",
+            "task_label": "Local AI Hardware Benchmark",
+            "step": "LOADING",
+            "detail": f"Loading {target_model} for 32-token speed test...",
+            "percent": 15,
+            "model": target_model,
+            "error": "",
+            "started_at": time.time(),
+            "slow_warning": "",
+            "tok_per_sec": 0.0,
+        })
+
+    was_enabled = is_ai_enabled()
+    try:
+        sys_status = cls.get_ai_system_status()
+        threads = int((sys_status.get("hardware") or {}).get("recommended_threads", 2) or 2)
+        bench_ctx = _adaptive_num_ctx(target_model, 2048)
+        ok_load, load_msg = cls.ensure_model_loaded(target_model, ctx_size=bench_ctx, threads=threads)
+        if not ok_load:
+            return {"success": False, "error": load_msg}
+
+        update_task_progress(
+            step="BENCHMARKING",
+            detail=f"Measuring prompt & generation speed on {target_model}...",
+            percent=55,
+            model=target_model,
+        )
+        req_body = {
+            "model": target_model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": (
+                        "Return JSON with keys status and summary describing a Jura espresso machine "
+                        "with 4200 brew cycles and nominal thermoblock temperature."
+                    ),
+                }
+            ],
+            "stream": False,
+            "temperature": 0.1,
+            "max_tokens": 36,
+            "response_format": {"type": "json_object"},
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        req = urllib.request.Request(
+            "http://127.0.0.1:11435/v1/chat/completions",
+            data=json.dumps(req_body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "SPECTRA-AI-Benchmark"},
+        )
+        t0 = time.time()
+        with urllib.request.urlopen(req, timeout=180.0) as resp:
+            raw = json.loads(resp.read(1024 * 1024).decode("utf-8"))
+        elapsed_s = max(0.05, time.time() - t0)
+
+        timings = raw.get("timings") or {}
+        usage = raw.get("usage") or {}
+        gen_tokens = int(timings.get("predicted_n") or usage.get("completion_tokens") or 32)
+        prompt_tokens = int(timings.get("prompt_n") or usage.get("prompt_tokens") or 28)
+        tok_per_sec = float(timings.get("predicted_per_second") or (gen_tokens / elapsed_s))
+        prompt_tps = float(timings.get("prompt_per_second") or (prompt_tokens / max(0.05, elapsed_s * 0.25)))
+
+        if tok_per_sec >= 20.0:
+            speed_tier = "fast"
+            rec_wall = 240
+            recommendation = (
+                f"Fast ({tok_per_sec:.1f} tok/s): ideal for all tasks, including Deep Reasoning."
+            )
+        elif tok_per_sec >= 6.0:
+            speed_tier = "moderate"
+            rec_wall = 420
+            recommendation = (
+                f"Moderate ({tok_per_sec:.1f} tok/s): fast for standard triage; Deep Reasoning adds ~1–2 min."
+            )
+        else:
+            speed_tier = "slow"
+            rec_wall = 600
+            recommendation = (
+                f"Slow CPU ({tok_per_sec:.1f} tok/s): timeouts extended to 10m; keep Deep Reasoning OFF "
+                f"(or use gemma3:1b) for quickest bench triage."
+            )
+
+        entry = {
+            "model": target_model,
+            "tok_per_sec": round(tok_per_sec, 2),
+            "prompt_tok_per_sec": round(prompt_tps, 2),
+            "elapsed_sec": round(elapsed_s, 2),
+            "speed_tier": speed_tier,
+            "recommended_wall_time_sec": rec_wall,
+            "recommendation": recommendation,
+            "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        with _ai_lock:
+            _benchmarks[target_model] = entry
+            _save_persisted_ai_prefs(
+                _preferred_model, _auto_unload, _auto_update_models, _enable_reasoning, _benchmarks
+            )
+
+        update_task_progress(
+            step="DONE",
+            detail=f"Benchmark complete: {tok_per_sec:.1f} tok/s ({speed_tier})",
+            percent=100,
+            tok_per_sec=tok_per_sec,
+        )
+        return {"success": True, "benchmark": entry, "benchmarks": dict(_benchmarks)}
+    except Exception as e:
+        return {"success": False, "error": f"Benchmark failed: {e}"}
+    finally:
+        update_task_progress(active=False)
+        if not was_enabled:
+            try:
+                cls.stop_llama_server()
+            except Exception:
+                pass
+        else:
+            _maybe_auto_unload(target_model)
 
 
 def suggest_eeprom_mappings(
@@ -542,7 +915,7 @@ def suggest_eeprom_mappings(
     model: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Use local Ollama to suggest register names, categories, units, and bitflag hypotheses
+    Use local Gemma (llama.cpp) to suggest register names, categories, units, and bitflag hypotheses
     for changed or unknown EEPROM words in Memory Mapper.
     """
     ok, active_model, err = _resolve_active_model(model)
@@ -614,7 +987,7 @@ def suggest_eeprom_mappings(
                 "\"reasoning\" (1-2 short sentences)."
             )
 
-            parsed, q_err = _query_ollama_json(prompt, active_model)
+            parsed, q_err = _query_llama_json(prompt, active_model)
             if parsed:
                 suggestions.append({
                     "addr": item.get("addr"),
@@ -643,7 +1016,7 @@ def analyze_fault_triage(
     lang: str = "en",
 ) -> Dict[str, Any]:
     """
-    Use local Ollama to produce a structured technician bench triage summary & check list
+    Use local Gemma (llama.cpp) to produce a structured technician bench triage summary & check list
     from live machine telemetry and interrogated fault history.
     """
     ok, active_model, err = _resolve_active_model(model)
@@ -695,7 +1068,7 @@ def analyze_fault_triage(
             f"{lang_note}"
         )
 
-        parsed, q_err = _query_ollama_json(prompt, active_model)
+        parsed, q_err = _query_llama_json(prompt, active_model)
         if not parsed:
             return {"success": False, "error": q_err or "Failed to generate fault triage."}
 
@@ -753,16 +1126,22 @@ def generate_customer_service_summary(
         }
         lang_note = " Write all text values in natural, polite Czech (čeština)." if is_cs else ""
         prompt = (
-            "Write a friendly, concise customer service handoff note (no raw hex codes) for an espresso machine inspection certificate.\n"
+            "Write a friendly, concise customer service handoff note (no raw hex codes) for an espresso machine inspection certificate, "
+            "plus a practical preventive wear-parts checklist based on lifetime cup count and maintenance counters "
+            "(e.g. brew unit O-rings/seals >5k cups, drainage valve/ceramic valve seals >10k cups, grinder burrs >15k cups, filter/descaling tablets).\n"
             f"Inspection data:\n{json.dumps(compact, ensure_ascii=False)}\n\n"
             "Respond in JSON only with keys:\n"
             "\"customer_summary\" (3-4 plain-language sentences), "
-            "\"recommended_next_service\" (1 short sentence)."
+            "\"recommended_next_service\" (1 short sentence), "
+            "\"preventive_parts\" (array of 2-5 concise strings of recommended wear parts or consumables)."
             f"{lang_note}"
         )
-        parsed, q_err = _query_ollama_json(prompt, active_model)
+        parsed, q_err = _query_llama_json(prompt, active_model)
         if not parsed:
             return {"success": False, "error": q_err or "Failed to generate customer summary."}
+
+        raw_parts = parsed.get("preventive_parts")
+        parts_list = [str(p).strip() for p in raw_parts if str(p).strip()][:8] if isinstance(raw_parts, list) else []
 
         update_task_progress(active=False, step="COMPLETED", detail="Customer summary ready.", current=2, total=2, percent=100, eta_seconds=0)
         return {
@@ -770,6 +1149,7 @@ def generate_customer_service_summary(
             "model": active_model,
             "customer_summary": str(parsed.get("customer_summary") or ""),
             "recommended_next_service": str(parsed.get("recommended_next_service") or ""),
+            "preventive_parts": parts_list,
         }
     finally:
         _maybe_auto_unload(active_model)
@@ -814,7 +1194,7 @@ def match_joe_labels_with_ai(
             f"Canonical candidates: {json.dumps(canonical_names[:40], ensure_ascii=False)}\n"
             "Respond in JSON only with a single key \"mappings\" mapping each unmatched label to a canonical candidate string (or \"\")."
         )
-        parsed, _ = _query_ollama_json(prompt, active_model)
+        parsed, _ = _query_llama_json(prompt, active_model)
         raw_map = (parsed or {}).get("mappings")
         out: Dict[str, str] = {}
         if isinstance(raw_map, dict):
@@ -846,7 +1226,7 @@ def calibrate_eeprom_offsets_from_joe(
     model: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Use deterministic J.O.E. value correlation + Local Ollama disambiguation to produce
+    Use deterministic J.O.E. value correlation + Local Gemma (llama.cpp) disambiguation to produce
     a verified EEPROM offset map for machines whose counters/maintenance are mis-read.
 
     Every address returned is verified against actual `eeprom_words` so Ollama cannot
@@ -980,7 +1360,7 @@ def calibrate_eeprom_offsets_from_joe(
             "- \"notes\": short summary string."
         )
 
-        parsed, q_err = _query_ollama_json(prompt, active_model, timeout=60.0)
+        parsed, q_err = _query_llama_json(prompt, active_model, timeout=180.0)
         if q_err and "Cancelled" in q_err:
             return {"success": False, "cancelled": True, "error": q_err}
 
@@ -1404,13 +1784,13 @@ def extract_joe_from_text_with_ai(
         error="",
     )
     try:
-        parsed, q_err = _query_ollama_json(
+        parsed, q_err = _query_llama_json(
             prompt,
             active_model,
             timeout=90.0,
             temperature=0.05,
             num_ctx=4096,
-            num_predict=768,
+            num_predict=2048,
         )
         if parsed is None:
             return {"success": False, "error": q_err or "Local AI did not return structured JSON from text."}
@@ -1483,14 +1863,14 @@ def extract_joe_from_image_with_ai(
             error="",
         )
         try:
-            parsed, q_err = _query_ollama_json(
+            parsed, q_err = _query_llama_json(
                 prompt,
                 vis_model,
                 timeout=120.0,
                 temperature=0.05,
                 images=[clean_b64],
                 num_ctx=4096,
-                num_predict=768,
+                num_predict=2048,
             )
             if parsed is not None:
                 norm = _normalize_joe_struct(parsed)
@@ -1553,6 +1933,7 @@ def calibrate_offsets_from_upload(
     file_name: str,
     csv_text: Optional[str] = None,
     image_b64: Optional[str] = None,
+    images_b64: Optional[List[str]] = None,
     ty_str: str = "",
     model_name: str = "",
     article_number: str = "",
@@ -1566,7 +1947,7 @@ def calibrate_offsets_from_upload(
 ) -> Dict[str, Any]:
     """
     Unified offset & machine-identity calibration from uploaded J.O.E. / Legacy CSV,
-    freeform `.txt` export / technician notes, or Screenshot Image.
+    freeform `.txt` export / technician notes, or one/multiple Screenshot/LCD Photos.
     Extracts ground-truth counters and US/EU machine identity via Local AI, correlates
     EEPROM words, verifies addresses, and returns a ready-to-apply override + preview.
     """
@@ -1574,7 +1955,13 @@ def calibrate_offsets_from_upload(
 
     fname = (file_name or "").strip()
     lower = fname.lower()
-    is_image = bool(image_b64) or lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp"))
+    image_list: List[str] = []
+    if isinstance(images_b64, list):
+        image_list.extend(str(img).strip() for img in images_b64 if isinstance(img, str) and img.strip())
+    if image_b64 and str(image_b64).strip() and str(image_b64).strip() not in image_list:
+        image_list.insert(0, str(image_b64).strip())
+    image_list = image_list[:6]
+    is_image = bool(image_list) or lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp"))
     u_model = str(user_model_name or "").strip()
     u_art = str(user_article_number or "").strip()
     u_serial = str(user_serial_number or "").strip()
@@ -1586,14 +1973,32 @@ def calibrate_offsets_from_upload(
     extracted_ai_model: Optional[str] = None
     ran_calibration_model: Optional[str] = None
     try:
-        if is_image and image_b64:
-            ext_res = extract_joe_from_image_with_ai(image_b64, model=model, auto_unload=False)
-            if str(ext_res.get("method") or "").startswith("vision:") and ext_res.get("model"):
-                extracted_ai_model = str(ext_res.get("model"))
-            if not ext_res.get("success"):
-                return ext_res
-            joe_data = ext_res["joe_data"]
-            extraction_source = ext_res.get("method", "vision")
+        if is_image and image_list:
+            merged_joe: Optional[Dict[str, Any]] = None
+            extraction_source = "vision"
+            total_imgs = len(image_list)
+            for img_idx, img_payload in enumerate(image_list, start=1):
+                if total_imgs > 1:
+                    update_task_progress(
+                        active=True,
+                        task_name="Vision Counter OCR",
+                        detail=f"Reading photo {img_idx}/{total_imgs} with Gemma Vision...",
+                        percent=min(45, int(10 + (35 * (img_idx - 1) / total_imgs))),
+                    )
+                ext_res = extract_joe_from_image_with_ai(img_payload, model=model, auto_unload=False)
+                if str(ext_res.get("method") or "").startswith("vision:") and ext_res.get("model"):
+                    extracted_ai_model = str(ext_res.get("model"))
+                if not ext_res.get("success"):
+                    if merged_joe is None:
+                        return ext_res
+                    continue
+                extraction_source = ext_res.get("method", "vision")
+                merged_joe = ext_res["joe_data"] if merged_joe is None else _merge_joe_dicts(merged_joe, ext_res["joe_data"])
+            if merged_joe is None:
+                return {"success": False, "error": "No counters could be extracted from the uploaded images."}
+            joe_data = merged_joe
+            if total_imgs > 1:
+                extraction_source = f"{extraction_source} ({total_imgs} images)"
             if u_notes:
                 note_parsed = spectra_probe.parse_joe_csv_text(u_notes)
                 joe_data = _merge_joe_dicts(joe_data, note_parsed)
@@ -1854,3 +2259,343 @@ def calibrate_offsets_from_upload(
         "eeprom_words_scanned": len(eeprom_int),
         "notes": cal.get("notes", ""),
     }
+
+
+def analyze_telemetry_anomalies(
+    samples: List[Dict[str, Any]],
+    sensors: Optional[Dict[str, Any]] = None,
+    alerts: Optional[List[Any]] = None,
+    model_family: str = "",
+    ef_code: str = "",
+    model: Optional[str] = None,
+    lang: str = "en",
+) -> Dict[str, Any]:
+    """Analyze live oscilloscope / HZ: / AS: telemetry curves for heating, flow, or valve anomalies."""
+    ok, active_model, err = _resolve_active_model(model)
+    if not ok:
+        return {"success": False, "error": err}
+
+    is_cs = str(lang).lower().startswith("cs")
+    update_task_progress(
+        active=True,
+        task_id="telemetry_anomaly",
+        task_label="Analýza telemetrie" if is_cs else "Telemetry Curve Analysis",
+        step="ANALYZING_CURVE",
+        detail=f"Analyzing live sensor curves with {active_model}...",
+        current=1,
+        total=2,
+        percent=45,
+        eta_seconds=5,
+        model=active_model,
+        error="",
+    )
+    try:
+        compact = {
+            "machine": model_family or "Coffee Machine",
+            "ef_code": ef_code or "",
+            "samples": (samples or [])[-40:],
+            "latest_sensors": sensors or {},
+            "alerts": (alerts or [])[:8],
+        }
+        lang_note = " Write all descriptions and recommendations in concise Czech (čeština)." if is_cs else ""
+        prompt = (
+            "You are an expert Jura/Nivona/Kalerm espresso machine diagnostic engineer.\n"
+            "Analyze these live oscilloscope/sensor telemetry samples (thermoblock temperatures, flowmeter pulses, NTC shunt, switches).\n"
+            "Identify heating lag/scaling, erratic flowmeter readings, thermal runaway, or stuck switches. If nominal, report status='NOMINAL'.\n"
+            f"Telemetry:\n{json.dumps(compact, ensure_ascii=False)}\n\n"
+            "Respond in JSON only with keys:\n"
+            "\"status\" ('NOMINAL' | 'WARNING' | 'CRITICAL'), "
+            "\"summary\" (2 concise sentences), "
+            "\"anomalies\" (array of objects: {\"component\", \"severity\", \"observation\", \"likely_cause\", \"next_step\"})."
+            f"{lang_note}"
+        )
+        parsed, q_err = _query_llama_json(prompt, active_model, temperature=0.1, num_predict=2048)
+        if not parsed:
+            return {"success": False, "error": q_err or "Failed to analyze telemetry curves."}
+        anoms = parsed.get("anomalies") if isinstance(parsed.get("anomalies"), list) else []
+        update_task_progress(active=False, step="COMPLETED", detail="Telemetry analysis complete.", current=2, total=2, percent=100, eta_seconds=0)
+        return {
+            "success": True,
+            "model": active_model,
+            "status": str(parsed.get("status") or "NOMINAL").upper(),
+            "summary": str(parsed.get("summary") or ""),
+            "anomalies": anoms[:10],
+        }
+    finally:
+        _maybe_auto_unload(active_model)
+        update_task_progress(active=False)
+
+
+def explain_eeprom_diff(
+    diff_entries: List[Dict[str, Any]],
+    user_action: str = "",
+    model_family: str = "",
+    ef_code: str = "",
+    model: Optional[str] = None,
+    lang: str = "en",
+) -> Dict[str, Any]:
+    """Guided live differential bench assistant: explain changed EEPROM registers after a physical action."""
+    ok, active_model, err = _resolve_active_model(model)
+    if not ok:
+        return {"success": False, "error": err}
+
+    if not diff_entries:
+        return {"success": False, "error": "No EEPROM register changes provided to explain."}
+
+    is_cs = str(lang).lower().startswith("cs")
+    update_task_progress(
+        active=True,
+        task_id="explain_diff",
+        task_label="Vysvětlení EEPROM diffu" if is_cs else "EEPROM Diff Assistant",
+        step="EXPLAINING_DIFF",
+        detail=f"Analyzing {len(diff_entries)} changed registers with {active_model}...",
+        current=1,
+        total=2,
+        percent=45,
+        eta_seconds=5,
+        model=active_model,
+        error="",
+    )
+    try:
+        compact = {
+            "machine": model_family or "Coffee Machine",
+            "ef_code": ef_code or "",
+            "user_action": (user_action or "Unspecified machine action").strip()[:240],
+            "changed_registers": diff_entries[:40],
+        }
+        lang_note = " Write all explanations in concise Czech (čeština)." if is_cs else ""
+        prompt = (
+            "You are a Jura/Nivona/Kalerm embedded EEPROM reverse-engineering assistant.\n"
+            "Given the technician's physical action and the resulting EEPROM register deltas, explain what each changed register likely represents "
+            "(e.g. 1x/2x drink counter, grinder seconds, brew-group puck counter, cleaning/rinse counter, rolling checksum).\n"
+            f"Diff context:\n{json.dumps(compact, ensure_ascii=False)}\n\n"
+            "Respond in JSON only with keys:\n"
+            "\"summary\" (2 concise sentences), "
+            "\"hypotheses\" (array of objects: {\"addr\", \"likely_name\", \"confidence\" ('HIGH'|'MEDIUM'|'LOW'), \"reason\"})."
+            f"{lang_note}"
+        )
+        parsed, q_err = _query_llama_json(prompt, active_model, temperature=0.1, num_predict=2048)
+        if not parsed:
+            return {"success": False, "error": q_err or "Failed to explain EEPROM diff."}
+        hyps = parsed.get("hypotheses") if isinstance(parsed.get("hypotheses"), list) else []
+        update_task_progress(active=False, step="COMPLETED", detail="Diff explanation ready.", current=2, total=2, percent=100, eta_seconds=0)
+        return {
+            "success": True,
+            "model": active_model,
+            "summary": str(parsed.get("summary") or ""),
+            "hypotheses": hyps[:30],
+        }
+    finally:
+        _maybe_auto_unload(active_model)
+        update_task_progress(active=False)
+
+
+def analyze_workshop_photo(
+    image_b64: str,
+    mode: str = "auto",
+    model_family: str = "",
+    ef_code: str = "",
+    model: Optional[str] = None,
+    lang: str = "en",
+) -> Dict[str, Any]:
+    """Visual triage via Gemma 3/4 Vision: read type-plate stickers, on-screen error codes, or PCB/service connectors."""
+    if not image_b64 or not str(image_b64).strip():
+        return {"success": False, "error": "No photo provided for visual triage."}
+
+    ok, active_model, err = _resolve_active_model(model, require_vision=True)
+    if not ok:
+        return {"success": False, "error": err or "Visual photo triage requires a Gemma Vision model (e.g. gemma4:e2b or gemma3:4b)."}
+
+    raw_b64 = str(image_b64).strip()
+    if raw_b64.lower().startswith("data:"):
+        if not re.match(r"^data:image/(png|jpeg|jpg|webp);base64,", raw_b64, re.IGNORECASE):
+            return {"success": False, "error": "Unsupported photo format. Upload a PNG, JPEG, or WebP image."}
+        raw_b64 = raw_b64.split(",", 1)[1].strip()
+    try:
+        decoded_img = base64.b64decode(raw_b64, validate=True)
+        if not decoded_img or len(decoded_img) > 10 * 1024 * 1024:
+            return {"success": False, "error": "Photo is empty or exceeds the 10 MiB safety limit."}
+    except Exception:
+        return {"success": False, "error": "Invalid base64 image payload."}
+
+    is_cs = str(lang).lower().startswith("cs")
+    safe_mode = str(mode or "auto").strip().lower()
+    if safe_mode not in ("auto", "type_plate", "error_screen", "pcb_connector"):
+        safe_mode = "auto"
+
+    update_task_progress(
+        active=True,
+        task_id="visual_triage",
+        task_label="Vizuální diagnostika" if is_cs else "Workshop Visual Triage",
+        step="VISION_ANALYSIS",
+        detail=f"Inspecting photo ({safe_mode}) with {active_model}...",
+        current=1,
+        total=2,
+        percent=40,
+        eta_seconds=10,
+        model=active_model,
+        error="",
+    )
+    try:
+        lang_note = " Write summary and recommended_actions in concise Czech (čeština)." if is_cs else ""
+        prompt = (
+            f"You are an espresso machine hardware technician inspecting a workshop photo (mode={safe_mode}, machine={model_family or 'unknown'}, ef={ef_code or 'unknown'}).\n"
+            "1. If it is a type-plate/rating label, extract model_name, article_number, serial_number, voltage/power.\n"
+            "2. If it is a machine screen showing an error or status, transcribe the exact text and diagnose the hardware cause.\n"
+            "3. If it is a PCB or diagnostic/service connector, identify visible markings, pin-1 indicator, and inspection checks.\n"
+            "Respond in JSON only with keys:\n"
+            "\"detected_type\" ('type_plate' | 'error_screen' | 'pcb_connector' | 'other'), "
+            "\"extracted_identity\" (object with optional keys: model_name, article_number, serial_number, voltage), "
+            "\"transcription\" (exact key text visible in photo), "
+            "\"summary\" (2-3 concise sentences), "
+            "\"recommended_actions\" (array of 2-4 concise technician steps)."
+            f"{lang_note}"
+        )
+        parsed, q_err = _query_llama_json(
+            prompt,
+            active_model,
+            temperature=0.1,
+            images=[raw_b64],
+            num_ctx=4096,
+            num_predict=2048,
+            timeout=120.0,
+        )
+        if not parsed:
+            return {"success": False, "error": q_err or "Visual triage returned no structured output."}
+        actions = parsed.get("recommended_actions") if isinstance(parsed.get("recommended_actions"), list) else []
+        ident = parsed.get("extracted_identity") if isinstance(parsed.get("extracted_identity"), dict) else {}
+        update_task_progress(active=False, step="COMPLETED", detail="Visual triage complete.", current=2, total=2, percent=100, eta_seconds=0)
+        return {
+            "success": True,
+            "model": active_model,
+            "detected_type": str(parsed.get("detected_type") or safe_mode),
+            "extracted_identity": ident,
+            "transcription": str(parsed.get("transcription") or ""),
+            "summary": str(parsed.get("summary") or ""),
+            "recommended_actions": [str(a).strip() for a in actions if str(a).strip()][:6],
+        }
+    finally:
+        _maybe_auto_unload(active_model)
+        update_task_progress(active=False)
+
+
+def search_machines_natural_language(
+    query: str,
+    machines: List[Dict[str, Any]],
+    model: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Safely translate a natural-language fleet query into structured read-only filter predicates
+    evaluated deterministically in Python (never executes LLM-generated SQL).
+    """
+    q_clean = str(query or "").strip()
+    if not q_clean:
+        return {"success": True, "filters": {}, "matches": machines, "explanation": "Showing all machines."}
+
+    ok, active_model, err = _resolve_active_model(model)
+    if not ok:
+        return {"success": False, "error": err}
+
+    update_task_progress(
+        active=True,
+        task_id="nl_machine_search",
+        task_label="AI Fleet Search",
+        step="PARSING_QUERY",
+        detail=f"Translating search query with {active_model}...",
+        current=1,
+        total=2,
+        percent=45,
+        eta_seconds=3,
+        model=active_model,
+        error="",
+    )
+    try:
+        prompt = (
+            "Translate this coffee-machine service fleet search query into safe read-only JSON filter predicates.\n"
+            f"Query: {json.dumps(q_clean, ensure_ascii=False)}\n\n"
+            "Respond in JSON only with optional keys:\n"
+            "\"model_contains\" (string or null), "
+            "\"ef_contains\" (string or null), "
+            "\"serial_contains\" (string or null), "
+            "\"min_cups\" (integer or null), "
+            "\"max_cups\" (integer or null), "
+            "\"has_alerts\" (boolean or null), "
+            "\"sort_by\" ('cups_desc' | 'cups_asc' | 'recent' | null), "
+            "\"explanation\" (1 short sentence)."
+        )
+        parsed, q_err = _query_llama_json(prompt, active_model, temperature=0.05, num_predict=512, allow_reasoning=False)
+        if not parsed:
+            return {"success": False, "error": q_err or "Failed to parse natural-language search query."}
+
+        model_sub = str(parsed.get("model_contains") or "").strip().lower()
+        ef_sub = str(parsed.get("ef_contains") or "").strip().lower()
+        serial_sub = str(parsed.get("serial_contains") or "").strip().lower()
+        min_cups = parsed.get("min_cups")
+        max_cups = parsed.get("max_cups")
+        has_alerts = parsed.get("has_alerts")
+        sort_by = str(parsed.get("sort_by") or "").strip().lower()
+
+        try:
+            min_cups = int(min_cups) if min_cups is not None else None
+        except Exception:
+            min_cups = None
+        try:
+            max_cups = int(max_cups) if max_cups is not None else None
+        except Exception:
+            max_cups = None
+
+        matched: List[Dict[str, Any]] = []
+        for m in machines or []:
+            if not isinstance(m, dict):
+                continue
+            m_model = str(m.get("machine_model") or m.get("model_name") or m.get("model") or "").lower()
+            m_ef = str(m.get("ef_code") or m.get("firmware_string") or "").lower()
+            m_ser = str(m.get("serial_number") or "").lower()
+            try:
+                m_cups = int(m.get("total_cups") or m.get("total_preparations") or 0)
+            except Exception:
+                m_cups = 0
+            m_alerts = m.get("alerts") or []
+
+            if model_sub and model_sub not in m_model:
+                continue
+            if ef_sub and ef_sub not in m_ef:
+                continue
+            if serial_sub and serial_sub not in m_ser:
+                continue
+            if min_cups is not None and m_cups < min_cups:
+                continue
+            if max_cups is not None and m_cups > max_cups:
+                continue
+            if has_alerts is True and not m_alerts:
+                continue
+            if has_alerts is False and m_alerts:
+                continue
+            matched.append(m)
+
+        if sort_by == "cups_desc":
+            matched.sort(key=lambda x: int(x.get("total_cups") or x.get("total_preparations") or 0), reverse=True)
+        elif sort_by == "cups_asc":
+            matched.sort(key=lambda x: int(x.get("total_cups") or x.get("total_preparations") or 0))
+
+        filters_out = {
+            "model_contains": model_sub or None,
+            "ef_contains": ef_sub or None,
+            "serial_contains": serial_sub or None,
+            "min_cups": min_cups,
+            "max_cups": max_cups,
+            "has_alerts": has_alerts if isinstance(has_alerts, bool) else None,
+            "sort_by": sort_by or None,
+        }
+        update_task_progress(active=False, step="COMPLETED", detail="Fleet search complete.", current=2, total=2, percent=100, eta_seconds=0)
+        return {
+            "success": True,
+            "model": active_model,
+            "filters": filters_out,
+            "matches": matched,
+            "count": len(matched),
+            "explanation": str(parsed.get("explanation") or f"Matched {len(matched)} machine(s)."),
+        }
+    finally:
+        _maybe_auto_unload(active_model)
+        update_task_progress(active=False)

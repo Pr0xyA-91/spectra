@@ -241,7 +241,7 @@ class TestBusPirateV36(unittest.TestCase):
 
     def test_i2c_and_spi_binary_modes_psu_off_by_default(self):
         fake = FakeBusPirateV36()
-        bp = BusPirateController(fake.write, fake.read, fake.drain)
+        bp = BusPirateController(fake.write, fake.read, fake.drain, allow_raw_bus=True)
 
         bp.enter_i2c(speed_khz=100)
         self.assertEqual(bp.mode, "i2c")
@@ -257,6 +257,32 @@ class TestBusPirateV36(unittest.TestCase):
 
         bp.exit_to_terminal()
         self.assertEqual(fake.mode, "terminal")
+
+    def test_raw_i2c_and_spi_blocked_by_default_and_spi_open_drain_default(self):
+        fake = FakeBusPirateV36()
+        bp = BusPirateController(fake.write, fake.read, fake.drain)
+        for fn in (
+            lambda: bp.enter_i2c(),
+            lambda: bp.i2c_write_read(b"\xA0\x00", read_len=1),
+            lambda: bp.enter_spi(),
+            lambda: bp.spi_transfer(b"\x9F", read_len=1),
+        ):
+            with self.assertRaises(PermissionError):
+                fn()
+
+        # Verify enter_spi defaults to open_drain=True (bit 3 = 0 -> 0x82 with default cke=1)
+        spi_cfg_writes = []
+        fake2 = FakeBusPirateV36()
+        orig_w = fake2.write
+
+        def capture_w(data):
+            if fake2.mode == "spi" and len(data) == 1 and (0x80 <= data[0] <= 0x8F):
+                spi_cfg_writes.append(data[0])
+            return orig_w(data)
+
+        bp2 = BusPirateController(capture_w, fake2.read, fake2.drain, allow_raw_bus=True)
+        bp2.enter_spi(speed_khz=1000)
+        self.assertEqual(spi_cfg_writes[-1] & 0x08, 0x00)
 
     def test_unsupported_baudrate_raises(self):
         fake = FakeBusPirateV36()
