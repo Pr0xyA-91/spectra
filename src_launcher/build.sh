@@ -96,11 +96,15 @@ import zipfile, os, shutil
 
 wheels_dir = '$WHEELS_CACHE'
 target_dir = '$PYEMBED_DIR'
+allowed_wheels = [
+    'pyserial-3.5-py2.py3-none-any.whl',
+    'certifi-2026.10.23-py3-none-any.whl',
+]
 
-for f in sorted(os.listdir(wheels_dir)):
-    if not f.endswith('.whl'):
-        continue
+for f in allowed_wheels:
     p = os.path.join(wheels_dir, f)
+    if not os.path.isfile(p):
+        continue
     with zipfile.ZipFile(p, 'r') as z:
         z.extractall(target_dir)
 

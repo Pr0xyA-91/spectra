@@ -10,7 +10,7 @@ from spectra_hmi.audit import HmiAuditMixin
 from spectra_hmi.patcher import HmiPatcherMixin
 from spectra_hmi.reporting import HmiReportingMixin
 from spectra_hmi.dialogs import HmiDialogsMixin
-from spectra_hmi.ollama_service import HmiOllamaMixin
+from spectra_hmi.llama_service import HmiLlamaMixin
 from spectra_hmi.semantic_audit import HmiSemanticAuditMixin
 
 
@@ -20,7 +20,7 @@ class KalermHmiInspector(
     HmiPatcherMixin,
     HmiReportingMixin,
     HmiDialogsMixin,
-    HmiOllamaMixin,
+    HmiLlamaMixin,
     HmiSemanticAuditMixin,
 ):
     """
@@ -28,7 +28,9 @@ class KalermHmiInspector(
     """
 
     DialogUnavailableError = DialogUnavailableError
-    _ollama_process: Optional[subprocess.Popen] = None
+    _llama_process: Optional[subprocess.Popen] = None
+    _active_llama_model: str = ""
+    _active_llama_ctx: int = 0
     _download_lock: threading.Lock = threading.Lock()
     _download_state: Dict[str, Any] = {
         "active": False,

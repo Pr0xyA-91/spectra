@@ -109,7 +109,7 @@ def load_model_specs() -> dict:
         for d in candidates:
             if os.path.exists(d):
                 import glob
-                for fpath in glob.glob(os.path.join(d, "*.json")):
+                for fpath in sorted(glob.glob(os.path.join(d, "*.json"))):
                     try:
                         with open(fpath, "r", encoding="utf-8") as f:
                             data = json.load(f)

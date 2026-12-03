@@ -40,9 +40,9 @@ RESERVED_BYTES = {0x00, 0x0A, 0x0D, 0x1B, 0x26}
 # ============================================================================
 
 # Carrier base bytes. Bits 2 and 5 carry payload; all other bits come from the carrier.
-# 0x5B (bit 7 clear) is the canonical Jura 4:1 carrier: required by strict RL78-based
-# boards (confirmed: EF566M / GIGA 6), which silently drop 0xDB groups, and accepted
-# by classic Jura boards (which ignore bit 7 on RX). 0xDB is kept as auto-fallback.
+# 0x5B (bit 7 clear) is tried first and accepted by both classic and RL78-based Jura
+# boards (EF566M / GIGA 6 hardware testing showed per-byte pacing, not 0xDB, was the
+# failure mode; 0x5B-first remains a safe default with 0xDB as auto-fallback).
 WIRE_CARRIER_DB = 0xDB
 WIRE_CARRIER_5B = 0x5B
 DEFAULT_WIRE_CARRIER = WIRE_CARRIER_5B
@@ -74,7 +74,7 @@ def encode_wire_byte(val: int, carrier: Optional[int] = None) -> bytes:
 def encode_wire(data: bytes, carrier: Optional[int] = None) -> bytes:
     """Encode a sequence of bytes into 4:1 UART wire format.
 
-    ``carrier`` selects the base byte (default 0xDB). The native Rust encoder is
+    ``carrier`` selects the base byte (default 0x5B). The native Rust encoder is
     only used for the default carrier unless it exposes a carrier-aware entry
     point, so a stale spectra_py build can never force 0xDB onto an 0x5B machine.
     """
@@ -133,9 +133,10 @@ def _shuffle(nib: int, pos: int, key: int) -> int:
 
 def crypt(data: bytes, key: int) -> bytes:
     """Self-inverse per-nibble transform (crypt(crypt(m, k), k) == m)."""
+    key = key & 0xFF
     if HAS_RUST_CORE and _rust_core is not None:
         try:
-            return bytes(_rust_core.smart_connect_crypt(data, key & 0xFF))
+            return bytes(_rust_core.smart_connect_crypt(data, key))
         except Exception:
             pass
     out = bytearray(len(data))
@@ -156,12 +157,14 @@ def escape_frame(data: bytes) -> bytes:
             out.append(b)
     return bytes(out)
 
-def unescape_frame(data: bytes) -> bytes:
-    """Unescape bytes prefixed with 0x1B."""
+def unescape_frame(data: bytes) -> Optional[bytes]:
+    """Unescape bytes prefixed with 0x1B; return None on truncated trailing 0x1B."""
     out = bytearray()
     i = 0
     while i < len(data):
-        if data[i] == 0x1B and i + 1 < len(data):
+        if data[i] == 0x1B:
+            if i + 1 >= len(data):
+                return None
             i += 1
             out.append(data[i] ^ 0x80)
         else:
@@ -173,6 +176,7 @@ def build_encrypted_frame(plaintext: str, key: int = 0x2A) -> bytes:
     """
     Wrap plaintext command into '&' <key> <escaped(cipher(payload))> CRLF.
     """
+    key = key & 0xFF
     if not plaintext.endswith("\r\n"):
         plaintext += "\r\n"
     raw_pt = plaintext.encode("ascii", errors="replace")
@@ -188,7 +192,7 @@ def decode_encrypted_frame(frame: bytes) -> Optional[str]:
     if not clean.startswith(b"&") or len(clean) < 2:
         return None
     body = unescape_frame(clean[1:])
-    if not body:
+    if body is None or len(body) < 2:
         return None
     key = body[0]
     payload = crypt(body[1:], key)

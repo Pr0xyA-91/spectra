@@ -48,6 +48,31 @@ class SerialPortLockedError(IOError):
     """Raised when a serial port is already locked exclusively by another SPECTRA process."""
 
 
+# Upper bound for a single pyserial write (seconds). Jura traffic writes at most a few
+# hundred bytes per call at 9600 baud (< 0.3 s), so this only trips on stalled ports.
+SERIAL_WRITE_TIMEOUT = 2.0
+
+# Windows port descriptions that are never a coffee-machine adapter and whose writes can
+# block indefinitely; listed after real USB adapters so UIs don't auto-select them first.
+_UNLIKELY_PORT_MARKERS = (
+    "BLUETOOTH",
+    "ACTIVE MANAGEMENT TECHNOLOGY",
+    " SOL ",
+    "(SOL",
+    "MODEM",
+)
+
+
+def _windows_port_rank(label: str) -> int:
+    """0 = likely USB adapter, 1 = other, 2 = known unlikely (Bluetooth, AMT SOL, modem)."""
+    up = f" {label.upper()} "
+    if any(m in up for m in _UNLIKELY_PORT_MARKERS):
+        return 2
+    if any(m in up for m in ("USB", "FTDI", "CH340", "CH341", "CP210", "PL2303", "UART")):
+        return 0
+    return 1
+
+
 def list_serial_ports() -> List[str]:
     """Discover available physical and virtual serial ports on Linux and Windows."""
     ports = []
@@ -104,6 +129,10 @@ def list_serial_ports() -> List[str]:
             except Exception:
                 pass
 
+    if sys.platform.startswith("win"):
+        # Stable sort: USB adapters first, Bluetooth / AMT SOL / modems last.
+        ports.sort(key=_windows_port_rank)
+
     # Always provide Demo / Simulation option
     ports.append("DEMO / SIMULATION (Jura Impressa XJ5)")
     ports.append("DEMO / SIMULATION (Jura Z6)")
@@ -135,9 +164,8 @@ def normalize_port_name(port_name: str) -> str:
 
 SAFE_READ_PREFIXES = (
     "TY:", "IC:", "HZ:", "CS:", "AS:", "RT:", "RE:", "TL:",
-    "TY$:", "TL$:", "TP$:", "T1$:", "T2$:", "T3$:", "TX$:", "TZ$:",
-    "EX$:", "CS$:", "HZ$:", "RE$:", "RT$:", "DS$:", "GS$:", "SS$:",
-    "ST$:", "IC$:", "RR$:", "AS$:",
+    "TY$:", "TL$:", "CS$:", "IC$:", "HZ$:", "AS$:", "ST$:",
+    "TP$:", "T1$:", "T2$:", "T3$:", "RE$:", "RT$:",
     "@T0", "@T1", "@T2:", "@T3", "@TR:", "@TG:", "@TF:", "@TM:",
 )
 
@@ -145,11 +173,28 @@ FORBIDDEN_COMMAND_PREFIXES = (
     "WE:", "WT:", "DA:", "FA:", "AN:", "@TW:",
 )
 
+_EXACT_SAFE_READ_COMMANDS = frozenset({
+    "TY:", "IC:", "HZ:", "CS:", "AS:", "TL:",
+    "TY$:", "TL$:", "CS$:", "IC$:", "HZ$:", "AS$:", "ST$:",
+    "T1$:", "T2$:", "T3$:",
+    "@T0", "@T1", "@T3", "@TF:", "@TM:",
+})
+
+_SAFE_READ_PATTERNS = (
+    re.compile(r"^(?:RT|RT\$):(?:[0-9A-F]{2}|[0-9A-F]{4})?$"),
+    re.compile(r"^(?:RE|RE\$):(?:[0-9A-F]{2}|[0-9A-F]{4})$"),
+    re.compile(r"^TP\$:[1-4]?$"),
+    re.compile(r"^@T2:[0-9A-F]{2,16}$"),
+    re.compile(r"^@TR:[0-9A-F]{2}(?:,[0-9A-F]{2}){0,2}$"),
+    re.compile(r"^@TG:[0-9A-F]{2,4}$"),
+)
+
 
 def validate_readonly_command(cmd: str) -> str:
     """
     Strictly validate that a hardware command is a single-line, printable ASCII
-    read-only diagnostic query. Raises PermissionError on any violation.
+    read-only diagnostic query matching the anchored read-only grammar.
+    Raises PermissionError on any violation.
     """
     if not isinstance(cmd, str):
         raise PermissionError("SAFETY VIOLATION: Command must be a string.")
@@ -174,12 +219,17 @@ def validate_readonly_command(cmd: str) -> str:
                 f"SAFETY VIOLATION: Non-printable or control byte (0x{code:02X}) forbidden in hardware command."
             )
 
+    if "&" in stripped or ";" in stripped:
+        raise PermissionError(
+            "SAFETY VIOLATION: Multi-command delimiter ('&' or ';') is strictly forbidden in hardware command."
+        )
+
     upper = stripped.upper()
     # Reject explicit destructive/mutating prefixes (including bare 'FA' or 'AN')
     if upper in ("FA", "AN") or any(upper.startswith(p) for p in FORBIDDEN_COMMAND_PREFIXES):
         raise PermissionError(f"SAFETY VIOLATION: Destructive/mutating command '{stripped}' is strictly forbidden.")
 
-    if not any(upper.startswith(p) for p in SAFE_READ_PREFIXES):
+    if upper not in _EXACT_SAFE_READ_COMMANDS and not any(pat.match(upper) for pat in _SAFE_READ_PATTERNS):
         raise PermissionError(
             f"SAFETY VIOLATION: Command '{stripped}' is not in the strict read-only allowlist."
         )
@@ -559,6 +609,11 @@ class JuraSerialConnection:
                     "parity": serial.PARITY_NONE,
                     "stopbits": serial.STOPBITS_ONE,
                     "timeout": self.timeout,
+                    # Without a write timeout, pyserial on Windows waits forever for a
+                    # write to complete. Ports with nothing behind them (e.g. "Standard
+                    # Serial over Bluetooth link") never complete, which froze every
+                    # request queued behind the web session lock.
+                    "write_timeout": SERIAL_WRITE_TIMEOUT,
                 }
                 try:
                     import inspect
@@ -1005,10 +1060,25 @@ class JuraSerialConnection:
                 return "ok:"
             return None
 
-        return self._query_hardware_ascii(cmd_clean, timeout=timeout)
+        return self._query_hardware_ascii(cmd_clean, timeout=timeout, _lab_authorized=True)
 
-    def _query_raw_ascii(self, cmd_clean: str, timeout: float = 1.0) -> Optional[str]:
+    @staticmethod
+    def _authorize_tx_command(cmd_str: str, _lab_authorized: bool = False) -> str:
+        if _lab_authorized:
+            return validate_lab_command(cmd_str)
+        return validate_readonly_command(cmd_str)
+
+    def _query_raw_ascii(
+        self,
+        cmd_clean: str,
+        timeout: float = 1.0,
+        *,
+        _lab_authorized: bool = False,
+    ) -> Optional[str]:
         """Send plain unencoded ASCII command terminated with CRLF and strip local echo."""
+        cmd_clean = self._authorize_tx_command(cmd_clean, _lab_authorized=_lab_authorized)
+        if not self.is_open:
+            return None
         self.drain_rx()
         tx_data = (cmd_clean + "\r\n").encode("ascii")
         self.write(tx_data)
@@ -1061,13 +1131,23 @@ class JuraSerialConnection:
         except TypeError:
             return self.write(data)
 
-    def _query_wire_4to1_ascii(self, cmd_clean: str, timeout: float = 0.8,
-                               carrier: Optional[int] = None) -> Optional[str]:
+    def _query_wire_4to1_ascii(
+        self,
+        cmd_clean: str,
+        timeout: float = 0.8,
+        carrier: Optional[int] = None,
+        *,
+        _lab_authorized: bool = False,
+    ) -> Optional[str]:
         """Send 4:1 wire-encoded ASCII command, strip optical loopback echo, and decode 4-byte aligned RX."""
         import jura_protocol as jp
 
+        cmd_clean = self._authorize_tx_command(cmd_clean, _lab_authorized=_lab_authorized)
         if carrier is None:
             carrier = getattr(self, "wire_carrier", None)
+        if not self.is_open:
+            # A previous attempt closed the port (e.g. write timeout on a stalled port).
+            return None
         self.drain_rx()
         tx_ascii = (cmd_clean + "\r\n").encode("ascii")
         wire_tx = jp.encode_wire(tx_ascii, carrier)
@@ -1112,14 +1192,25 @@ class JuraSerialConnection:
 
         return None
 
-    def _query_hardware_ascii(self, cmd_clean: str, timeout: float = 1.0) -> Optional[str]:
+    def _query_hardware_ascii(
+        self,
+        cmd_clean: str,
+        timeout: float = 1.0,
+        *,
+        _lab_authorized: bool = False,
+    ) -> Optional[str]:
         """Dispatch physical ASCII query with 4:1 wire carrier auto-negotiation."""
+        cmd_clean = self._authorize_tx_command(cmd_clean, _lab_authorized=_lab_authorized)
         wire_mode = getattr(self, "wire_mode", None)
         if wire_mode == "smart_connect" or getattr(self, "_is_smart_connect", False):
             return None
         if wire_mode == "wire_4to1_ascii":
+            if _lab_authorized:
+                return self._query_wire_4to1_ascii(cmd_clean, timeout=timeout, _lab_authorized=True)
             return self._query_wire_4to1_ascii(cmd_clean, timeout=timeout)
         if wire_mode == "raw_ascii":
+            if _lab_authorized:
+                return self._query_raw_ascii(cmd_clean, timeout=timeout, _lab_authorized=True)
             return self._query_raw_ascii(cmd_clean, timeout=timeout)
 
         # First probe (wire_mode is None).
@@ -1128,7 +1219,9 @@ class JuraSerialConnection:
         # (observed on EF566M). Each carrier is tried in turn; raw ASCII (USB service
         # interface boxes that do the 4:1 conversion themselves) is tried last.
         if getattr(self, "vendor", "jura") in ("jura", "auto", None):
-            ans_wire = self._negotiate_wire_4to1_ascii(cmd_clean, timeout=timeout)
+            ans_wire = self._negotiate_wire_4to1_ascii(
+                cmd_clean, timeout=timeout, _lab_authorized=_lab_authorized
+            )
             if ans_wire is not None:
                 return ans_wire
             # Clear any un-terminated 4:1 wire bytes left in a hardware bridge / MCU
@@ -1141,14 +1234,24 @@ class JuraSerialConnection:
             except Exception:
                 pass
 
-        ans = self._query_raw_ascii(cmd_clean, timeout=timeout)
+        ans = (
+            self._query_raw_ascii(cmd_clean, timeout=timeout, _lab_authorized=True)
+            if _lab_authorized
+            else self._query_raw_ascii(cmd_clean, timeout=timeout)
+        )
         if ans is not None:
             self.wire_mode = "raw_ascii"
             return ans
 
         return None
 
-    def _negotiate_wire_4to1_ascii(self, cmd_clean: str, timeout: float = 1.0) -> Optional[str]:
+    def _negotiate_wire_4to1_ascii(
+        self,
+        cmd_clean: str,
+        timeout: float = 1.0,
+        *,
+        _lab_authorized: bool = False,
+    ) -> Optional[str]:
         """Try 4:1 wire ASCII with each candidate carrier; lock in the first that answers."""
         import jura_protocol as jp
 
@@ -1159,7 +1262,13 @@ class JuraSerialConnection:
             if idx > 0:
                 # Let the MCU discard a partially received / rejected frame before retrying.
                 time.sleep(0.1)
-            ans_wire = self._query_wire_4to1_ascii(cmd_clean, timeout=probe_timeout, carrier=carrier)
+            ans_wire = (
+                self._query_wire_4to1_ascii(
+                    cmd_clean, timeout=probe_timeout, carrier=carrier, _lab_authorized=True
+                )
+                if _lab_authorized
+                else self._query_wire_4to1_ascii(cmd_clean, timeout=probe_timeout, carrier=carrier)
+            )
             if ans_wire and ":" in ans_wire:
                 self.wire_mode = "wire_4to1_ascii"
                 self.wire_carrier = carrier
@@ -1194,11 +1303,20 @@ class JuraSerialConnection:
             return pt
         return None
 
-    def _query_encrypted_raw_frame(self, cmd_str: str, key: int = 0x20, timeout: float = 1.2) -> Optional[str]:
+    def _query_encrypted_raw_frame(
+        self,
+        cmd_str: str,
+        key: int = 0x20,
+        timeout: float = 1.2,
+        *,
+        _lab_authorized: bool = False,
+    ) -> Optional[str]:
         """Send raw '&'-frame (for hardware 4:1 bridges like the Jura USB Service Interface box)."""
         import jura_protocol as jp
 
-        cmd_clean = cmd_str.strip()
+        cmd_clean = self._authorize_tx_command(cmd_str, _lab_authorized=_lab_authorized)
+        if not self.is_open:
+            return None
         cmd_line = f"{cmd_clean}\r\n"
         raw_frame = jp.build_encrypted_frame(cmd_line, key)
 
@@ -1231,14 +1349,20 @@ class JuraSerialConnection:
 
         return None
 
-    def _query_encrypted_wire_4to1(self, cmd_str: str, key: int = 0x20, timeout: float = 1.2) -> Optional[str]:
-        """Send 4:1 wire-encoded '&'-frame with 8ms inter-byte pacing and decode 4-byte aligned RX."""
+    def _query_encrypted_wire_4to1_with_carrier(
+        self,
+        cmd_clean: str,
+        key: int,
+        timeout: float,
+        carrier: Optional[int],
+    ) -> Optional[str]:
+        """Send a single 4:1 wire-encoded '&'-frame with a specific carrier and phase-resync RX."""
         import jura_protocol as jp
 
-        cmd_clean = cmd_str.strip()
+        if not self.is_open:
+            return None
         cmd_line = f"{cmd_clean}\r\n"
-        wire_tx = jp.encode_wire(jp.build_encrypted_frame(cmd_line, key),
-                                 getattr(self, "wire_carrier", None))
+        wire_tx = jp.encode_wire(jp.build_encrypted_frame(cmd_line, key), carrier)
 
         self.drain_rx()
         self._write_paced(wire_tx)
@@ -1263,14 +1387,49 @@ class JuraSerialConnection:
                         del rx_wire[:echo_idx + len(wire_tx)]
                         echo_stripped = True
                 aligned_len = (len(rx_wire) // 4) * 4
-                if aligned_len < 4:
-                    continue
-                decoded, _ = jp.decode_wire(bytes(rx_wire[:aligned_len]))
-                pt = self._scan_decrypted_frames(decoded, cmd_clean)
-                if pt is not None:
-                    time.sleep(0.04)
-                    return pt
+                if aligned_len >= 4:
+                    decoded, _ = jp.decode_wire(bytes(rx_wire[:aligned_len]))
+                    pt = self._scan_decrypted_frames(decoded, cmd_clean)
+                    if pt is not None:
+                        time.sleep(0.04)
+                        return pt
+                if not echo_stripped and len(rx_wire) >= 5:
+                    for phase in (1, 2, 3):
+                        aligned_p = ((len(rx_wire) - phase) // 4) * 4
+                        if aligned_p < 4:
+                            continue
+                        decoded_p, _ = jp.decode_wire(bytes(rx_wire[phase:phase + aligned_p]))
+                        pt_p = self._scan_decrypted_frames(decoded_p, cmd_clean)
+                        if pt_p is not None:
+                            time.sleep(0.04)
+                            return pt_p
 
+        return None
+
+    def _query_encrypted_wire_4to1(
+        self,
+        cmd_str: str,
+        key: int = 0x20,
+        timeout: float = 1.2,
+        *,
+        _lab_authorized: bool = False,
+    ) -> Optional[str]:
+        """Send 4:1 wire-encoded '&'-frame with carrier fallback (0x5B->0xDB) and phase resync."""
+        import jura_protocol as jp
+
+        cmd_clean = self._authorize_tx_command(cmd_str, _lab_authorized=_lab_authorized)
+        known = getattr(self, "wire_carrier", None)
+        candidates = [known] if known is not None else list(jp.WIRE_CARRIER_PROBE_ORDER)
+        for idx, cand_carrier in enumerate(candidates):
+            if idx > 0:
+                time.sleep(0.1)
+            pt = self._query_encrypted_wire_4to1_with_carrier(
+                cmd_clean, key=key, timeout=timeout, carrier=cand_carrier
+            )
+            if pt is not None:
+                if known is None:
+                    self.wire_carrier = cand_carrier
+                return pt
         return None
 
     def query_encrypted(self, cmd_str: str, key: int = 0x20, timeout: float = 1.2) -> Optional[str]:

@@ -290,7 +290,7 @@ class TestSecurityAndOptimizations(unittest.TestCase):
         self.assertIn("process", diag)
         self.assertIn("threads", diag)
         self.assertIn("serial", diag)
-        self.assertIn("ollama", diag)
+        self.assertIn("ai_runtime", diag)
         self.assertIn("children", diag)
         self.assertEqual(diag["process"]["pid"], os.getpid())
         self.assertGreaterEqual(len(diag["threads"]), 1)

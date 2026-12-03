@@ -59,8 +59,8 @@ def main():
     parser.add_argument("--hmi-export-report", metavar="PATH", help="Export Markdown/HTML/PDF HMI firmware audit bug report")
     parser.add_argument("--hmi-patch", nargs="?", const="", metavar="OUT_PATH", help="Create patched lab binary copy")
     parser.add_argument("--hmi-semantic", action="store_true", help="Run 3-tier offline semantic hybrid auditor and extract learned glossary")
-    parser.add_argument("--hmi-ollama", action="store_true", help="Enable optional local Ollama reviewer (127.0.0.1:11434)")
-    parser.add_argument("--hmi-ollama-model", metavar="MODEL", help="Target model for local Ollama reviewer (e.g. qwen2.5:0.5b)")
+    parser.add_argument("--hmi-ai", "--hmi-ollama", dest="hmi_ollama", action="store_true", help="Enable optional local Gemma (llama.cpp) reviewer (127.0.0.1:11435)")
+    parser.add_argument("--hmi-ai-model", "--hmi-ollama-model", dest="hmi_ollama_model", metavar="MODEL", help="Target Google Gemma model for local llama.cpp reviewer (e.g. gemma4:e2b)")
     parser.add_argument("--hmi-ai-check", action="store_true", help="Run host hardware self-check and adaptive AI model recommendation")
     parser.add_argument("--check-update", action="store_true", help="Check GitHub releases for a newer SPECTRA build and exit")
     parser.add_argument("--update", action="store_true", help="Check for updates and apply self-update in the foreground")
@@ -142,10 +142,10 @@ def main():
             mem = hw["memory"]
             gpu = hw["gpu"]
             disk = hw["disk"]
-            ollama = status["ollama"]
+            runtime = status["runtime"]
 
             print("=" * 78)
-            print("SPECTRA HOST HARDWARE SELF-CHECK & ADAPTIVE AI MODEL SELECTOR")
+            print("SPECTRA HOST HARDWARE SELF-CHECK & DIRECT LLAMA.CPP GEMMA SELECTOR")
             print("=" * 78)
             print(f"[*] Hardware Tier:        [{hw['tier']}]")
             print(f"    Description:          {hw['tier_description']}")
@@ -155,17 +155,17 @@ def main():
             print(f"[*] GPU Acceleration:     {'Discrete GPU' if gpu['has_discrete_gpu'] else 'Integrated / CPU Only'} ({gpu['name']})")
             if gpu['has_discrete_gpu']:
                 print(f"    VRAM Capacity:        {gpu['vram_total_mb']:,} MB")
+            print(f"[*] Vulkan Support:       {'YES' if hw.get('vulkan_available') else 'NO (CPU fallback)'}")
             print(f"[*] Disk Space Free:      {disk['disk_free_gb']} GB")
             print(f"[*] Auto-Unload from RAM: {'RECOMMENDED (Low Memory Host)' if hw['auto_unload_recommended'] else 'Optional (High Memory Host)'}")
             print(f"[*] Recommended Model:    {hw['recommended_model']} (Default: {hw['default_selected_model']})")
 
             print("\n" + "-" * 78)
-            print("LOCAL OLLAMA DAEMON STATUS")
+            print("DIRECT LLAMA.CPP (LLAMA-SERVER) STATUS")
             print("-" * 78)
-            print(f"[*] Daemon Endpoint:      {ollama['endpoint']} ({'ONLINE' if ollama['available'] else 'OFFLINE'})")
-            print(f"[*] Binary Installed:     {'YES (' + status['binary_path'] + ')' if status['binary_installed'] else 'NO (not in PATH)'}")
-            if ollama['available']:
-                print(f"[*] Installed Models:     {', '.join(ollama['models']) if ollama['models'] else 'None'}")
+            print(f"[*] Engine Endpoint:      {runtime['endpoint']} ({'ONLINE' if runtime['available'] else 'STOPPED'})")
+            print(f"[*] Binary Installed:     {'YES (' + str(status['binary_path']) + ', ' + str(status.get('engine_tag') or 'system') + ')' if status['binary_installed'] else 'NO (not installed yet)'}")
+            print(f"[*] Installed Models:     {', '.join(runtime['models']) if runtime['models'] else 'None'}")
 
             print("\n" + "-" * 78)
             print("OFFLINE AI MODEL CATALOG & MACHINE COMPATIBILITY")
@@ -249,7 +249,7 @@ def main():
                 print(f"[*] Glossary Terms:   {sem_res['summary']['glossary_terms_count']} learned domain terms")
                 print(f"[*] Avg Alignment:    {sem_res['summary']['average_alignment'] * 100:.1f}%")
                 print(f"[*] Flagged Anomaly:  {sem_res['summary']['flagged_count']}")
-                print(f"[*] Local Ollama:     {'Available' if sem_res['tier3_ollama']['available'] else 'Offline / Inactive'}")
+                print(f"[*] Local AI:         {'Available' if sem_res['tier3_ollama']['available'] else 'Offline / Inactive'}")
 
                 print(f"\n--- TOP LEARNED DOMAIN TERMS (Tier 1 Self-Learning Glossary) ---")
                 for g in sem_res["tier1_glossary"][:15]:

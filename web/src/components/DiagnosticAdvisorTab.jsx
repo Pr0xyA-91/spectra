@@ -72,6 +72,7 @@ function DiagnosticAdvisorTab({
   const [refFileName, setRefFileName] = useState('');
   const [refCsvText, setRefCsvText] = useState('');
   const [refImageB64, setRefImageB64] = useState('');
+  const [refImagesB64, setRefImagesB64] = useState([]);
   const [refIsImage, setRefIsImage] = useState(false);
   const [refNotesText, setRefNotesText] = useState('');
   const [manualModelName, setManualModelName] = useState('');
@@ -82,6 +83,59 @@ function DiagnosticAdvisorTab({
   const [calResult, setCalResult] = useState(null);
   const [calNotice, setCalNotice] = useState({ msg: '', error: false, url: '' });
   const [appliedLocal, setAppliedLocal] = useState(false);
+  const [visualBusy, setVisualBusy] = useState(false);
+  const [visualResult, setVisualResult] = useState(null);
+  const [visualError, setVisualError] = useState('');
+
+  const handleVisualPhotoTriage = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setVisualError('Photo exceeds 10 MiB limit. Please resize or choose a smaller image.');
+      e.target.value = '';
+      return;
+    }
+    setVisualError('');
+    setVisualResult(null);
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const b64 = String(evt.target?.result || '');
+      if (!b64) return;
+      setVisualBusy(true);
+      beginAiWork?.();
+      try {
+        const res = await fetch('/api/ai/visual_triage', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image_b64: b64,
+            mode: 'auto',
+            model_family: statsData?.machine_model || '',
+            ef_code: statsData?.ef_code || '',
+            model: aiModel || undefined,
+            lang: lang || 'en',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          setVisualError(data.error || 'Visual photo triage failed.');
+        } else {
+          setVisualResult(data);
+          const id = data.extracted_identity || {};
+          if (id.model_name && !manualModelName.trim()) setManualModelName(String(id.model_name));
+          if (id.article_number && !manualArticleNumber.trim()) setManualArticleNumber(String(id.article_number));
+          if (id.serial_number && !manualSerialNumber.trim()) setManualSerialNumber(String(id.serial_number));
+        }
+      } catch (err) {
+        setVisualError(err.message || 'Visual photo triage request failed.');
+      } finally {
+        setVisualBusy(false);
+        endAiWork?.();
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
   const [showUploadPromptModal, setShowUploadPromptModal] = useState(false);
   const [isUploadingContrib, setIsUploadingContrib] = useState(false);
 
@@ -157,46 +211,63 @@ function DiagnosticAdvisorTab({
   };
 
   const handleReferenceUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []).slice(0, 6);
+    if (!files.length) return;
     setCalResult(null);
     setCalNotice({ msg: '', error: false, url: '' });
     setAppliedLocal(false);
 
-    if (file.size > MAX_REF_FILE_BYTES) {
-      const mb = (file.size / (1024 * 1024)).toFixed(1);
-      setRefFileName('');
-      setRefCsvText('');
-      setRefImageB64('');
-      setRefIsImage(false);
-      setCalNotice({
-        msg: `File "${file.name}" (${mb} MiB) exceeds the 10 MiB client upload limit.`,
-        error: true,
-        url: '',
-      });
-      e.target.value = '';
-      return;
+    for (const f of files) {
+      if (f.size > MAX_REF_FILE_BYTES) {
+        const mb = (f.size / (1024 * 1024)).toFixed(1);
+        setRefFileName('');
+        setRefCsvText('');
+        setRefImageB64('');
+        setRefImagesB64([]);
+        setRefIsImage(false);
+        setCalNotice({
+          msg: `File "${f.name}" (${mb} MiB) exceeds the 10 MiB client upload limit.`,
+          error: true,
+          url: '',
+        });
+        e.target.value = '';
+        return;
+      }
     }
 
-    setRefFileName(file.name);
-
-    const lower = file.name.toLowerCase();
-    const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(lower);
-    setRefIsImage(isImg);
-
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const val = String(evt.target?.result || '');
-      if (isImg) {
-        setRefImageB64(val);
-        setRefCsvText('');
-      } else {
-        setRefCsvText(val);
-        setRefImageB64('');
-      }
-    };
-    if (isImg) reader.readAsDataURL(file);
-    else reader.readAsText(file);
+    const first = files[0];
+    const isImgFile = (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(f.name.toLowerCase());
+    const imgFiles = files.filter(isImgFile);
+    if (imgFiles.length > 0) {
+      setRefIsImage(true);
+      setRefCsvText('');
+      setRefFileName(imgFiles.length === 1 ? imgFiles[0].name : `${imgFiles.length} photos (${imgFiles[0].name}...)`);
+      Promise.all(
+        imgFiles.map(
+          (f) =>
+            new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onload = (evt) => resolve(String(evt.target?.result || ''));
+              reader.onerror = () => resolve('');
+              reader.readAsDataURL(f);
+            })
+        )
+      ).then((urls) => {
+        const valid = urls.filter(Boolean);
+        setRefImageB64(valid[0] || '');
+        setRefImagesB64(valid);
+      });
+    } else {
+      setRefIsImage(false);
+      setRefFileName(first.name);
+      setRefImageB64('');
+      setRefImagesB64([]);
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        setRefCsvText(String(evt.target?.result || ''));
+      };
+      reader.readAsText(first);
+    }
   };
 
   const hasAnyCalibInput = Boolean(
@@ -227,6 +298,7 @@ function DiagnosticAdvisorTab({
           file_name: refFileName || (refNotesText.trim() ? 'manual_notes.txt' : 'reference.csv'),
           csv_text: refCsvText || undefined,
           image_b64: refImageB64 || undefined,
+          images_b64: refImagesB64.length > 1 ? refImagesB64 : undefined,
           user_notes: refNotesText.trim() || undefined,
           user_model_name: manualModelName.trim() || undefined,
           user_article_number: manualArticleNumber.trim() || undefined,
@@ -686,8 +758,50 @@ function DiagnosticAdvisorTab({
                   {aiServiceSummary.recommended_next_service && (
                     <p className="text-[11px] text-amber-300 font-mono">{t('nextServiceLabel')} {aiServiceSummary.recommended_next_service}</p>
                   )}
+                  {Array.isArray(aiServiceSummary.preventive_parts) && aiServiceSummary.preventive_parts.length > 0 && (
+                    <div className="pt-1 border-t border-cyan-900/50">
+                      <div className="text-[10px] font-bold text-emerald-300 uppercase">Preventive Wear Parts Checklist</div>
+                      <ul className="list-disc list-inside text-[11px] text-zinc-200 font-mono mt-0.5 space-y-0.5">
+                        {aiServiceSummary.preventive_parts.map((pt, i) => (
+                          <li key={i}>{pt}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Workshop Visual Photo Triage (Type-Plate / Error Screen / PCB Connector) */}
+              <div className="p-3 bg-black/35 border border-purple-800/50 rounded space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-purple-300 uppercase tracking-wider">
+                    ✦ Visual Photo Triage (Type-Plate / Error Screen / PCB)
+                  </span>
+                  <label className={`px-2.5 py-1 bg-purple-800/70 hover:bg-purple-700 border border-purple-400/60 text-white rounded text-[11px] font-bold cursor-pointer ${!aiEnabled || visualBusy ? 'opacity-40 pointer-events-none' : ''}`}>
+                    <span>{visualBusy ? 'Inspecting Photo...' : 'Upload Photo'}</span>
+                    <input type="file" accept="image/*" onChange={handleVisualPhotoTriage} className="hidden" />
+                  </label>
+                </div>
+                {visualError && (
+                  <div className="text-[11px] font-mono text-rose-300 bg-rose-950/40 border border-rose-700/50 rounded p-2">{visualError}</div>
+                )}
+                {visualResult && (
+                  <div className="space-y-1 text-xs font-mono">
+                    <div className="text-purple-200">
+                      <span className="px-1.5 py-0.5 bg-purple-950 border border-purple-600 rounded text-[10px] mr-2 uppercase">{visualResult.detected_type}</span>
+                      {visualResult.summary}
+                    </div>
+                    {visualResult.transcription && (
+                      <div className="text-[11px] text-zinc-400">Text: {visualResult.transcription}</div>
+                    )}
+                    {Array.isArray(visualResult.recommended_actions) && visualResult.recommended_actions.length > 0 && (
+                      <ul className="list-disc list-inside text-[11px] text-cyan-300">
+                        {visualResult.recommended_actions.map((act, idx) => <li key={idx}>{act}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Wrong Counters? Fix Machine Offsets via J.O.E. CSV or Legacy Screenshot */}
               <div className="pt-3 border-t border-gray-800/90 space-y-2.5">
@@ -713,6 +827,7 @@ function DiagnosticAdvisorTab({
                     <span>{refFileName ? refFileName : t('uploadRefLabel')}</span>
                     <input
                       type="file"
+                      multiple
                       accept=".csv,.txt,.png,.jpg,.jpeg,.webp,image/*"
                       onChange={handleReferenceUpload}
                       className="hidden"

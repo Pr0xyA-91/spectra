@@ -34,7 +34,27 @@ const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEBUG_LOG_ENTRIES: usize = 500;
 const MAX_CONCURRENT_GATEWAY_CONNS: usize = 64;
 const GATEWAY_IO_TIMEOUT: Duration = Duration::from_secs(15);
-const GATEWAY_UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
+const GATEWAY_UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
+const GATEWAY_UPSTREAM_LONG_RESPONSE_TIMEOUT: Duration = Duration::from_secs(660);
+
+fn upstream_response_timeout_for(path: &str) -> Duration {
+    if path.starts_with("/api/ai/")
+        || path.contains("/ai_")
+        || path.starts_with("/api/hmi/semantic")
+        || path.starts_with("/api/hmi/ai/")
+        || path.starts_with("/api/hmi/audit")
+        || path.starts_with("/api/hmi/patch")
+        || path.starts_with("/api/offsets/calibrate")
+        || path.starts_with("/api/export")
+        || path.starts_with("/api/stats")
+        || path.starts_with("/api/mapper/sweep")
+        || path.starts_with("/api/backup")
+    {
+        GATEWAY_UPSTREAM_LONG_RESPONSE_TIMEOUT
+    } else {
+        GATEWAY_UPSTREAM_RESPONSE_TIMEOUT
+    }
+}
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
 
 type GatewayBody = BoxBody<Bytes, Infallible>;
@@ -859,10 +879,15 @@ async fn handle_pure_rust_api(
                 );
             }
         };
-        let Some(cmd) = body.get("command").and_then(|v| v.as_str()).map(str::to_string) else {
+        let Some(cmd) = body
+            .get("cmd")
+            .or_else(|| body.get("command"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+        else {
             return json_response(
                 StatusCode::BAD_REQUEST,
-                &json!({"success": false, "error": "Missing string 'command' field"}),
+                &json!({"success": false, "error": "Missing string 'cmd' or 'command' field"}),
             );
         };
         let res = send_jura_command(&state.app_state, cmd, None).await;
@@ -1056,8 +1081,9 @@ async fn proxy_to_sidecar(
         }
     };
 
+    let resp_timeout = upstream_response_timeout_for(upstream_req.uri().path());
     let upstream_resp = match tokio::time::timeout(
-        GATEWAY_UPSTREAM_RESPONSE_TIMEOUT,
+        resp_timeout,
         sender.send_request(upstream_req),
     )
     .await
@@ -1298,5 +1324,38 @@ mod tests {
 
         handle.shutdown();
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_upstream_response_timeout_covers_all_ai_routes() {
+        for long_path in [
+            "/api/ai/benchmark",
+            "/api/ai/visual_triage",
+            "/api/ai/explain_diff",
+            "/api/ai/telemetry_anomaly",
+            "/api/ai/search_machines",
+            "/api/ai/calibrate_offsets",
+            "/api/advisor/ai_triage",
+            "/api/service_report/ai_summary",
+            "/api/mapper/ai_suggest",
+            "/api/hmi/semantic",
+            "/api/hmi/audit",
+            "/api/hmi/patch",
+            "/api/offsets/calibrate_upload",
+            "/api/mapper/sweep",
+        ] {
+            assert_eq!(
+                upstream_response_timeout_for(long_path),
+                GATEWAY_UPSTREAM_LONG_RESPONSE_TIMEOUT,
+                "Expected 660s long timeout for {long_path}"
+            );
+        }
+        for fast_path in ["/api/version", "/api/sensors", "/api/ports", "/api/ui_prefs"] {
+            assert_eq!(
+                upstream_response_timeout_for(fast_path),
+                GATEWAY_UPSTREAM_RESPONSE_TIMEOUT,
+                "Expected 60s standard timeout for {fast_path}"
+            );
+        }
     }
 }

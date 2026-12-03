@@ -14,6 +14,7 @@ added_files = [
     ('profiles_data.json', '.'),
     ('spectra_logo.svg', '.'),
     ('icon.ico', '.'),
+    ('spectra_hmi/ai_manifest.json', 'spectra_hmi'),
     ('web/dist', 'web/dist'),
 ]
 
@@ -52,6 +53,9 @@ a = Analysis(
         'spectra_stats',
         'spectra_web',
         'spectra_hmi',
+        'spectra_hmi.llama_service',
+        'spectra_hmi.semantic_audit',
+        'spectra_hmi.inspector',
         'spectra_probe',
         'github_auth',
         'spectra_ai',

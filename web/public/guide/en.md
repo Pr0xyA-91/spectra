@@ -331,24 +331,36 @@ The lower purple section (**Remote Engineering & Archetype Capture**) sweeps the
 
 ## 7. Local AI & Fixing Wrong Drink Counters (Offsets)
 
-SPECTRA includes an optional Local AI assistant that runs **100% offline on your own computer** (via Ollama) — **no customer data is ever sent to cloud servers**.
+SPECTRA includes an optional Local AI assistant powered directly by **built-in `llama.cpp` (`llama-server`)** running **100% offline on your own computer** — **no Ollama, no external daemon, and no customer data ever sent to cloud servers**.
 
 ### Turning AI On & Picking the Right Model
 
 By default, Local AI is **OFF (`AI: OFF`)**, using **0 MB RAM** so your laptop stays fast.
 
 1. Open **`CONFIG` → `Local AI & Models`**.
-2. Check engine status and pick a model matching your computer's RAM:
+2. Click **`Install Engine`** once (if not installed yet) — SPECTRA automatically downloads the verified `llama.cpp` runtime (Vulkan GPU accelerated with automatic CPU fallback on older laptops).
+3. Download a SHA-256 verified **Google Gemma** GGUF model matching your computer's RAM/VRAM:
 
 ![Config modal Local AI and Models tab](images_en/11_config_ai.webp)
 
-| Computer Hardware (RAM) | Recommended Model | Best For |
+| Computer Hardware (RAM / VRAM) | Recommended Model | Best For |
 | :--- | :--- | :--- |
-| **Standard office laptop (8 GB RAM)** | `qwen2.5:0.5b` or `gemma3:1b` | Fast customer handoff summaries and basic bench triage. |
-| **Modern workshop PC / laptop (16 GB RAM)** | `gemma3:4b` *(Vision)* | **Recommended!** Can read photos/screenshots (e.g., J.O.E. app screenshot or LCD photo) to fix wrong drink counters automatically. |
-| **High-memory workstation (16–32 GB RAM)** | `qwen2.5:7b` / `llama3.1:8b` | Highest-detail fault triage and multi-language explanations. |
+| **Older / 4–8 GB RAM CPU laptop** | `gemma3:1b` | Fastest customer summaries and bench triage on CPU-only laptops. |
+| **Balanced 8 GB laptop** | `gemma3:4b` *(Vision)* | Lightweight multimodal OCR (reads J.O.E. screenshots & LCD/PCB photos). |
+| **Modern laptop / workshop PC (12–16 GB RAM)** | `gemma4:e2b` *(Vision, 128K)* | **Recommended!** Next-gen Gemma 4 edge vision, 128K context, fast triage & OCR. |
+| **Discrete GPU / 16 GB+ workstation** | `gemma4:e4b` *(Vision, 128K)* | Higher-precision photo OCR, fault triage, and Czech/German diagnostics. |
+| **24–32 GB+ workstation / studio GPU** | `gemma4:26b` *(MoE)* / `gemma4:31b` | Flagship accuracy for complex EEPROM diffs, offset matching & multi-photo triage. |
 
-3. Turn AI on anytime with **`AI: OFF`** in the top bar (switches to **`AI: ON`**), or click **`ENABLE AI`** at the bottom of `01 // OVERVIEW`. Click again to turn it off and immediately free RAM.
+4. Turn AI on anytime with **`AI: OFF`** in the top bar (switches to **`AI: ON`**), or click **`ENABLE AI`** at the bottom of `01 // OVERVIEW`. Click again to turn it off and immediately free RAM.
+
+### Speed Benchmark, Slow-CPU Warnings & Deep Reasoning Mode
+
+Inside **`CONFIG` → `Local AI & Models`**, three controls help tune speed vs. depth for your exact machine:
+
+- **Run Speed Benchmark (5–10s):** Sends a short 32-token test to your installed model, measures real prompt and generation speed (`tok/s`), and automatically tunes inference timeouts (up to 10 minutes on slower CPUs) plus hardware recommendations.
+- **Slow-CPU Protection:** On slower CPU-only laptops (`< 6 tok/s`), SPECTRA shows an upfront heads-up in the top AI progress bar and a non-blocking amber notice if a run passes 4 minutes — you can let it finish or click **`TURN AI OFF`** anytime to cancel immediately.
+- **Deep Reasoning / Thinking Mode *(Gemma 4, OFF by default)*:** Enables Gemma 4's step-by-step internal reasoning (capped at 1024 thinking tokens) without restarting the engine. Best turned **ON** for tricky **EEPROM offset calibration**, **EEPROM diff explanations**, or complex multi-symptom **bench triage**; keep **OFF** on CPU-only laptops for the fastest turnaround.
+- **Auto-Unload & Auto-Update:** Keep **Auto-Unload** enabled on 8 GB laptops so RAM is released after each task, and optionally enable **Auto-update installed Gemma GGUF models** to stay on the latest verified revisions.
 
 ### Fixing Wrong Counters (Offset Calibration)
 
@@ -499,7 +511,7 @@ It shows live serial driver status, active threads, Local AI status, and recent 
 | **Drink counters don't match the machine display or the J.O.E. app.** | The machine likely uses a newer board revision with shifted EEPROM addresses. Follow [Chapter 7 (Fixing Wrong Counters)](#fixing-wrong-counters-offset-calibration), or capture a **Diagnostic Bundle** ([Chapter 6](#3-full-hardware-diagnostic-bundle-complete-eeprom-backup)) and report it via **`ISSUE`**. |
 | **GitHub returns `403 Forbidden` or says my token is invalid.** | The token is missing required scopes or expired. Generate a fresh **Tokens (classic)** key following [Chapter 8](#step-1-create-a-personal-access-token-on-github) and make sure **both `public_repo` and `gist`** are checked. |
 | **SPECTRA says I'm not signed in to GitHub.** | Open **`CONFIG` → `GitHub Connection`**. If it shows `DISCONNECTED`, paste your `ghp_...` token and click **`Connect`**. Starting with Build `20261123.2040`, SPECTRA automatically restores your sign-in at startup. |
-| **My laptop slows down when Local AI is turned on.** | Local AI runs directly on your CPU/RAM. Switch to a lighter model (`qwen2.5:0.5b` or `gemma3:1b`) in **`CONFIG` → `Local AI & Models`**, and turn AI off (`AI: ON → AI: OFF`) in the top bar once you finish. |
+| **My laptop slows down or takes a long time when Local AI is turned on.** | Local AI runs directly on your CPU/RAM (via built-in `llama.cpp`). Run **`Run Speed Benchmark`** in **`CONFIG` → `Local AI & Models`**, keep **Deep Reasoning OFF** on CPU-only laptops, switch to `gemma3:1b` for fastest text triage, and turn AI off (`AI: ON → AI: OFF`) once you finish. |
 | **Text or buttons feel too small / clipped on my laptop screen.** | Click **`📐 AUTO (100%)`** in the top-right bar to cycle screen scaling (`85%`, `100%`, `115%`, `AUTO`) until the workspace fits nicely. |
 | **I want to practice without connecting a real coffee machine.** | Choose **`DEMO / SIMULATION (Jura Impressa XJ5)`** in the port dropdown and click **`⚡ INTERROGATE`**. |
 

@@ -111,7 +111,7 @@ def cleanup_resources():
 
     try:
         import hmi_inspector
-        hmi_inspector.KalermHmiInspector.control_local_ollama("stop")
+        hmi_inspector.KalermHmiInspector.control_local_ai("stop")
     except Exception:
         pass
 
