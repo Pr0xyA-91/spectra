@@ -7,7 +7,7 @@ import { createTranslator } from '../i18n/translations';
  * Visible across all tabs whenever any Local AI task or model download is active.
  * Always gives the user a 1-click button to turn AI OFF immediately.
  */
-export default function AiStatusBar({
+const AiStatusBar = React.memo(function AiStatusBar({
   lang = 'en',
   aiEnabled,
   aiTask,
@@ -40,10 +40,10 @@ export default function AiStatusBar({
   const eta = isTaskActive ? aiTask.eta_seconds : aiDownload.eta_sec;
 
   return (
-    <div className="bg-[#0B0D14]/95 border-b border-purple-500/60 px-4 py-2 font-mono text-xs backdrop-blur shadow-[0_4px_20px_rgba(168,85,247,0.18)]">
+    <div className="bg-[#0B0D14] border-b border-purple-500/60 px-4 py-2 font-mono text-xs shadow-[0_4px_20px_rgba(168,85,247,0.28)]">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center space-x-2 min-w-0">
-          <span className="inline-block w-2 h-2 rounded-full bg-[#00F0FF] animate-ping shrink-0" />
+          <span className="inline-block w-2 h-2 rounded-full bg-[#00F0FF] shrink-0" />
           <Cpu className="w-3.5 h-3.5 text-[#FCEE09] shrink-0" />
           <span className="font-extrabold uppercase tracking-wider text-[#FCEE09] shrink-0">
             {label}
@@ -88,7 +88,14 @@ export default function AiStatusBar({
         />
       </div>
 
-      {!aiEnabled && isTaskActive && (
+      {isTaskActive && aiTask?.slow_warning && (
+        <div className="mt-1.5 flex items-center space-x-1.5 text-[10px] text-amber-300 bg-amber-950/40 border border-amber-700/50 rounded px-2 py-1">
+          <AlertTriangle className="w-3 h-3 shrink-0 text-amber-400" />
+          <span>{aiTask.slow_warning}</span>
+        </div>
+      )}
+
+      {!aiEnabled && isTaskActive && aiTask?.task_id !== 'ai_benchmark' && (
         <div className="mt-1 flex items-center space-x-1 text-[10px] text-amber-300">
           <AlertTriangle className="w-3 h-3" />
           <span>{t('aiStopping')}</span>
@@ -96,4 +103,6 @@ export default function AiStatusBar({
       )}
     </div>
   );
-}
+});
+
+export default AiStatusBar;

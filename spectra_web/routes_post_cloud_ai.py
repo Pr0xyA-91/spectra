@@ -313,7 +313,24 @@ class PostCloudAiRoutesMixin:
                 import spectra_ai
                 model = data.get("model")
                 auto_unload = data.get("auto_unload")
-                res = spectra_ai.update_ai_config(model=model, auto_unload=auto_unload)
+                auto_update_models = data.get("auto_update_models")
+                enable_reasoning = data.get("enable_reasoning")
+                res = spectra_ai.update_ai_config(
+                    model=model,
+                    auto_unload=auto_unload,
+                    auto_update_models=auto_update_models,
+                    enable_reasoning=enable_reasoning,
+                )
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)})
+            return True
+
+        elif url.path == "/api/ai/benchmark":
+            try:
+                import spectra_ai
+                model = data.get("model")
+                res = spectra_ai.run_local_ai_benchmark(model=model)
                 self._send_json(res)
             except Exception as e:
                 self._send_json({"success": False, "error": str(e)})
@@ -382,6 +399,88 @@ class PostCloudAiRoutesMixin:
                 model = data.get("model")
                 lang = str(data.get("lang") or "en").strip().lower()
                 res = spectra_ai.generate_customer_service_summary(summary, score, model=model, lang=lang)
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)})
+            return True
+
+        elif url.path == "/api/ai/telemetry_anomaly":
+            try:
+                import spectra_ai
+                if not spectra_ai.is_ai_enabled():
+                    self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
+                    return True
+                samples = data.get("samples") if isinstance(data.get("samples"), list) else []
+                sensors = data.get("sensors") if isinstance(data.get("sensors"), dict) else {}
+                alerts = data.get("alerts") if isinstance(data.get("alerts"), list) else []
+                model_family = str(data.get("model_family") or "")
+                ef_code = str(data.get("ef_code") or "")
+                res = spectra_ai.analyze_telemetry_anomalies(
+                    samples=samples,
+                    sensors=sensors,
+                    alerts=alerts,
+                    model_family=model_family,
+                    ef_code=ef_code,
+                    model=data.get("model"),
+                    lang=str(data.get("lang") or "en"),
+                )
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)})
+            return True
+
+        elif url.path == "/api/ai/explain_diff":
+            try:
+                import spectra_ai
+                if not spectra_ai.is_ai_enabled():
+                    self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
+                    return True
+                diff_entries = data.get("diff_entries") if isinstance(data.get("diff_entries"), list) else []
+                res = spectra_ai.explain_eeprom_diff(
+                    diff_entries=diff_entries,
+                    user_action=str(data.get("user_action") or ""),
+                    model_family=str(data.get("model_family") or ""),
+                    ef_code=str(data.get("ef_code") or ""),
+                    model=data.get("model"),
+                    lang=str(data.get("lang") or "en"),
+                )
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)})
+            return True
+
+        elif url.path == "/api/ai/visual_triage":
+            try:
+                import spectra_ai
+                if not spectra_ai.is_ai_enabled():
+                    self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
+                    return True
+                res = spectra_ai.analyze_workshop_photo(
+                    image_b64=str(data.get("image_b64") or ""),
+                    mode=str(data.get("mode") or "auto"),
+                    model_family=str(data.get("model_family") or ""),
+                    ef_code=str(data.get("ef_code") or ""),
+                    model=data.get("model"),
+                    lang=str(data.get("lang") or "en"),
+                )
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)})
+            return True
+
+        elif url.path == "/api/ai/search_machines":
+            try:
+                import machine_library
+                import spectra_ai
+                if not spectra_ai.is_ai_enabled():
+                    self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
+                    return True
+                machines = data.get("machines") if isinstance(data.get("machines"), list) else machine_library.list_machines()
+                res = spectra_ai.search_machines_natural_language(
+                    query=str(data.get("query") or ""),
+                    machines=machines,
+                    model=data.get("model"),
+                )
                 self._send_json(res)
             except Exception as e:
                 self._send_json({"success": False, "error": str(e)})
@@ -663,6 +762,7 @@ class PostCloudAiRoutesMixin:
                 file_name = str(data.get("file_name") or ("manual_notes.txt" if data.get("user_notes") else "reference.csv")).strip()
                 csv_text = data.get("csv_text")
                 image_b64 = data.get("image_b64")
+                images_b64 = data.get("images_b64") if isinstance(data.get("images_b64"), list) else None
                 user_notes = str(data.get("user_notes") or "").strip()
                 user_model_name = str(data.get("user_model_name") or "").strip()
                 user_article_number = str(data.get("user_article_number") or "").strip()
@@ -713,6 +813,7 @@ class PostCloudAiRoutesMixin:
                 has_counter_input = bool(
                     (isinstance(csv_text, str) and csv_text.strip())
                     or bool(image_b64)
+                    or bool(images_b64)
                     or bool(user_notes)
                 )
                 need_full_sweep = has_counter_input and _is_partial_eeprom(eeprom_words, sess_snapshot, ty_str)
@@ -787,6 +888,7 @@ class PostCloudAiRoutesMixin:
                     file_name=file_name,
                     csv_text=csv_text,
                     image_b64=image_b64,
+                    images_b64=images_b64,
                     ty_str=ty_str,
                     model_name=model_name,
                     article_number=article_number,

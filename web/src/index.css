@@ -87,3 +87,22 @@ select optgroup {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.3);
 }
+
+/* Subtle self-contained button pulse while Local AI engine (llama.cpp) is starting */
+@keyframes spectra-ai-breathe {
+  0%,
+  100% {
+    background-color: rgba(59, 7, 100, 0.55);
+    border-color: rgba(168, 85, 247, 0.55);
+    opacity: 0.72;
+  }
+  50% {
+    background-color: rgba(107, 33, 168, 0.85);
+    border-color: rgba(192, 132, 252, 0.95);
+    opacity: 1;
+  }
+}
+
+.ai-starting-breathe {
+  animation: spectra-ai-breathe 1.6s ease-in-out infinite;
+}

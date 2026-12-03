@@ -182,7 +182,7 @@ class TestOverviewOffsetCalibration(unittest.TestCase):
             with mock.patch.object(spectra_ai, "is_ai_enabled", return_value=True), \
                  mock.patch.object(spectra_ai, "is_cancel_requested", return_value=False), \
                  mock.patch.object(spectra_ai, "_resolve_active_model", return_value=(True, "mock-llm", "")), \
-                 mock.patch.object(spectra_ai, "_query_ollama_json", return_value=({}, "")), \
+                 mock.patch.object(spectra_ai, "_query_llama_json", return_value=({}, "")), \
                  mock.patch.object(spectra_ai, "_maybe_auto_unload", return_value=None), \
                  mock.patch.object(spectra_probe, "capture_machine_bundle", return_value=full_bundle) as mock_sweep:
 

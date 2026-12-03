@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-02",
+  "remote_manifest_url": "https://raw.githubusercontent.com/Pr0xyA-91/spectra/main/spectra_hmi/ai_manifest.json",
+  "engine": {
+    "name": "llama.cpp",
+    "repo": "ggml-org/llama.cpp",
+    "tag": "b12927",
+    "assets": {
+      "linux_x86_64_vulkan": {
+        "filename": "llama-b12927-bin-ubuntu-vulkan-x64.tar.gz",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-ubuntu-vulkan-x64.tar.gz",
+        "size": 35993176,
+        "sha256": "7959777443f8832b4975dcebcec267599b1bfbbf9b23aaa7ff3cbd69f5078107"
+      },
+      "linux_x86_64_cpu": {
+        "filename": "llama-b12927-bin-ubuntu-x64.tar.gz",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-ubuntu-x64.tar.gz",
+        "size": 23722322,
+        "sha256": "fcd6eb9f13aec787d1e506a8e6425abd08c97f38096faec8c537fdcee06146a0"
+      },
+      "linux_arm64_vulkan": {
+        "filename": "llama-b12927-bin-ubuntu-vulkan-arm64.tar.gz",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-ubuntu-vulkan-arm64.tar.gz",
+        "size": 29196122,
+        "sha256": "2e0cf8dd35bb73f99de81db171d6786d4c47da9697386c473f45ecfe8e1e1b24"
+      },
+      "linux_arm64_cpu": {
+        "filename": "llama-b12927-bin-ubuntu-arm64.tar.gz",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-ubuntu-arm64.tar.gz",
+        "size": 19263438,
+        "sha256": "39c6fb238b92aba5976bc45dd99b75805c2f80a0b16998bdac2407fbb15a43ab"
+      },
+      "win_x86_64_vulkan": {
+        "filename": "llama-b12927-bin-win-vulkan-x64.zip",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-win-vulkan-x64.zip",
+        "size": 38095546,
+        "sha256": "c46118e5519f1b5f3718f6326cf3fb68bfc1b7e0dfd103ee70ace4a95f086ad8"
+      },
+      "win_x86_64_cpu": {
+        "filename": "llama-b12927-bin-win-cpu-x64.zip",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-win-cpu-x64.zip",
+        "size": 25565576,
+        "sha256": "b69818710c098cb5bc8ea523916e9ea655d7247c1bd16a37853af6f81d5e018d"
+      },
+      "win_arm64_vulkan": {
+        "filename": "llama-b12927-bin-win-vulkan-arm64.zip",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-win-vulkan-arm64.zip",
+        "size": 25591218,
+        "sha256": "37b1981f6d8313ff808204b38a30552dc97cc7b7bb3f6498271813041bb02e5e"
+      },
+      "win_arm64_cpu": {
+        "filename": "llama-b12927-bin-win-cpu-arm64.zip",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12927/llama-b12927-bin-win-cpu-arm64.zip",
+        "size": 13519011,
+        "sha256": "697f40e5176c9473041ba7fc942ab7414909fba6764c13ac2127c6b0dd86dcec"
+      }
+    }
+  },
+  "models": [
+    {
+      "id": "gemma3:1b",
+      "name": "Gemma 3 1B (Google Ultra-Light)",
+      "family": "gemma3",
+      "repo": "ggml-org/gemma-3-1b-it-GGUF",
+      "gguf_file": "gemma-3-1b-it-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
+      "gguf_size": 806058240,
+      "gguf_sha256": "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135",
+      "mmproj_file": null,
+      "mmproj_url": null,
+      "mmproj_size": 0,
+      "mmproj_sha256": null,
+      "disk_mb": 770,
+      "min_ram_mb": 1200,
+      "languages": "140+ Multilingual (CS/DE/EN)",
+      "speed_cpu": "Fast (~2s/prompt)",
+      "supports_vision": false,
+      "description": "Compact Google Gemma 3 1B Q4_K_M for 4GB+ laptops, snappy bench triage & text summaries."
+    },
+    {
+      "id": "gemma3:4b",
+      "name": "Gemma 3 4B (Google Lightweight Vision)",
+      "family": "gemma3",
+      "repo": "ggml-org/gemma-3-4b-it-GGUF",
+      "gguf_file": "gemma-3-4b-it-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf",
+      "gguf_size": 2489757856,
+      "gguf_sha256": "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863",
+      "mmproj_file": "mmproj-model-f16.gguf",
+      "mmproj_url": "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/main/mmproj-model-f16.gguf",
+      "mmproj_size": 851251104,
+      "mmproj_sha256": "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb",
+      "disk_mb": 3186,
+      "min_ram_mb": 3600,
+      "languages": "140+ Multilingual + Photos",
+      "speed_cpu": "Balanced (Vision-Capable)",
+      "supports_vision": true,
+      "description": "Lightweight multimodal Gemma 3 Q4_K_M + mmproj: reads J.O.E. / LCD photos on 8GB laptops."
+    },
+    {
+      "id": "gemma4:e2b",
+      "name": "Gemma 4 E2B (Google Edge Vision + 128K)",
+      "family": "gemma4",
+      "repo": "unsloth/gemma-4-E2B-it-GGUF",
+      "gguf_file": "gemma-4-E2B-it-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf",
+      "gguf_size": 3106738272,
+      "gguf_sha256": "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+      "mmproj_file": "mmproj-F16.gguf",
+      "mmproj_url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/mmproj-F16.gguf",
+      "mmproj_size": 985654080,
+      "mmproj_sha256": "140be8d7849741f88c50757d529b84373ee8e27052cc2236855b537f4a8215fa",
+      "disk_mb": 3903,
+      "min_ram_mb": 5200,
+      "languages": "140+ Multimodal (Text + Photo)",
+      "speed_cpu": "Fast Edge Multimodal (128K ctx)",
+      "supports_vision": true,
+      "description": "Next-gen Google Gemma 4 Effective-2B Q4_K_M: fast multimodal OCR, triage & 128K context."
+    },
+    {
+      "id": "gemma4:e4b",
+      "name": "Gemma 4 E4B (Google Workshop Vision + 128K)",
+      "family": "gemma4",
+      "repo": "unsloth/gemma-4-E4B-it-GGUF",
+      "gguf_file": "gemma-4-E4B-it-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf",
+      "gguf_size": 4977171584,
+      "gguf_sha256": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+      "mmproj_file": "mmproj-F16.gguf",
+      "mmproj_url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/mmproj-F16.gguf",
+      "mmproj_size": 990372672,
+      "mmproj_sha256": "ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51",
+      "disk_mb": 5691,
+      "min_ram_mb": 7800,
+      "languages": "140+ High-Accuracy + Photos",
+      "speed_cpu": "Best on >=8GB VRAM or 16GB+ RAM",
+      "supports_vision": true,
+      "description": "Google Gemma 4 Effective-4B Q4_K_M: sharper LCD/PCB vision OCR & Czech/German diagnostics."
+    },
+    {
+      "id": "gemma4:26b",
+      "name": "Gemma 4 26B MoE (Google Fast Workstation, 4B Active)",
+      "family": "gemma4",
+      "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+      "gguf_file": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+      "gguf_size": 16947541728,
+      "gguf_sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+      "mmproj_file": "mmproj-F16.gguf",
+      "mmproj_url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/mmproj-F16.gguf",
+      "mmproj_size": 1193058784,
+      "mmproj_sha256": "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f",
+      "disk_mb": 17300,
+      "min_ram_mb": 19500,
+      "languages": "140+ MoE Workstation + 256K ctx",
+      "speed_cpu": "26B Quality at ~4B Speed (24-32GB RAM)",
+      "supports_vision": true,
+      "description": "Mixture-of-Experts Gemma 4 (26B total, ~4B active): workstation reasoning at fast speed."
+    },
+    {
+      "id": "gemma4:31b",
+      "name": "Gemma 4 31B Dense (Google Flagship Workstation)",
+      "family": "gemma4",
+      "repo": "unsloth/gemma-4-31B-it-GGUF",
+      "gguf_file": "gemma-4-31B-it-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/resolve/main/gemma-4-31B-it-Q4_K_M.gguf",
+      "gguf_size": 18323733440,
+      "gguf_sha256": "38bd64c852c4b460434cc7162fa9bdcf242faf86502581a754cb72956bb17f84",
+      "mmproj_file": "mmproj-F16.gguf",
+      "mmproj_url": "https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/resolve/main/mmproj-F16.gguf",
+      "mmproj_size": 1198957024,
+      "mmproj_sha256": "6edcca228213c28d3567a35d22f849eea52d8360875093851959adf5d2f270eb",
+      "disk_mb": 18618,
+      "min_ram_mb": 21500,
+      "languages": "140+ Flagship Dense + 256K ctx",
+      "speed_cpu": "Max Precision (24GB+ VRAM / 32GB+ RAM)",
+      "supports_vision": true,
+      "description": "Google's flagship dense Gemma 4 31B Q4_K_M: highest accuracy for complex EEPROM diffs & OCR."
+    }
+  ]
+}

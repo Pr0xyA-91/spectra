@@ -325,24 +325,36 @@ Ve spodní fialové sekci **DIAGNOSTICKÝ BALÍČEK A OPRAVA OFFSETŮ** vytvoř�
 
 ## 7. Lokální AI a oprava špatných počitadel (offsetů)
 
-SPECTRA má vestavěného chytrého asistenta, který běží **100 % lokálně na vašem počítači** (přes Ollama) — **žádná data vašich zákazníků se neposílají do cloudu**.
+SPECTRA má vestavěného chytrého asistenta poháněného přímo **integrovaným enginem `llama.cpp` (`llama-server`)**, který běží **100 % offline na vašem počítači** — **bez nutnosti instalovat Ollamu a bez posílání zákaznických dat do cloudu**.
 
 ### Jak AI zapnout a vybrat správný model
 
 Ve výchozím nastavení je AI **VYPNUTÁ (`AI: VYP`)**, aby zbytečně nezabírala operační paměť (0 MB RAM).
 
 1. Otevřete **`NASTAVENÍ` → `Lokální AI a modely`**.
-2. Vyberte vhodný model podle paměti RAM vašeho počítače:
+2. Jedním kliknutím nainstalujte engine (**`Install Engine`**) — SPECTRA automaticky stáhne ověřený běhový engine `llama.cpp` (s akcelerací Vulkan GPU a automatickým přepnutím na CPU u starších notebooků).
+3. Stáhněte si SHA-256 ověřený model **Google Gemma** (GGUF) podle paměti RAM/VRAM vašeho počítače:
 
 ![Nastavení Lokální AI a výběr modelu v SPECTRA](images_cs/11_config_ai.webp)
 
-| Typ počítače (RAM) | Doporučený model | Co umí |
+| Typ počítače (RAM / VRAM) | Doporučený model | Co umí |
 | :--- | :--- | :--- |
-| **Běžný kancelářský notebook (8 GB RAM)** | `qwen2.5:0.5b` nebo `gemma3:1b` | Rychlé textové shrnutí pro zákazníka a základní diagnostika. |
-| **Silnější PC / notebook (16 GB RAM)** | `gemma3:4b` *(Vision)* | **Doporučeno!** Umí navíc „číst z obrázků“ — nahrajete fotku displeje nebo screenshot z J.O.E. a AI sama vyčte reálné počty káv. |
-| **Výkonná pracovní stanice (16–32 GB RAM)** | `qwen2.5:7b` / `llama3.1:8b` | Nejpřesnější analýza složitých závad a technických detailů. |
+| **Starší notebook / 4–8 GB RAM (jen CPU)** | `gemma3:1b` | Nejrychlejší souhrny pro zákazníka a základní diagnostika na slabším CPU. |
+| **Vyvážený 8 GB notebook** | `gemma3:4b` *(Vision)* | Lehký multimodální model — čte snímky obrazovky J.O.E. i fotky displeje/PCB. |
+| **Moderní notebook / dílenské PC (12–16 GB RAM)** | `gemma4:e2b` *(Vision, 128K)* | **Doporučeno!** Nová generace Gemma 4 s 128K kontextem, rychlou diagnostikou a OCR. |
+| **Dedikovaná GPU / 16 GB+ stanice** | `gemma4:e4b` *(Vision, 128K)* | Přesnější čtení fotek, servisní diagnostika a výborná čeština i němčina. |
+| **24–32 GB+ pracovní stanice / GPU** | `gemma4:26b` *(MoE)* / `gemma4:31b` | Maximální přesnost pro složité EEPROM diffy, kalibraci offsetů a analýzu více fotek. |
 
-3. Pro aktivaci klikněte na **`AI: VYP`** v horní liště (přepne se na **`AI: ZAP`**) nebo na **`ZAPNOUT AI`** v Přehledu. Stejným kliknutím ji kdykoliv zase vypnete.
+4. Pro aktivaci klikněte na **`AI: VYP`** v horní liště (přepne se na **`AI: ZAP`**) nebo na **`ZAPNOUT AI`** v Přehledu. Stejným kliknutím ji kdykoliv zase vypnete a okamžitě uvolníte RAM.
+
+### Rychlostní benchmark, ochrana slabších CPU a režim hlubokého uvažování (Reasoning)
+
+V **`NASTAVENÍ` → `Lokální AI a modely`** najdete tři praktické volby pro sladění rychlosti a přesnosti:
+
+- **Rychlostní benchmark (`Run Speed Benchmark`, 5–10 s):** Odešle krátký 32-tokenový test na nainstalovaný model, změří skutečnou rychlost v `tok/s` a automaticky přizpůsobí časové limity (až na 10 minut u pomalejších CPU) i doporučení pro váš počítač.
+- **Upozornění pro pomalejší CPU:** Na slabších noteboocích bez GPU (`< 6 tok/s`) zobrazí horní lišta AI předem upozornění a po překročení 4 minut neblokující informaci, že výpočet stále běží — můžete počkat na dokončení nebo kdykoliv kliknout na **`VYPNOUT AI`**.
+- **Hluboké uvažování / Thinking mode *(Gemma 4, ve výchozím stavu VYP)*:** Zapíná krokové uvažování modelů Gemma 4 (s limitem 1024 tokenů) bez nutnosti restartovat engine. Hodí se pro složitější **kalibraci EEPROM offsetů**, **vysvětlení EEPROM diffu** nebo kombinované závady; na čistě CPU noteboocích jej pro maximální rychlost nechte vypnutý.
+- **Automatické uvolnění paměti a aktualizace:** Na 8 GB noteboocích ponechte zapnuté automatické uvolnění RAM po dokončení úlohy; volitelně můžete povolit i automatické aktualizace ověřených GGUF modelů.
 
 ### Jak opravit špatná počitadla (kalibrace offsetů)
 
@@ -477,7 +489,7 @@ Pomocí tlačítka **`Kopírovat log`** snadno zkopírujete poslední zprávy pr
 | **Čísla nápojů nesedí s displejem stroje nebo s aplikací J.O.E.** | Použijte postup z [kapitoly 7 (Oprava offsetů)](#jak-opravit-špatná-počitadla-kalibrace-offsetů), případně vytvořte **Diagnostický balíček** ([kapitola 6](#3-kompletní-diagnostický-balíček-záloha-paměti-eeprom)) a pošlete hlášení přes **`NAHLÁSIT`**. |
 | **GitHub hlásí chybu `403 Forbidden` nebo neplatný token.** | Vygenerujte nový **Tokens (classic)** přesně podle [kapitoly 8](#krok-1-získejte-osobní-přístupový-klíč-na-githubu) a ujistěte se, že jsou zaškrtnuté oba boxy **`public_repo`** a **`gist`**. |
 | **Program ukazuje, že nejsem přihlášen(a) ke GitHubu.** | Otevřete **`NASTAVENÍ` → `Připojení GitHubu`**, vložte token `ghp_...` a klikněte na **`Připojit`**. Od buildu `20261123.2040` se přihlášení obnovuje automaticky ihned při startu. |
-| **Po zapnutí AI je počítač pomalejší.** | V **`NASTAVENÍ` → `Lokální AI a modely`** přepněte na lehčí model (`qwen2.5:0.5b` nebo `gemma3:1b`) a po dokončení shrnutí AI v horní liště vypněte (`AI: ZAP → AI: VYP`). |
+| **Po zapnutí AI je počítač pomalejší nebo odpověď trvá déle.** | Lokální AI běží přímo na vašem CPU/RAM (přes vestavěný `llama.cpp`). V **`NASTAVENÍ` → `Lokální AI a modely`** spusťte **`Run Speed Benchmark`**, na noteboocích bez GPU nechte vypnutý režim **Deep Reasoning**, pro nejrychlejší textové souhrny zvolte `gemma3:1b` a po dokončení AI v horní liště vypněte (`AI: ZAP → AI: VYP`). |
 | **Písmo je na notebooku moc malé / nevejde se mi lišta.** | Klikněte v pravé horní liště na **`📐 AUTO (100%)`** a vyberte vhodné měřítko (`85 %`, `100 %`, `115 %`, `AUTO`). |
 | **Potřebuji si program jen vyzkoušet bez kávovaru.** | Vyberte **`DEMO / SIMULATION (Jura Impressa XJ5)`** v roletce portů a klikněte na **`⚡ NAČÍST STROJ`**. |
 

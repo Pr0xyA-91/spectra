@@ -49,7 +49,7 @@ export default function HmiHardwareControlPanel({
     };
   }, [isModelDropdownOpen]);
 
-  const activeModelId = ollamaModel || aiStatus?.hardware?.default_selected_model || 'qwen2.5:0.5b';
+  const activeModelId = ollamaModel || aiStatus?.hardware?.default_selected_model || 'gemma3:4b';
   const selectedModelMeta = effectiveModelCatalog.find((m) => m.id === activeModelId) || effectiveModelCatalog[0] || {
     id: activeModelId,
     name: activeModelId,
@@ -136,14 +136,14 @@ export default function HmiHardwareControlPanel({
               {aiStatus.hardware.disk.disk_free_gb} GB Free Disk
             </div>
             <div className="text-[10px] flex items-center justify-between">
-              {aiStatus.ollama.available ? (
-                <span className="text-emerald-400">● AI Engine Online</span>
+              {aiStatus.runtime?.available ? (
+                <span className="text-emerald-400">● llama.cpp Engine Online</span>
               ) : (
-                <span className="text-amber-400">○ AI Engine Offline</span>
+                <span className="text-amber-400">○ llama.cpp Engine Offline</span>
               )}
-              {aiStatus.ollama?.loaded_models && aiStatus.ollama.loaded_models.length > 0 ? (
-                <span className="text-purple-400 font-mono text-[9px] truncate max-w-[110px]" title={aiStatus.ollama.loaded_models.map((m) => m.name || m).join(', ')}>
-                  RAM: {aiStatus.ollama.loaded_models[0].name || aiStatus.ollama.loaded_models[0]}
+              {aiStatus.runtime?.loaded_models && aiStatus.runtime.loaded_models.length > 0 ? (
+                <span className="text-purple-400 font-mono text-[9px] truncate max-w-[110px]" title={aiStatus.runtime.loaded_models.map((m) => m.name || m).join(', ')}>
+                  RAM: {aiStatus.runtime.loaded_models[0].name || aiStatus.runtime.loaded_models[0]}
                 </span>
               ) : (
                 <span className="text-gray-500 font-mono text-[9px]">RAM: Idle (0 loaded)</span>
@@ -191,9 +191,9 @@ export default function HmiHardwareControlPanel({
                 ✅ COMPATIBLE
               </span>
             )}
-            {selectedModelMeta.compatibility === 'HEAVY_FOR_CPU' && (
+            {selectedModelMeta.compatibility === 'TIGHT_RAM' && (
               <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-amber-950 text-amber-300 border border-amber-700">
-                ⚠️ HEAVY ON CPU
+                ⚠️ TIGHT RAM
               </span>
             )}
             {selectedModelMeta.compatibility === 'INSUFFICIENT_RAM' && (
@@ -201,11 +201,11 @@ export default function HmiHardwareControlPanel({
                 ❌ INSUFFICIENT RAM
               </span>
             )}
-            {!selectedModelMeta.is_installed && !(aiStatus?.ollama?.models || []).includes(activeModelId) && !aiStatus?.download?.active && (
+            {!selectedModelMeta.is_installed && !(aiStatus?.runtime?.models || []).includes(activeModelId) && !aiStatus?.download?.active && (
               <button
                 type="button"
                 disabled={isOperatingOllama}
-                onClick={() => onControlOllama('pull_async', activeModelId)}
+                onClick={() => onControlOllama('pull', activeModelId)}
                 className="flex items-center space-x-1 px-2 py-0.5 text-[10px] font-bold rounded bg-[#FCEE09] hover:bg-yellow-300 text-black disabled:opacity-40 cursor-pointer"
                 title={`Download ${activeModelId} now`}
               >
@@ -228,7 +228,7 @@ export default function HmiHardwareControlPanel({
                     type="text"
                     value={modelSearchQuery}
                     onChange={(e) => setModelSearchQuery(e.target.value)}
-                    placeholder="Filter models (e.g. qwen, 7b, llama)..."
+                    placeholder="Filter models (e.g. gemma3, 4b, 12b, 27b)..."
                     className="w-full bg-black/80 border border-zinc-700 rounded px-2.5 py-1 text-xs text-gray-200 placeholder-zinc-500 focus:outline-none focus:border-cyan-500 font-mono"
                     autoFocus
                   />
@@ -252,7 +252,7 @@ export default function HmiHardwareControlPanel({
                             setOllamaModel(m.id);
                             if (onGlobalModelChange) onGlobalModelChange(m.id);
                             try {
-                              localStorage.setItem('spectra_ollama_model', m.id);
+                              localStorage.setItem('spectra_ai_model', m.id);
                             } catch {}
                             setIsModelDropdownOpen(false);
                           }}
@@ -285,8 +285,8 @@ export default function HmiHardwareControlPanel({
                             {m.compatibility === 'RECOMMENDED' && (
                               <span className="text-[9px] font-bold text-emerald-400">OPTIMAL</span>
                             )}
-                            {m.compatibility === 'HEAVY_FOR_CPU' && (
-                              <span className="text-[9px] font-bold text-amber-400">HEAVY</span>
+                            {m.compatibility === 'TIGHT_RAM' && (
+                              <span className="text-[9px] font-bold text-amber-400">TIGHT RAM</span>
                             )}
                           </div>
                         </button>
@@ -317,7 +317,7 @@ export default function HmiHardwareControlPanel({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => onControlOllama('start')}
-              disabled={isOperatingOllama || aiStatus?.ollama?.available}
+              disabled={isOperatingOllama || aiStatus?.runtime?.available}
               className="flex items-center space-x-1 px-2.5 py-1 text-xs font-bold rounded bg-emerald-900/60 hover:bg-emerald-800 text-emerald-200 border border-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
             >
               <Play className="w-3 h-3 text-emerald-400" />
@@ -326,7 +326,7 @@ export default function HmiHardwareControlPanel({
 
             <button
               onClick={() => onControlOllama('unload')}
-              disabled={isOperatingOllama || !aiStatus?.ollama?.available}
+              disabled={isOperatingOllama || !aiStatus?.runtime?.available}
               className="flex items-center space-x-1 px-2.5 py-1 text-xs font-bold rounded bg-amber-900/60 hover:bg-amber-800 text-amber-200 border border-amber-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
             >
               <Trash2 className="w-3 h-3 text-amber-400" />
@@ -335,7 +335,7 @@ export default function HmiHardwareControlPanel({
 
             <button
               onClick={() => onControlOllama('stop')}
-              disabled={isOperatingOllama || !aiStatus?.ollama?.available}
+              disabled={isOperatingOllama || !aiStatus?.runtime?.available}
               className="flex items-center space-x-1 px-2.5 py-1 text-xs font-bold rounded bg-red-950/60 hover:bg-red-900 text-red-200 border border-red-800 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
             >
               <Square className="w-3 h-3 text-red-400" />
@@ -428,7 +428,7 @@ export default function HmiHardwareControlPanel({
               <div className="flex items-center space-x-2">
                 {pullProgress.active && (
                   <button
-                    onClick={() => onControlOllama('cancel_pull')}
+                    onClick={() => onControlOllama('cancel')}
                     className="px-2 py-0.5 rounded bg-rose-950/60 hover:bg-rose-900 border border-rose-700 text-rose-300 font-bold text-[10px] flex items-center space-x-1"
                   >
                     <Square className="w-2.5 h-2.5 fill-current" />

@@ -42,6 +42,7 @@ function WorkspaceHeader({
   activeTab,
   onOpenFirmwareInspector,
   aiEnabled,
+  aiTransition,
   aiModel,
   aiTask,
   onToggleAi,
@@ -59,7 +60,7 @@ function WorkspaceHeader({
     (offsetDbCheck?.added_machines?.length || 0) + (offsetDbCheck?.updated_machines?.length || 0);
 
   return (
-    <header className={`sticky top-0 z-50 px-4 py-2 flex flex-wrap items-center justify-between border-b ${theme.border} ${theme.headerBg} backdrop-blur-md gap-3`}>
+    <header className={`px-4 py-2 flex flex-wrap items-center justify-between border-b ${theme.border} ${theme.headerBg} backdrop-blur-md gap-3`}>
       {/* Left: Professional Brand Header + Live SPECTRA Activity Status */}
       <div className="flex items-center space-x-2.5">
         <div className="flex items-center space-x-2">
@@ -243,18 +244,43 @@ function WorkspaceHeader({
         {/* Global Local AI Power Switch (Default: OFF) */}
         <button
           onClick={() => onToggleAi(!aiEnabled)}
-          className={`flex items-center space-x-1.5 px-2.5 py-1 font-mono font-bold rounded text-[11px] transition-all cursor-pointer border ${
-            aiTask?.active
-              ? 'bg-purple-900/80 border-purple-400 text-purple-100 animate-pulse shadow-[0_0_10px_rgba(168,85,247,0.5)]'
+          disabled={aiTransition === 'stopping'}
+          className={`flex items-center space-x-1.5 px-2.5 py-1 font-mono font-bold rounded text-[11px] transition-all border ${
+            aiTransition === 'starting'
+              ? 'ai-starting-breathe text-purple-100 cursor-pointer'
+              : aiTransition === 'stopping'
+              ? 'bg-rose-950/70 border-rose-500/70 text-rose-200 animate-pulse cursor-wait'
+              : aiTask?.active
+              ? 'bg-purple-900/80 border-purple-400 text-purple-100 animate-pulse cursor-pointer'
               : aiEnabled
-              ? 'bg-purple-950/70 hover:bg-purple-900/80 border-purple-500/70 text-purple-200'
-              : 'bg-black/40 hover:bg-zinc-900 border-zinc-700 text-zinc-400'
+              ? 'bg-purple-950/70 hover:bg-purple-900/80 border-purple-500/70 text-purple-200 cursor-pointer'
+              : 'bg-black/40 hover:bg-zinc-900 border-zinc-700 text-zinc-400 cursor-pointer'
           }`}
-          title={aiEnabled ? t('aiTitleOn', { model: aiModel || 'auto' }) : t('aiTitleOff')}
+          title={
+            aiTransition === 'starting'
+              ? t('aiStatusStarting')
+              : aiEnabled
+              ? t('aiTitleOn', { model: aiModel || 'auto' })
+              : t('aiTitleOff')
+          }
         >
-          <Power className={`w-3.5 h-3.5 ${aiEnabled ? 'text-emerald-400' : 'text-zinc-500'}`} />
+          <Power
+            className={`w-3.5 h-3.5 ${
+              aiTransition === 'starting'
+                ? 'text-[#00F0FF] animate-pulse'
+                : aiTransition === 'stopping'
+                ? 'text-rose-400'
+                : aiEnabled
+                ? 'text-emerald-400'
+                : 'text-zinc-500'
+            }`}
+          />
           <span>
-            {aiTask?.active
+            {aiTransition === 'starting'
+              ? t('aiStatusStarting')
+              : aiTransition === 'stopping'
+              ? t('aiStatusStopping')
+              : aiTask?.active
               ? `AI: ${Math.round(aiTask.percent || 0)}%`
               : aiEnabled
               ? t('aiStatusOn', { model: aiModel ? ` (${aiModel})` : '' })

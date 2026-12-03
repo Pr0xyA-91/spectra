@@ -336,23 +336,26 @@ def get_debug_diagnostics() -> Dict[str, Any]:
             "managed_by_spectra": False,
             "pid": None,
             "loaded_models": [],
-            "endpoint": "http://127.0.0.1:11434",
+            "endpoint": "http://127.0.0.1:11435",
+            "backend": "llama.cpp",
         }
         try:
             import hmi_inspector
             raw_ai = hmi_inspector.KalermHmiInspector.get_ai_system_status()
-            ollama_info = raw_ai.get("ollama") if isinstance(raw_ai.get("ollama"), dict) else {}
-            ai_status["running"] = bool(ollama_info.get("available"))
-            ai_status["managed_by_spectra"] = bool(raw_ai.get("is_managed_process"))
-            proc_obj = getattr(hmi_inspector.KalermHmiInspector, "_ollama_process", None)
-            ai_status["pid"] = proc_obj.pid if (proc_obj is not None and proc_obj.poll() is None) else None
-            loaded_models = list(ollama_info.get("loaded_models") or [])
+            rt_info = raw_ai.get("runtime") if isinstance(raw_ai.get("runtime"), dict) else {}
+            ai_status["running"] = bool(rt_info.get("available"))
+            proc_obj = getattr(hmi_inspector.KalermHmiInspector, "_llama_process", None)
+            proc_alive = proc_obj is not None and proc_obj.poll() is None
+            ai_status["managed_by_spectra"] = bool(proc_alive)
+            ai_status["pid"] = proc_obj.pid if proc_alive else None
+            loaded_models = list(rt_info.get("loaded_models") or [])
             installed_models = [
                 m.get("name") if isinstance(m, dict) else str(m)
-                for m in (ollama_info.get("models") or [])
+                for m in (rt_info.get("models") or [])
             ]
             ai_status["loaded_models"] = loaded_models
             ai_status["installed_models"] = installed_models
+            ai_status["engine_tag"] = raw_ai.get("engine_tag")
             if loaded_models:
                 ai_status["active_model"] = loaded_models[0]
         except Exception:
@@ -386,7 +389,7 @@ def get_debug_diagnostics() -> Dict[str, Any]:
             child_processes.append({
                 "pid": ai_status["pid"],
                 "state": "RUNNING",
-                "cmdline": "ollama serve"
+                "cmdline": "llama-server --host 127.0.0.1 --port 11435"
             })
 
         with _DIAG_CACHE_LOCK:
@@ -423,7 +426,7 @@ def get_debug_diagnostics() -> Dict[str, Any]:
         "offset_db": offset_db_info,
         "threads": threads_list,
         "serial": serial_status,
-        "ollama": ai_status,
+        "ai_runtime": ai_status,
         "children": child_processes,
         "http_daemon": {
             "status": "RUNNING",

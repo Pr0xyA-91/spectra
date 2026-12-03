@@ -169,7 +169,7 @@ def shutdown_spectra_cleanly(httpd=None):
     """
     Unified shutdown helper:
     1. Closes any active serial hardware session.
-    2. Stops/unloads any SPECTRA-managed local Ollama process.
+    2. Stops any SPECTRA-managed local llama-server process.
     3. Shuts down the in-process HTTP server.
     """
     try:
@@ -180,7 +180,7 @@ def shutdown_spectra_cleanly(httpd=None):
 
     try:
         import hmi_inspector
-        hmi_inspector.KalermHmiInspector.control_local_ollama("stop")
+        hmi_inspector.KalermHmiInspector.control_local_ai("stop")
     except Exception:
         pass
 
