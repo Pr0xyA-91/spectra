@@ -48,6 +48,31 @@ class SerialPortLockedError(IOError):
     """Raised when a serial port is already locked exclusively by another SPECTRA process."""
 
 
+# Upper bound for a single pyserial write (seconds). Jura traffic writes at most a few
+# hundred bytes per call at 9600 baud (< 0.3 s), so this only trips on stalled ports.
+SERIAL_WRITE_TIMEOUT = 2.0
+
+# Windows port descriptions that are never a coffee-machine adapter and whose writes can
+# block indefinitely; listed after real USB adapters so UIs don't auto-select them first.
+_UNLIKELY_PORT_MARKERS = (
+    "BLUETOOTH",
+    "ACTIVE MANAGEMENT TECHNOLOGY",
+    " SOL ",
+    "(SOL",
+    "MODEM",
+)
+
+
+def _windows_port_rank(label: str) -> int:
+    """0 = likely USB adapter, 1 = other, 2 = known unlikely (Bluetooth, AMT SOL, modem)."""
+    up = f" {label.upper()} "
+    if any(m in up for m in _UNLIKELY_PORT_MARKERS):
+        return 2
+    if any(m in up for m in ("USB", "FTDI", "CH340", "CH341", "CP210", "PL2303", "UART")):
+        return 0
+    return 1
+
+
 def list_serial_ports() -> List[str]:
     """Discover available physical and virtual serial ports on Linux and Windows."""
     ports = []
@@ -103,6 +128,10 @@ def list_serial_ports() -> List[str]:
                         ports.append(r_port)
             except Exception:
                 pass
+
+    if sys.platform.startswith("win"):
+        # Stable sort: USB adapters first, Bluetooth / AMT SOL / modems last.
+        ports.sort(key=_windows_port_rank)
 
     # Always provide Demo / Simulation option
     ports.append("DEMO / SIMULATION (Jura Impressa XJ5)")
@@ -559,6 +588,11 @@ class JuraSerialConnection:
                     "parity": serial.PARITY_NONE,
                     "stopbits": serial.STOPBITS_ONE,
                     "timeout": self.timeout,
+                    # Without a write timeout, pyserial on Windows waits forever for a
+                    # write to complete. Ports with nothing behind them (e.g. "Standard
+                    # Serial over Bluetooth link") never complete, which froze every
+                    # request queued behind the web session lock.
+                    "write_timeout": SERIAL_WRITE_TIMEOUT,
                 }
                 try:
                     import inspect
@@ -1009,6 +1043,8 @@ class JuraSerialConnection:
 
     def _query_raw_ascii(self, cmd_clean: str, timeout: float = 1.0) -> Optional[str]:
         """Send plain unencoded ASCII command terminated with CRLF and strip local echo."""
+        if not self.is_open:
+            return None
         self.drain_rx()
         tx_data = (cmd_clean + "\r\n").encode("ascii")
         self.write(tx_data)
@@ -1068,6 +1104,9 @@ class JuraSerialConnection:
 
         if carrier is None:
             carrier = getattr(self, "wire_carrier", None)
+        if not self.is_open:
+            # A previous attempt closed the port (e.g. write timeout on a stalled port).
+            return None
         self.drain_rx()
         tx_ascii = (cmd_clean + "\r\n").encode("ascii")
         wire_tx = jp.encode_wire(tx_ascii, carrier)
