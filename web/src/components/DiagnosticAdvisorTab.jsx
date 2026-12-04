@@ -258,15 +258,62 @@ function DiagnosticAdvisorTab({
         setRefImagesB64(valid);
       });
     } else {
+      const lowerName = String(first.name || '').toLowerCase();
+      if (/\.(pdf|zip|gz|tar|rar|7z|xlsx?|docx?|odt|ods|bin|exe|dll|so|elf|hex)$/i.test(lowerName)) {
+        setRefIsImage(false);
+        setRefFileName('');
+        setRefCsvText('');
+        setRefImageB64('');
+        setRefImagesB64([]);
+        setCalNotice({ msg: t('msgSourceFileUnreadable'), error: true, url: '' });
+        e.target.value = '';
+        return;
+      }
       setRefIsImage(false);
       setRefFileName(first.name);
       setRefImageB64('');
       setRefImagesB64([]);
       const reader = new FileReader();
       reader.onload = (evt) => {
-        setRefCsvText(String(evt.target?.result || ''));
+        const buf = evt.target?.result;
+        let decoded = '';
+        if (buf instanceof ArrayBuffer) {
+          const bytes = new Uint8Array(buf);
+          if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+            decoded = new TextDecoder('utf-16le').decode(bytes.subarray(2));
+          } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+            decoded = new TextDecoder('utf-16be').decode(bytes.subarray(2));
+          } else {
+            decoded = new TextDecoder('utf-8').decode(bytes);
+          }
+        } else {
+          decoded = String(buf || '');
+        }
+        const stripped = decoded.replace(/^\ufeff/, '').trim();
+        const sample = decoded.slice(0, 4096);
+        let badCount = 0;
+        for (let idx = 0; idx < sample.length; idx += 1) {
+          const code = sample.charCodeAt(idx);
+          if (code === 0xfffd || (code < 32 && code !== 9 && code !== 10 && code !== 13)) {
+            badCount += 1;
+          }
+        }
+        const isBinaryHead = /^(\%PDF-|PK\x03\x04|\x89PNG|GIF8[79]a|Rar!)/.test(stripped.slice(0, 16));
+        if (!stripped || isBinaryHead || (sample.length > 0 && badCount / sample.length > 0.15)) {
+          setRefCsvText('');
+          setRefFileName('');
+          setCalNotice({ msg: t('msgSourceFileUnreadable'), error: true, url: '' });
+          return;
+        }
+        setCalNotice({ msg: '', error: false, url: '' });
+        setRefCsvText(decoded);
       };
-      reader.readAsText(first);
+      reader.onerror = () => {
+        setRefCsvText('');
+        setRefFileName('');
+        setCalNotice({ msg: t('msgSourceFileUnreadable'), error: true, url: '' });
+      };
+      reader.readAsArrayBuffer(first);
     }
   };
 
@@ -955,6 +1002,14 @@ function DiagnosticAdvisorTab({
                           article: manualArticleNumber || calResult.override.article_number || '—',
                           serial: manualSerialNumber || calResult.override.serial_number || '—',
                         })}
+                      </div>
+                    )}
+
+                    {Array.isArray(calResult.warnings) && calResult.warnings.length > 0 && (
+                      <div className="text-[10px] text-amber-200 bg-amber-950/50 border border-amber-700/70 rounded px-2 py-1.5 space-y-1">
+                        {calResult.warnings.map((w, idx) => (
+                          <div key={`cw-${idx}`}>⚠ {w}</div>
+                        ))}
                       </div>
                     )}
 

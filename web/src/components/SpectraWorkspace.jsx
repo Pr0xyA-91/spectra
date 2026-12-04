@@ -22,13 +22,14 @@ import {
 } from './workspace/TelemetryTabsView';
 
 export { THEMES };
-export const FALLBACK_BUILD = '20261203.1755';
+export const FALLBACK_BUILD = '20261204.1740';
 
 const SensorsTabView = React.lazy(() => import('./workspace/SensorsTabView'));
 const MemMapperTab = React.lazy(() => import('./MemMapperTab'));
 const HmiInspectorTab = React.lazy(() => import('./HmiInspectorTab'));
 const ExportCaptureModal = React.lazy(() => import('./workspace/ExportCaptureModal'));
 const NoAiModelPromptModal = React.lazy(() => import('./workspace/NoAiModelPromptModal'));
+const AiSlowLimitModal = React.lazy(() => import('./workspace/AiSlowLimitModal'));
 const ConfigModal = React.lazy(() => import('./ConfigModal'));
 const InteractiveGuideModal = React.lazy(() => import('./InteractiveGuideModal'));
 const UserGuideModal = React.lazy(() => import('./UserGuideModal'));
@@ -90,6 +91,7 @@ export default function SpectraWorkspace({
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [showUserGuideModal, setShowUserGuideModal] = useState(false);
   const [startupGuideCheckbox, setStartupGuideCheckbox] = useState(false);
+  const [dismissedSlowLimitKey, setDismissedSlowLimitKey] = useState('');
 
   useEffect(() => {
     const timer = setTimeout(() => setBootReady(true), 150);
@@ -990,6 +992,32 @@ export default function SpectraWorkspace({
               onClose={handleCloseNoModelPrompt}
               onOpenConfig={handleOpenAiConfigSection}
               onStartPull={handleStartPullFromNoModelPrompt}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {/* ZONE 5b-iii: SLOW HARDWARE TIME-LIMIT EXCEEDED POPUP MODAL */}
+      {Boolean(
+        aiTask?.active &&
+        aiTask?.time_limit_exceeded &&
+        dismissedSlowLimitKey !== `${aiTask.task_id || 'ai'}:${aiTask.started_at || 0}`
+      ) && (
+        <ErrorBoundary
+          variant="panel"
+          onReset={() => setDismissedSlowLimitKey(`${aiTask.task_id || 'ai'}:${aiTask.started_at || 0}`)}
+        >
+          <Suspense fallback={null}>
+            <AiSlowLimitModal
+              show={true}
+              theme={theme}
+              t={t}
+              aiTask={aiTask}
+              onContinue={() => setDismissedSlowLimitKey(`${aiTask.task_id || 'ai'}:${aiTask.started_at || 0}`)}
+              onTerminate={() => {
+                setDismissedSlowLimitKey(`${aiTask.task_id || 'ai'}:${aiTask.started_at || 0}`);
+                handleToggleAi(false);
+              }}
             />
           </Suspense>
         </ErrorBoundary>

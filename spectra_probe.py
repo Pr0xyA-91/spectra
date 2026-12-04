@@ -90,8 +90,273 @@ def _coerce_int(val_str: Any) -> Any:
     return val_str
 
 
+def _clean_uploaded_text(raw_text: str) -> str:
+    """Normalize BOMs and recover ASCII/Latin text if UTF-16LE bytes were decoded as UTF-8/Latin1."""
+    if not raw_text:
+        return ""
+    s = raw_text
+    if "\x00" in s:
+        s = s.lstrip("\ufeff\ufffd").replace("\x00", "")
+    return s.lstrip("\ufeff")
+
+
+_UNSUPPORTED_BINARY_EXTS = (
+    ".pdf", ".zip", ".gz", ".tar", ".rar", ".7z",
+    ".xlsx", ".xls", ".docx", ".doc", ".odt", ".ods",
+    ".bin", ".exe", ".dll", ".so", ".elf", ".hex",
+)
+
+
+def validate_calibration_source_text(raw_text: str, file_name: str = "") -> Tuple[bool, str]:
+    """
+    Pre-flight readability check for uploaded calibration text/CSV files.
+    Rejects unsupported binary formats, corrupted encodings, or empty files before LLM invocation.
+    """
+    fname = str(file_name or "").strip()
+    lower = fname.lower()
+    for ext in _UNSUPPORTED_BINARY_EXTS:
+        if lower.endswith(ext):
+            return (
+                False,
+                f"Source file cannot be read: unsupported binary/document format ({ext}). "
+                "Upload a J.O.E. CSV (.csv), legacy Jura Statistics export (.txt), or a screenshot image.",
+            )
+
+    if not raw_text or not str(raw_text).strip():
+        return (False, "Source file cannot be read: the uploaded file is empty.")
+
+    cleaned = _clean_uploaded_text(str(raw_text))
+    stripped = cleaned.strip()
+    if not stripped:
+        return (False, "Source file cannot be read: the uploaded file contains no readable text.")
+
+    head = stripped[:32]
+    if head.startswith(("%PDF-", "PK\x03\x04", "\x89PNG", "GIF89a", "GIF87a", "Rar!")):
+        return (
+            False,
+            "Source file cannot be read: binary file content detected. "
+            "Upload a plain-text J.O.E. CSV (.csv), legacy Jura Statistics export (.txt), or a screenshot image.",
+        )
+
+    sample = cleaned[:4096]
+    bad_chars = sum(
+        1 for ch in sample
+        if ch == "\ufffd" or (ord(ch) < 32 and ch not in ("\r", "\n", "\t"))
+    )
+    if sample and (bad_chars / len(sample)) > 0.15:
+        return (
+            False,
+            "Source file cannot be read: corrupted or binary character encoding detected. "
+            "Re-export as UTF-8/UTF-16 text (.txt or .csv) or upload a screenshot.",
+        )
+
+    return (True, "")
+
+
+def _is_legacy_jura_stats_txt(lines: List[str]) -> bool:
+    """Detect official legacy Jura Statistics software `.txt` exports (value-first columnar layout)."""
+    section_hits = 0
+    section_headers = (
+        "production data",
+        "customer settings",
+        "service information",
+        "coffee preparations",
+        "water/steam preparations",
+        "descalings",
+        "cleanings",
+        "operational data",
+        "filter internal/external",
+        "produktionsdaten",
+        "kundeneinstellungen",
+        "kaffeebezüge",
+        "entkalkungen",
+        "reinigungen",
+    )
+    for raw_line in lines[:180]:
+        norm = re.sub(r"\s+", " ", raw_line.strip().lower()).rstrip(":")
+        if not norm:
+            continue
+        if "statistics software" in norm or "list of statistics" in norm or "actual read from appliance" in norm:
+            return True
+        if norm in section_headers:
+            section_hits += 1
+            if section_hits >= 2:
+                return True
+    return False
+
+
+def _parse_legacy_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
+    """Deterministically parse legacy Jura Statistics software `.txt` exports."""
+    result: Dict[str, Any] = {
+        "model_name": "",
+        "article_number": "",
+        "serial_number": "",
+        "market_region": "",
+        "cockpit": {},
+        "maintenance": {},
+        "products": {},
+        "total_products": None,
+        "format": "legacy_jura_stats_txt",
+        "raw_lines": [],
+    }
+
+    current_section = ""
+    legacy_app_num: Optional[int] = None
+    legacy_prod_date: Optional[Tuple[int, int, int]] = None
+    skip_sub_tokens = (
+        "since last",
+        "until previous",
+        "after descaling",
+        "after filter",
+        "since cleaning",
+        "agent used",
+        "water incl.",
+        "cups since",
+        "(dl)",
+        "(ml)",
+        "(min)",
+        "(sec)",
+        "(h)",
+    )
+    region_codes = {"CH", "EU", "US", "NA", "UK", "AU", "JP", "CN", "CA", "DE", "AT", "FR", "IT", "ES", "NL"}
+
+    for raw_line in lines:
+        line = raw_line.strip()
+        result["raw_lines"].append(line)
+        if not line:
+            continue
+
+        norm_hdr = re.sub(r"\s+", " ", line.lower()).rstrip(":")
+        if norm_hdr in ("production data", "produktionsdaten"):
+            current_section = "production"
+            continue
+        if norm_hdr in ("customer settings", "kundeneinstellungen"):
+            current_section = "customer_settings"
+            continue
+        if norm_hdr in ("service information", "serviceinformation"):
+            current_section = "service_info"
+            continue
+        if norm_hdr in ("coffee preparations", "kaffeebezüge"):
+            current_section = "coffee"
+            continue
+        if norm_hdr in ("water/steam preparations", "wasser/dampfbezüge"):
+            current_section = "water_steam"
+            continue
+        if norm_hdr in ("descalings", "entkalkungen"):
+            current_section = "descalings"
+            continue
+        if norm_hdr in ("cleanings", "reinigungen"):
+            current_section = "cleanings"
+            continue
+        if norm_hdr in ("operational data", "betriebsdaten"):
+            current_section = "operational"
+            continue
+        if norm_hdr.startswith("filter"):
+            current_section = "filter"
+            continue
+
+        if current_section in ("customer_settings", "service_info"):
+            continue
+
+        if current_section == "production":
+            # Example: "15008 IMPRESSA F505 Fust Aroma+ Platin CH 230V/50Hz"
+            art_m = re.match(r"^(\d{5})\s+(.+)$", line)
+            if art_m and not result["article_number"]:
+                result["article_number"] = art_m.group(1).strip()
+                desc = art_m.group(2).strip()
+                if re.search(r"\b120\s*v\b", desc, re.IGNORECASE):
+                    result["market_region"] = "US"
+                desc_no_v = re.sub(r"\s+\d{2,3}\s*V(?:\s*/\s*\d{2}\s*Hz)?\s*$", "", desc, flags=re.IGNORECASE).strip()
+                tokens = desc_no_v.split()
+                if tokens and tokens[-1].upper() in region_codes:
+                    if not result["market_region"]:
+                        result["market_region"] = tokens[-1].upper()
+                    desc_no_v = " ".join(tokens[:-1]).strip()
+                result["model_name"] = desc_no_v or desc
+                continue
+
+            date_m = re.match(r"^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\s+(.+?):?\s*$", line)
+            if date_m:
+                lbl_low = date_m.group(4).strip().lower()
+                if lbl_low in ("date of production", "production date", "produktionsdatum"):
+                    d_i, m_i, y_i = int(date_m.group(1)), int(date_m.group(2)), int(date_m.group(3))
+                    if 1 <= d_i <= 31 and 1 <= m_i <= 12 and 1990 <= y_i <= 2100:
+                        legacy_prod_date = (y_i, m_i, d_i)
+                continue
+
+            val_m = re.match(r"^(\d+)\s+(.+?):?\s*$", line)
+            if val_m:
+                lbl_low = val_m.group(2).strip().lower()
+                val_txt = val_m.group(1).strip()
+                if lbl_low in ("appliance number", "machine number", "gerätenummer"):
+                    try:
+                        legacy_app_num = int(val_txt)
+                    except ValueError:
+                        pass
+                elif lbl_low in ("serial number", "serial no", "seriennummer") and not result["serial_number"]:
+                    # Legacy Jura Statistics prints the 16-bit internal serial word (e.g. 351) here;
+                    # only treat it as a full factory serial if it is already >= 8 digits.
+                    if len(val_txt) >= 8:
+                        result["serial_number"] = val_txt
+            continue
+
+        # Value-first counter lines: "    1750     Product 1 Cup Espresso:"
+        cnt_m = re.match(r"^(\d[\d,.\s]*)\s+([A-Za-z\u00C0-\u024F].+?):?\s*$", line)
+        if not cnt_m:
+            continue
+        val = _coerce_int(cnt_m.group(1))
+        if not isinstance(val, int) or val < 0:
+            continue
+        label = cnt_m.group(2).strip().rstrip(":").strip()
+        low_lbl = label.lower()
+
+        if low_lbl.startswith(("customer ", "kunde ")):
+            continue
+        if any(tok in low_lbl for tok in skip_sub_tokens):
+            continue
+
+        if current_section == "coffee":
+            if low_lbl.startswith("total coffee preparations") or low_lbl == "total preparations":
+                result["total_products"] = val
+            elif low_lbl.startswith("product "):
+                clean_name = re.sub(r"^product\s+", "", label, flags=re.IGNORECASE).strip()
+                if clean_name:
+                    result["products"][clean_name] = val
+        elif current_section == "water_steam":
+            if "hot-water preparations" in low_lbl or "hot water preparations" in low_lbl:
+                result["products"]["Hot Water"] = val
+            elif low_lbl.startswith("total preparations ") or low_lbl.startswith("total "):
+                clean_name = re.sub(r"^total\s+(?:preparations\s+)?", "", label, flags=re.IGNORECASE).strip()
+                if clean_name:
+                    result["products"][clean_name] = val
+        elif current_section == "descalings":
+            if low_lbl in ("total descalings", "total decalcifications", "descalings", "entkalkungen"):
+                result["maintenance"]["Descalings"] = val
+        elif current_section == "cleanings":
+            if low_lbl in ("total cleanings", "cleanings", "reinigungen"):
+                result["maintenance"]["Cleanings"] = val
+        elif current_section == "operational":
+            if low_lbl in ("total rinses", "rinses", "spülungen"):
+                result["maintenance"]["Rinses"] = val
+        elif current_section == "filter":
+            if low_lbl in ("total filter changes", "filter changes", "filterwechsel"):
+                result["maintenance"]["Filter"] = val
+
+    if not result["serial_number"] and legacy_prod_date and legacy_app_num and legacy_app_num > 0:
+        y_i, m_i, d_i = legacy_prod_date
+        result["serial_number"] = f"{y_i:04d}{m_i:02d}{d_i:02d}{legacy_app_num:06d}"
+
+    return result
+
+
 def parse_joe_csv_lines(lines: List[str]) -> Dict[str, Any]:
-    """Parse lines of an official J.O.E. app CSV export or freeform diagnostic `.txt` file."""
+    """Parse lines of an official J.O.E. app CSV export or legacy/freeform diagnostic `.txt` file."""
+    cleaned_lines = [_clean_uploaded_text(ln) for ln in (lines or [])]
+    if _is_legacy_jura_stats_txt(cleaned_lines):
+        legacy = _parse_legacy_jura_stats_txt(cleaned_lines)
+        if legacy["products"] or legacy["maintenance"] or legacy["model_name"]:
+            return legacy
+
     result = {
         "model_name": "",
         "article_number": "",
@@ -116,7 +381,7 @@ def parse_joe_csv_lines(lines: List[str]) -> Dict[str, Any]:
     )
 
     current_section = None
-    for raw_line in lines:
+    for raw_line in cleaned_lines:
         line = raw_line.strip()
         result["raw_lines"].append(line)
         if not line:
@@ -214,18 +479,28 @@ def parse_joe_csv_lines(lines: List[str]) -> Dict[str, Any]:
 
 
 def parse_joe_csv_text(csv_text: str) -> Dict[str, Any]:
-    """Parse J.O.E. CSV from raw string content."""
+    """Parse J.O.E. CSV or legacy Jura Statistics `.txt` from raw string content."""
     if not csv_text:
         return {}
-    return parse_joe_csv_lines(csv_text.splitlines())
+    return parse_joe_csv_lines(_clean_uploaded_text(csv_text).splitlines())
 
 
 def parse_joe_csv(filepath: str) -> Dict[str, Any]:
-    """Parse an official J.O.E. app CSV export file from disk."""
+    """Parse an official J.O.E. app CSV or legacy Jura Statistics `.txt` export file from disk."""
     if not filepath or not os.path.isfile(filepath):
         return {}
 
-    encodings = ["utf-8", "latin1", "cp1252", "iso-8859-1"]
+    try:
+        with open(filepath, "rb") as bf:
+            raw_bytes = bf.read()
+        if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return parse_joe_csv_text(raw_bytes.decode("utf-16", errors="replace"))
+        if b"\x00" in raw_bytes[:128]:
+            return parse_joe_csv_text(raw_bytes.decode("utf-16-le", errors="replace"))
+    except IOError:
+        return {}
+
+    encodings = ["utf-8-sig", "utf-8", "cp1252", "latin1", "iso-8859-1"]
     lines = []
 
     for enc in encodings:

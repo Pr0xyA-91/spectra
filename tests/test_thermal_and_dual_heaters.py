@@ -4,9 +4,11 @@ Unit and integration tests for temperature decoding, operational thermal evaluat
 and dual-heater thermoblock accommodation in SPECTRA (Jura Module).
 """
 
+import os
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 import stats_collector as sc
 import serial_io
@@ -616,17 +618,18 @@ class TestJuraThermalAndDualHeaters(unittest.TestCase):
             import gui
         except (ImportError, Exception):
             return  # Skip GUI check on Windows or environments without PyGObject
-        self.assertTrue(gui.is_dev_branch())
-        app = gui.JuraDiagApp()
-        self.assertTrue(hasattr(app, "card_dev_calib"))
-        self.assertEqual(app.scale_bean_threshold.get_value(), 115.0)
+        with patch.dict(os.environ, {"SPECTRA_DEV": "1"}):
+            self.assertTrue(gui.is_dev_branch())
+            app = gui.JuraDiagApp()
+            self.assertTrue(hasattr(app, "card_dev_calib"))
+            self.assertEqual(app.scale_bean_threshold.get_value(), 115.0)
 
-        # Changing slider updates calibration
-        app.scale_bean_threshold.set_value(130.0)
-        self.assertEqual(sc.get_optical_bean_threshold(), 130)
-        app._on_reset_bean_calibration_clicked(None)
-        self.assertEqual(sc.get_optical_bean_threshold(), 115)
-        app.destroy()
+            # Changing slider updates calibration
+            app.scale_bean_threshold.set_value(130.0)
+            self.assertEqual(sc.get_optical_bean_threshold(), 130)
+            app._on_reset_bean_calibration_clicked(None)
+            self.assertEqual(sc.get_optical_bean_threshold(), 115)
+            app.destroy()
 
     def test_z5_two_digit_addressing_and_ean_decoding(self):
         """Test Top-Tronic 8-bit EEPROM 2-digit addressing, Z5 Gen II identification, and full EAN generation."""

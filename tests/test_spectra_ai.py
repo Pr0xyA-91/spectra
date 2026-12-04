@@ -1345,6 +1345,285 @@ class TestLlamaCpuFallback(unittest.TestCase):
                 spectra_ai._benchmarks.clear()
                 spectra_ai._benchmarks.update(orig_benches)
 
+    def test_query_llama_json_soft_time_limit_continues_without_hard_abort(self):
+        """Exceeding soft limit flags time_limit_exceeded for the UI modal without aborting inference."""
+        import time as _time
+
+        class _SlowStreamResp:
+            status = 200
+
+            def __init__(self):
+                self._lines = [
+                    b'data: {"choices":[{"delta":{"content":"{\\"status\\":"}}]}\n',
+                    b'data: {"choices":[{"delta":{"content":"\\"ok\\"}"}}]}\n',
+                    b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
+                ]
+                self._idx = 0
+
+            def readline(self, _n=-1):
+                if self._idx == 0:
+                    _time.sleep(0.12)
+                if self._idx < len(self._lines):
+                    out = self._lines[self._idx]
+                    self._idx += 1
+                    return out
+                return b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        seen_urlopen_timeout = {}
+
+        def _fake_urlopen(req, timeout=None):
+            seen_urlopen_timeout["timeout"] = timeout
+            return _SlowStreamResp()
+
+        spectra_ai.set_ai_enabled(True, model="gemma4:e4b")
+        spectra_ai.update_task_progress(active=True, task_id="test_soft_limit", task_label="Test Soft Limit", model="gemma4:e4b")
+        try:
+            with patch.object(
+                hmi_inspector.KalermHmiInspector,
+                "get_ai_system_status",
+                return_value={"hardware": {"recommended_threads": 2, "tier": "BALANCED_CPU", "gpu": {}}, "runtime": {"available": True}},
+            ), patch.object(
+                hmi_inspector.KalermHmiInspector,
+                "ensure_model_loaded",
+                return_value=(True, "READY"),
+            ), patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                parsed, err = spectra_ai._query_llama_json(
+                    "Return ok",
+                    "gemma4:e4b",
+                    max_wall_time=0.04,
+                )
+
+            self.assertIsNone(err)
+            self.assertEqual(parsed, {"status": "ok"})
+            self.assertIsNone(seen_urlopen_timeout.get("timeout"))
+            progress = spectra_ai.get_task_progress()
+            self.assertTrue(progress.get("time_limit_exceeded"))
+            self.assertIn("Slow hardware detected", progress.get("slow_warning", ""))
+        finally:
+            spectra_ai.update_task_progress(active=False)
+
+    def test_legacy_jura_stats_txt_calibration_skips_ai_text_and_rejects_zero_hallucinations(self):
+        """Legacy Jura Statistics UTF-16LE `.txt` exports parse deterministically without AI text misreads."""
+        legacy_txt = (
+            "Statistics software - List of statistics: Actual read from appliance\r\n"
+            "\r\n"
+            "PRODUCTION DATA:\r\n"
+            "15008 IMPRESSA F505 Fust Aroma+ Platin CH 230V/50Hz\r\n"
+            "EF513 V01.18 Software version Main:\r\n"
+            "   44550     Appliance number:\r\n"
+            "18.12.2014   Date of production:\r\n"
+            "     351     Serial number:\r\n"
+            "\r\n"
+            "CUSTOMER SETTINGS:\r\n"
+            "1 Espresso\r\n"
+            "     150     Water quantity (ml):\r\n"
+            "1 Coffee\r\n"
+            "     220     Water quantity (ml):\r\n"
+            "\r\n"
+            "COFFEE PREPARATIONS:\r\n"
+            "    1750     Product 1 Cup Espresso:\r\n"
+            "      15     Product 2 Cups Espressi:\r\n"
+            "    7452     Product 1 Cup Coffee:\r\n"
+            "      13     Product 2 Cups Coffees:\r\n"
+            "       0     Product Ground coffee:\r\n"
+            "    9230     Total Coffee preparations:\r\n"
+            "    1750     Customer 1 Cup Espresso:\r\n"
+            "\r\n"
+            "WATER/STEAM PREPARATIONS:\r\n"
+            "    6987     Total hot-water preparations:\r\n"
+            "    2687     Total Hot water (min):\r\n"
+            "       6     Total preparations Milk / Frothed milk:\r\n"
+            "\r\n"
+            "DESCALINGS:\r\n"
+            "      55     Total Descalings:\r\n"
+            "     350     Total Descaling agent used (dl):\r\n"
+            "\r\n"
+            "CLEANINGS:\r\n"
+            "      88     Total Cleanings:\r\n"
+            "      66     Total preparations since last cleaning:\r\n"
+            "\r\n"
+            "OPERATIONAL DATA:\r\n"
+            "   13292     Total Rinses:\r\n"
+            "\r\n"
+            "FILTER  INTERNAL/EXTERNAL:\r\n"
+            "       0     Total filter changes:\r\n"
+        )
+        # Simulate UTF-16LE file erroneously decoded with NUL bytes intact
+        utf16_corrupted = legacy_txt.encode("utf-16").decode("utf-8", errors="replace")
+
+        fake_eeprom = {
+            0x0000: 1750,
+            0x0001: 15,
+            0x0002: 7452,
+            0x0003: 13,
+            0x0004: 6987,
+            0x0005: 6,
+            0x0007: 55,
+            0x0008: 88,
+            0x0009: 13292,
+            0x001B: 1,
+            0x00B1: 1,
+            0x0050: 0,
+        }
+        ai_cal_reply = {
+            "products": [
+                {"name": "1 Cup Espresso", "addr": "0x0000", "is_double": False, "reason": "bank"},
+                {"name": "2 Cups Espressi", "addr": "0x0001", "is_double": True, "reason": "bank"},
+                {"name": "1 Cup Coffee", "addr": "0x0002", "is_double": False, "reason": "bank"},
+                {"name": "2 Cups Coffees", "addr": "0x0003", "is_double": True, "reason": "bank"},
+                {"name": "Hot Water", "addr": "0x0004", "is_double": False, "reason": "bank"},
+                {"name": "Milk / Frothed milk", "addr": "0x0005", "is_double": False, "reason": "bank"},
+                {"name": "Ground coffee", "addr": "0x0050", "is_double": False, "reason": "zero hallucination"},
+            ],
+            "maintenance": [
+                {"name": "Descalings", "addr": "0x0007", "reason": "maint"},
+                {"name": "Cleanings", "addr": "0x0008", "reason": "maint"},
+                {"name": "Rinses", "addr": "0x0009", "reason": "maint"},
+                {"name": "Filter", "addr": "0x0050", "reason": "zero hallucination"},
+            ],
+            "maintenance_pct": [
+                {"name": "Filter", "addr": "0x0050", "byte": "low", "reason": "zero pct hallucination"},
+            ],
+            "notes": "Calibrated F505 legacy stats.",
+        }
+
+        with patch.object(
+            spectra_ai,
+            "_resolve_active_model",
+            return_value=(True, "gemma4:e2b", None),
+        ), patch.object(
+            spectra_ai,
+            "is_cancel_requested",
+            return_value=False,
+        ), patch.object(
+            spectra_ai,
+            "extract_joe_from_text_with_ai",
+            side_effect=AssertionError("AI text extraction should be skipped for structured legacy Jura .txt"),
+        ), patch.object(
+            spectra_ai,
+            "_query_llama_json",
+            return_value=(ai_cal_reply, ""),
+        ), patch.object(spectra_ai, "_maybe_auto_unload"):
+            res = spectra_ai.calibrate_offsets_from_upload(
+                eeprom_words={f"0x{k:04X}": v for k, v in fake_eeprom.items()},
+                file_name="roman_F505.txt",
+                csv_text=utf16_corrupted,
+                ty_str="EF513 V01.18",
+                model="gemma4:e2b",
+            )
+
+        self.assertTrue(res["success"])
+        self.assertEqual(res["extraction_source"], "legacy_jura_txt")
+        self.assertEqual(res["detected_identity"]["article_number"], "15008")
+        self.assertEqual(res["detected_identity"]["serial_number"], "20141218044550")
+        self.assertEqual(res["detected_identity"]["market_region"], "CH")
+        self.assertIn("IMPRESSA F505", res["detected_identity"]["model_name"])
+        prod_by_name = {p["name"]: p for p in res["override"]["products"]}
+        self.assertEqual(prod_by_name["1 Cup Espresso"]["joe_count"], 1750)
+        self.assertEqual(prod_by_name["1 Cup Espresso"]["addr"], 0x0000)
+        self.assertEqual(prod_by_name["1 Cup Coffee"]["joe_count"], 7452)
+        self.assertEqual(prod_by_name["Hot Water"]["joe_count"], 6987)
+        self.assertTrue(prod_by_name["2 Cups Espressi"]["is_double"])
+        self.assertNotIn("Ground coffee", prod_by_name)
+        maint_by_name = {m["name"]: m for m in res["override"]["maintenance"]}
+        self.assertEqual(maint_by_name["Descalings"]["joe_count"], 55)
+        self.assertEqual(maint_by_name["Cleanings"]["joe_count"], 88)
+        self.assertEqual(maint_by_name["Rinses"]["joe_count"], 13292)
+        self.assertNotIn("Filter", maint_by_name)
+        self.assertEqual(res["override"]["maintenance_pct"], [])
+
+    def test_unreadable_source_files_rejected_and_serial_mismatch_warned(self):
+        """Binary/corrupted files fail fast without LLM; serial mismatch emits warning."""
+        # 1. Binary PDF rejected before LLM
+        with patch.object(
+            spectra_ai,
+            "extract_joe_from_text_with_ai",
+            side_effect=AssertionError("LLM must not run on unreadable binary file"),
+        ):
+            res_pdf = spectra_ai.calibrate_offsets_from_upload(
+                eeprom_words={"0x0001": 100},
+                file_name="report.pdf",
+                csv_text="%PDF-1.7\n\x00\x01\x02binary",
+                ty_str="EF513 V01.18",
+            )
+        self.assertFalse(res_pdf["success"])
+        self.assertTrue(res_pdf.get("unreadable_source"))
+        self.assertIn("Source file cannot be read", res_pdf["error"])
+
+        # 2. Trivial-only counts (<= 1) rejected cleanly
+        res_trivial = spectra_ai.calibrate_offsets_from_upload(
+            eeprom_words={"0x0001": 1},
+            file_name="bad.csv",
+            csv_text="Model Name;Jura F505\nProduct Counter\nEspresso;1\nCoffee;0\n",
+            ty_str="EF513 V01.18",
+        )
+        self.assertFalse(res_trivial["success"])
+        self.assertTrue(res_trivial.get("unreadable_source"))
+        self.assertIn("trivial counter values", res_trivial["error"])
+
+        # 3. Serial mismatch warning when uploaded legacy .txt serial != connected machine serial
+        legacy_txt = (
+            "Statistics software - List of statistics: Actual read from appliance\n"
+            "PRODUCTION DATA:\n"
+            "15008 IMPRESSA F505 CH 230V/50Hz\n"
+            "   44550     Appliance number:\n"
+            "18.12.2014   Date of production:\n"
+            "COFFEE PREPARATIONS:\n"
+            "    1750     Product 1 Cup Espresso:\n"
+        )
+        with patch.object(
+            spectra_ai,
+            "_resolve_active_model",
+            return_value=(True, "gemma4:e2b", None),
+        ), patch.object(
+            spectra_ai,
+            "is_cancel_requested",
+            return_value=False,
+        ), patch.object(
+            spectra_ai,
+            "_query_llama_json",
+            return_value=({"products": [{"name": "1 Cup Espresso", "addr": "0x0181"}], "maintenance": [], "maintenance_pct": []}, ""),
+        ), patch.object(spectra_ai, "_maybe_auto_unload"):
+            res_mm = spectra_ai.calibrate_offsets_from_upload(
+                eeprom_words={"0x0181": 1750},
+                file_name="other_machine.txt",
+                csv_text=legacy_txt,
+                ty_str="EF513 V01.18",
+                current_stats={"serial_number": "20190101012345"},
+            )
+        self.assertTrue(res_mm["success"])
+        self.assertTrue(res_mm.get("serial_mismatch"))
+        self.assertTrue(any("20141218044550" in w and "20190101012345" in w for w in res_mm.get("warnings", [])))
+
+        # 4. Hardware-decoded 14-digit serial is preserved over model-wide EF override
+        import stats_collector
+        import profiles_db
+        with tempfile.TemporaryDirectory() as td:
+            ov_path = os.path.join(td, "overrides.json")
+            with patch.object(profiles_db, "EEPROM_OVERRIDES_FILE", ov_path):
+                profiles_db.save_eeprom_offset_override({
+                    "ef_code": "EF513",
+                    "model_name": "IMPRESSA F505",
+                    "article_number": "15008",
+                    "serial_number": "20141218044550",
+                    "products": [],
+                    "maintenance": [],
+                })
+                sess = stats_collector.JuraStatsSession(port_name="DEMO")
+                sess.ef_code = "EF513"
+                sess.telemetry["serial_number"] = "20190101012345"
+                sess.telemetry["serial_read_status"] = "ok"
+                sess.apply_local_offset_override()
+                summary = sess.get_structured_summary()
+                self.assertEqual(summary["serial_number"], "20190101012345")
+                self.assertEqual(summary["serial_read_status"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

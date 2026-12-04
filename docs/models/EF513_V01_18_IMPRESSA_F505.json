@@ -1,0 +1,153 @@
+{
+  "ef_code": "EF513 V01.18",
+  "model_family": "IMPRESSA F505",
+  "article_number": "15008",
+  "article_numbers": [
+    "15008"
+  ],
+  "market_regions": [
+    "CH"
+  ],
+  "appliance_type": "15008 IMPRESSA F505 Fust Aroma+ Platin",
+  "address_width": 4,
+  "max_words": 512,
+  "products": [
+    {
+      "code": 1,
+      "name": "1 Cup Espresso",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 2,
+      "name": "2 Cups Espressi",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 3,
+      "name": "1 Cup Coffee",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 4,
+      "name": "2 Cups Coffees",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 5,
+      "name": "Hot Water",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 6,
+      "name": "Milk / Frothed milk",
+      "is_double": false,
+      "active": true
+    }
+  ],
+  "maintenance_counters": [
+    "Descalings",
+    "Cleanings",
+    "Rinses"
+  ],
+  "custom_registers": {
+    "0007": {
+      "name": "Rinses",
+      "description": "Verified maintenance counter: Total Rinses"
+    },
+    "0008": {
+      "name": "Cleanings",
+      "description": "Verified maintenance counter: Total Cleanings"
+    },
+    "0009": {
+      "name": "Descalings",
+      "description": "Verified maintenance counter: Total Descalings"
+    },
+    "0181": {
+      "name": "Product_1_Cup_Espresso",
+      "description": "Verified beverage counter: 1 Cup Espresso"
+    },
+    "0182": {
+      "name": "Product_1_Cup_Coffee",
+      "description": "Verified beverage counter: 1 Cup Coffee"
+    },
+    "0184": {
+      "name": "Product_2_Cups_Espressi",
+      "description": "Verified beverage counter: 2 Cups Espressi"
+    },
+    "0185": {
+      "name": "Product_2_Cups_Coffees",
+      "description": "Verified beverage counter: 2 Cups Coffees"
+    },
+    "0187": {
+      "name": "Product_Milk_Frothed_milk",
+      "description": "Verified beverage counter: Milk / Frothed milk"
+    },
+    "0188": {
+      "name": "Product_Hot_Water",
+      "description": "Verified beverage counter: Hot Water"
+    }
+  },
+  "verified_offsets": {
+    "products": [
+      {
+        "name": "1 Cup Espresso",
+        "addr": 385,
+        "addr_hex": "0x0181",
+        "is_double": false
+      },
+      {
+        "name": "2 Cups Espressi",
+        "addr": 388,
+        "addr_hex": "0x0184",
+        "is_double": true
+      },
+      {
+        "name": "1 Cup Coffee",
+        "addr": 386,
+        "addr_hex": "0x0182",
+        "is_double": false
+      },
+      {
+        "name": "2 Cups Coffees",
+        "addr": 389,
+        "addr_hex": "0x0185",
+        "is_double": true
+      },
+      {
+        "name": "Hot Water",
+        "addr": 392,
+        "addr_hex": "0x0188",
+        "is_double": false
+      },
+      {
+        "name": "Milk / Frothed milk",
+        "addr": 391,
+        "addr_hex": "0x0187",
+        "is_double": false
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Descalings",
+        "addr": 9,
+        "addr_hex": "0x0009"
+      },
+      {
+        "name": "Cleanings",
+        "addr": 8,
+        "addr_hex": "0x0008"
+      },
+      {
+        "name": "Rinses",
+        "addr": 7,
+        "addr_hex": "0x0007"
+      }
+    ],
+    "maintenance_pct": []
+  }
+}
