@@ -156,6 +156,9 @@ _task_state: Dict[str, Any] = {
     "cancel_requested": False,
     "error": "",
     "slow_warning": "",
+    "time_limit_exceeded": False,
+    "time_limit_seconds": 0,
+    "elapsed_seconds": 0,
     "tok_per_sec": 0.0,
     "started_at": 0.0,
 }
@@ -232,6 +235,9 @@ def update_task_progress(
     model: Optional[str] = None,
     error: Optional[str] = None,
     slow_warning: Optional[str] = None,
+    time_limit_exceeded: Optional[bool] = None,
+    time_limit_seconds: Optional[int] = None,
+    elapsed_seconds: Optional[int] = None,
     tok_per_sec: Optional[float] = None,
 ) -> None:
     """Thread-safe update for the global AI progress status bar."""
@@ -242,10 +248,16 @@ def update_task_progress(
                 _task_state["started_at"] = time.time()
                 _task_state["cancel_requested"] = False
                 _task_state["slow_warning"] = ""
+                _task_state["time_limit_exceeded"] = False
+                _task_state["time_limit_seconds"] = 0
+                _task_state["elapsed_seconds"] = 0
                 _task_state["tok_per_sec"] = 0.0
             elif not active:
                 _task_state["started_at"] = 0.0
                 _task_state["slow_warning"] = ""
+                _task_state["time_limit_exceeded"] = False
+                _task_state["time_limit_seconds"] = 0
+                _task_state["elapsed_seconds"] = 0
                 _task_state["tok_per_sec"] = 0.0
         if task_id is not None:
             _task_state["task_id"] = task_id
@@ -269,6 +281,12 @@ def update_task_progress(
             _task_state["error"] = error
         if slow_warning is not None:
             _task_state["slow_warning"] = slow_warning
+        if time_limit_exceeded is not None:
+            _task_state["time_limit_exceeded"] = bool(time_limit_exceeded)
+        if time_limit_seconds is not None:
+            _task_state["time_limit_seconds"] = max(0, int(time_limit_seconds))
+        if elapsed_seconds is not None:
+            _task_state["elapsed_seconds"] = max(0, int(elapsed_seconds))
         if tok_per_sec is not None:
             _task_state["tok_per_sec"] = round(float(tok_per_sec), 2)
 
@@ -372,6 +390,10 @@ def set_ai_enabled(
             _task_state["detail"] = "Local AI turned off by user."
             _task_state["percent"] = 0
             _task_state["eta_seconds"] = None
+            _task_state["slow_warning"] = ""
+            _task_state["time_limit_exceeded"] = False
+            _task_state["time_limit_seconds"] = 0
+            _task_state["elapsed_seconds"] = 0
         else:
             _task_state["cancel_requested"] = False
             _task_state["error"] = ""
@@ -558,11 +580,8 @@ def _query_llama_json(
         measured_tps <= 0.0 and not has_discrete_gpu and hw_tier in ("ULTRA_LIGHT_CPU", "BALANCED_CPU")
     )
 
-    eff_wall_time = max(float(max_wall_time), float(bench.get("recommended_wall_time_sec") or 0.0))
-    if is_slow_host or use_reasoning:
-        eff_wall_time = max(eff_wall_time, 600.0)
-    eff_socket_timeout = max(float(timeout), 180.0 if (is_slow_host or bool(images)) else float(timeout))
-    soft_warn_sec = 240.0
+    # Soft time limit (no hard cutoff — triggers a user-dismissible popup with Terminate button)
+    soft_warn_sec = float(max_wall_time) if (0.0 < float(max_wall_time) < 240.0) else 240.0
 
     if is_slow_host:
         speed_note = f"~{measured_tps:.1f} tok/s" if measured_tps > 0.0 else "CPU-only"
@@ -651,8 +670,34 @@ def _query_llama_json(
     max_response_bytes = 4 * 1024 * 1024  # 4 MiB cap (content + reasoning)
     token_count = 0
     reasoning_chunks = 0
+    watchdog_done = threading.Event()
+
+    def _soft_limit_watchdog() -> None:
+        poll_step = min(1.0, max(0.02, soft_warn_sec / 4.0))
+        while not watchdog_done.wait(poll_step):
+            if is_cancel_requested():
+                break
+            elapsed_now = time.time() - t_start
+            if elapsed_now >= soft_warn_sec:
+                with _ai_lock:
+                    cur_tps = float(_task_state.get("tok_per_sec") or 0.0)
+                mins, secs = divmod(int(elapsed_now), 60)
+                tps_str = f" • {cur_tps:.1f} tok/s" if cur_tps > 0.0 else ""
+                update_task_progress(
+                    time_limit_exceeded=True,
+                    time_limit_seconds=int(round(soft_warn_sec)),
+                    elapsed_seconds=int(elapsed_now),
+                    slow_warning=(
+                        f"Slow hardware detected — time limit exceeded ({mins}m {secs:02d}s{tps_str}). "
+                        f"Continuing in background; click Turn AI Off to terminate."
+                    ),
+                )
+
+    watchdog_thread = threading.Thread(target=_soft_limit_watchdog, daemon=True)
+    watchdog_thread.start()
     try:
-        with urllib.request.urlopen(req, timeout=eff_socket_timeout) as resp:
+        # No hard socket or wall-clock timeout: slow CPU hosts continue until done or user cancels.
+        with urllib.request.urlopen(req, timeout=None) as resp:
             if resp.status != 200:
                 return None, f"llama-server HTTP {resp.status}"
             while True:
@@ -663,8 +708,6 @@ def _query_llama_json(
                     return None, "Cancelled by user (AI turned off)."
                 now_ts = time.time()
                 elapsed = now_ts - t_start
-                if elapsed > eff_wall_time:
-                    return None, f"Local AI inference exceeded {int(eff_wall_time)}s wall-clock limit."
 
                 line_str = raw_line.decode("utf-8", errors="replace").strip()
                 if not line_str:
@@ -701,15 +744,19 @@ def _query_llama_json(
                         gen_dt = max(0.1, now_ts - t_first_tok)
                         live_tps = total_gen / gen_dt
                         warn_msg = None
-                        if elapsed >= soft_warn_sec:
+                        exceeded = elapsed >= soft_warn_sec
+                        if exceeded:
                             mins, secs = divmod(int(elapsed), 60)
                             warn_msg = (
-                                f"Running past 4m ({mins}m {secs:02d}s • {live_tps:.1f} tok/s) — still generating. "
-                                f"Wait to finish or click Turn AI Off to cancel."
+                                f"Slow hardware detected — time limit exceeded ({mins}m {secs:02d}s • {live_tps:.1f} tok/s). "
+                                f"Continuing in background; click Turn AI Off to terminate."
                             )
                         update_task_progress(
                             detail=f"Streaming from {model} ({token_count} chunks, {live_tps:.1f} tok/s, {int(elapsed)}s)...",
                             tok_per_sec=live_tps,
+                            elapsed_seconds=int(elapsed),
+                            time_limit_exceeded=True if exceeded else None,
+                            time_limit_seconds=int(round(soft_warn_sec)) if exceeded else None,
                             slow_warning=warn_msg,
                         )
                 elif delta.get("reasoning_content"):
@@ -727,15 +774,19 @@ def _query_llama_json(
                         gen_dt = max(0.1, now_ts - t_first_tok)
                         live_tps = total_gen / gen_dt
                         warn_msg = None
-                        if elapsed >= soft_warn_sec:
+                        exceeded = elapsed >= soft_warn_sec
+                        if exceeded:
                             mins, secs = divmod(int(elapsed), 60)
                             warn_msg = (
-                                f"Running past 4m ({mins}m {secs:02d}s • {live_tps:.1f} tok/s) — still reasoning. "
-                                f"Wait to finish or click Turn AI Off to cancel."
+                                f"Slow hardware detected — time limit exceeded ({mins}m {secs:02d}s • {live_tps:.1f} tok/s). "
+                                f"Continuing in background; click Turn AI Off to terminate."
                             )
                         update_task_progress(
                             detail=f"Reasoning ({model}, {reasoning_chunks} chunks, {live_tps:.1f} tok/s, {int(elapsed)}s)...",
                             tok_per_sec=live_tps,
+                            elapsed_seconds=int(elapsed),
+                            time_limit_exceeded=True if exceeded else None,
+                            time_limit_seconds=int(round(soft_warn_sec)) if exceeded else None,
                             slow_warning=warn_msg,
                         )
                 if choices[0].get("finish_reason"):
@@ -755,6 +806,8 @@ def _query_llama_json(
         return None, f"llama-server HTTP {he.code}: {he.reason}"
     except Exception as e:
         return None, f"llama-server query error: {e}"
+    finally:
+        watchdog_done.set()
 
 
 def _maybe_auto_unload(model: str) -> None:
@@ -868,7 +921,7 @@ def run_local_ai_benchmark(model: Optional[str] = None) -> Dict[str, Any]:
             speed_tier = "slow"
             rec_wall = 600
             recommendation = (
-                f"Slow CPU ({tok_per_sec:.1f} tok/s): timeouts extended to 10m; keep Deep Reasoning OFF "
+                f"Slow CPU ({tok_per_sec:.1f} tok/s): no hard timeout (soft prompt after 4m); keep Deep Reasoning OFF "
                 f"(or use gemma3:1b) for quickest bench triage."
             )
 
@@ -1318,6 +1371,7 @@ def calibrate_eeprom_offsets_from_joe(
                     **({"dual_spout_pair": p["dual_spout_pair"]} if p.get("dual_spout_pair") else {}),
                 }
                 for p in correlations.get("products", [])[:25]
+                if p.get("candidate_addresses") or p.get("dual_spout_pair")
             ],
             "joe_maintenance_candidates": [
                 {
@@ -1326,6 +1380,7 @@ def calibrate_eeprom_offsets_from_joe(
                     "candidates": m["candidate_addresses"][:8],
                 }
                 for m in correlations.get("maintenance", [])[:12]
+                if m.get("candidate_addresses")
             ],
             "joe_cockpit_pct_candidates": [
                 {
@@ -1341,6 +1396,7 @@ def calibrate_eeprom_offsets_from_joe(
                     ],
                 }
                 for c in correlations.get("cockpit", [])[:8]
+                if c.get("candidate_addresses") and int(c.get("percent_int") or 0) > 0
             ],
             "non_zero_counter_bank_sample": dict(list(bank_words.items())[:80]),
         }
@@ -1446,6 +1502,9 @@ def calibrate_eeprom_offsets_from_joe(
                     next_prod_code += 1
                     continue
 
+            if joe_cnt <= 0 or not cands:
+                continue
+
             chosen = None
             ai_choice = ai_prod_map.get(pname.lower())
             reason = "Exact J.O.E. value match"
@@ -1488,6 +1547,9 @@ def calibrate_eeprom_offsets_from_joe(
             cands = [_parse_eeprom_addr(a) for a in m.get("candidate_addresses", [])]
             cands = [a for a in cands if a is not None and a in eeprom_int]
 
+            if joe_cnt <= 0 or not cands:
+                continue
+
             chosen = None
             ai_choice = ai_maint_map.get(mname.lower())
             reason = "Exact J.O.E. maintenance match"
@@ -1521,6 +1583,9 @@ def calibrate_eeprom_offsets_from_joe(
             pct_val = int(c["percent_int"])
             cands = [_parse_eeprom_addr(a) for a in c.get("candidate_addresses", [])]
             cands = [a for a in cands if a is not None and a in eeprom_int]
+
+            if pct_val <= 0 or not cands:
+                continue
 
             chosen = None
             chosen_byte = "low"
@@ -1766,7 +1831,9 @@ def extract_joe_from_text_with_ai(
         '  "cockpit": [{"name": "Filter", "percent": 80}],\n'
         '  "notes": "short extraction summary"\n'
         "}\n"
-        "Rules: use integers for counts/percentages; only extract values explicitly supported by the text.\n\n"
+        "Rules: use integers for counts/percentages; only extract values explicitly supported by the text. "
+        "If this is a legacy Jura Statistics report, IGNORE CUSTOMER SETTINGS (recipe ml/sec like '1 Espresso / 150 Water quantity') "
+        "and SERVICE INFORMATION error counts; read actual counts from COFFEE PREPARATIONS, WATER/STEAM PREPARATIONS, DESCALINGS, CLEANINGS, OPERATIONAL DATA, and FILTER where the integer count precedes the label (e.g. '1750 Product 1 Cup Espresso:' -> count 1750, NOT 1).\n\n"
         f"TEXT INPUT:\n{clipped}"
     )
 
@@ -2003,13 +2070,22 @@ def calibrate_offsets_from_upload(
                 note_parsed = spectra_probe.parse_joe_csv_text(u_notes)
                 joe_data = _merge_joe_dicts(joe_data, note_parsed)
         else:
-            raw_text = (csv_text or "").strip()
+            has_manual_ident = bool(u_model or u_art or u_serial or u_market)
+            if csv_text is not None and str(csv_text) != "":
+                ok_src, src_err = spectra_probe.validate_calibration_source_text(csv_text, fname)
+                if not ok_src and not u_notes and not has_manual_ident:
+                    return {"success": False, "error": src_err, "unreadable_source": True}
+            elif fname and not u_notes and not has_manual_ident:
+                ok_src, src_err = spectra_probe.validate_calibration_source_text("", fname)
+                if not ok_src:
+                    return {"success": False, "error": src_err, "unreadable_source": True}
+
+            raw_text = spectra_probe._clean_uploaded_text(csv_text or "").strip()
             combined_parts = [p for p in (raw_text, u_notes) if p]
             combined_text = "\n".join(combined_parts).strip()
 
-            has_manual_ident = bool(u_model or u_art or u_serial or u_market)
             if not combined_text and not has_manual_ident:
-                return {"success": False, "error": "Uploaded file / notes payload is empty."}
+                return {"success": False, "error": "Source file cannot be read: uploaded file / notes payload is empty.", "unreadable_source": True}
 
             det_data = spectra_probe.parse_joe_csv_text(combined_text) if combined_text else {
                 "model_name": "",
@@ -2026,15 +2102,25 @@ def calibrate_offsets_from_upload(
                 + len(det_data.get("maintenance", {}))
                 + len(det_data.get("cockpit", {}))
             )
-            extraction_source = "txt_parser" if lower.endswith(".txt") else "csv_parser"
+            is_structured_legacy_txt = (
+                det_data.get("format") == "legacy_jura_stats_txt"
+                and det_count > 0
+                and bool(det_data.get("model_name"))
+            )
+            extraction_source = (
+                "legacy_jura_txt"
+                if is_structured_legacy_txt
+                else ("txt_parser" if lower.endswith(".txt") else "csv_parser")
+            )
             joe_data = det_data
 
-            # Always run Local AI text extraction for `.txt`, freeform user notes, incomplete counters, or missing identity
+            # Run Local AI text extraction for unstructured `.txt`, freeform user notes, incomplete counters, or missing identity.
+            # Skip AI text extraction when a structured legacy Jura Statistics `.txt` report was cleanly parsed deterministically.
             should_use_ai_text = bool(combined_text) and (
-                lower.endswith(".txt")
-                or bool(u_notes)
+                bool(u_notes)
                 or det_count == 0
                 or not det_data.get("model_name")
+                or (lower.endswith(".txt") and not is_structured_legacy_txt)
             )
             if should_use_ai_text:
                 ai_txt_res = extract_joe_from_text_with_ai(
@@ -2099,7 +2185,8 @@ def calibrate_offsets_from_upload(
             if not has_identity_update:
                 return {
                     "success": False,
-                    "error": "No readable diagnostic counters or machine identity details were extracted from the uploaded file/notes.",
+                    "unreadable_source": True,
+                    "error": "Source file cannot be read: no readable diagnostic counters or machine identity details were found. Verify this is a J.O.E. CSV, legacy Jura Statistics .txt, or clear screenshot.",
                 }
             # Identity-only override (e.g. user supplied US/EU model name, article #, or serial #)
             override = {
@@ -2147,6 +2234,41 @@ def calibrate_offsets_from_upload(
                 "matched_pct": 0,
                 "notes": override["notes"],
             }
+
+        # Reject trivial-only extractions (e.g. LLM misreading "1 Espresso" / "0 Filter" from settings)
+        has_nontrivial_counter = any(
+            isinstance(v, int) and v > 1 for v in (joe_data.get("products") or {}).values()
+        ) or any(
+            isinstance(v, int) and v > 1 for v in (joe_data.get("maintenance") or {}).values()
+        ) or any(
+            int(re.sub(r"[^\d]", "", str(v)) or 0) > 0 for v in (joe_data.get("cockpit") or {}).values()
+        )
+        if total_parsed > 0 and not has_nontrivial_counter and not has_manual_ident:
+            return {
+                "success": False,
+                "unreadable_source": True,
+                "error": (
+                    "Source file could not be reliably read: only trivial counter values (0 or 1) were found. "
+                    "Verify the uploaded file is an uncorrupted J.O.E. CSV, legacy Jura Statistics .txt, or clear screenshot."
+                ),
+            }
+
+        cal_warnings: List[str] = []
+        serial_mismatch = False
+        hw_sn_clean = hw_serial.strip()
+        file_sn_clean = ai_det_serial.strip()
+        if (
+            hw_sn_clean.isdigit()
+            and len(hw_sn_clean) >= 12
+            and file_sn_clean.isdigit()
+            and len(file_sn_clean) >= 12
+            and hw_sn_clean != file_sn_clean
+        ):
+            serial_mismatch = True
+            cal_warnings.append(
+                f"Serial number mismatch: uploaded file is for {file_sn_clean}, "
+                f"but the connected machine reports {hw_sn_clean}. Verify you uploaded the report for this machine."
+            )
 
         bundle = {
             "identity": {
@@ -2242,6 +2364,8 @@ def calibrate_offsets_from_upload(
         "model": cal.get("model"),
         "extraction_source": extraction_source,
         "detected_identity": detected_identity,
+        "warnings": cal_warnings,
+        "serial_mismatch": serial_mismatch,
         "joe_data": joe_data,
         "joe_summary": {
             "products_found": len(joe_data.get("products", {})),

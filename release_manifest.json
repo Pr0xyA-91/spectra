@@ -1,24 +1,24 @@
 {
-  "build": "20261203.1755",
-  "main_build": "20261203.1755",
-  "windows_build": "20261203.1755",
-  "published_at": "2026-12-03T18:39:31Z",
-  "release_notes": "- fix(tests): guard private-only restore_eeprom and publish_release checks for public CI\n- docs(handoff): log PR #23 port & Build 20261203.1755 workstation release checklist [skip ci]\n- fix(serial): port PR #23 write timeout & USB-first Windows port order; bump Build 20261203.1755\n- ci: use maturin build + pip install for spectra_py (no venv required)\n- ci: use libgirepository-2.0-dev for PyGObject 3.52+\n- fix(ci): sort docs/models glob deterministically, build spectra_py, and add PyGObject+xvfb",
+  "build": "20261204.1740",
+  "main_build": "20261204.1740",
+  "windows_build": "20261204.1740",
+  "published_at": "2026-12-04T17:01:36Z",
+  "release_notes": "- fix(tests): set SPECTRA_DEV=1 in dev-branch slider test for sanitized public-main gate\n- fix,feat(ai,calibration,stats): soft AI time-limit modal, legacy Jura .txt parser, serial safety & F505 profile; bump Build 20261204.1740\n- ci: add sanitized public-tree test gate in verify_all.sh and pre-push gate in publish_release.sh\n- fix(tests): guard private-only restore_eeprom and publish_release checks for public CI\n- docs(handoff): log PR #23 port & Build 20261203.1755 workstation release checklist [skip ci]\n- fix(serial): port PR #23 write timeout & USB-first Windows port order; bump Build 20261203.1755",
   "assets": {
     "spectra_update.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261203.1755/spectra_update.exe",
-      "sha256": "cd667a68f3a897ce2b4b69d58da76388b363b0e68d4d72ab431faf0fdb8f9035",
-      "size": 7097344
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261204.1740/spectra_update.exe",
+      "sha256": "c9979fabb12db7b5fe0b47f6d413c4bece095dc1447fe3a274e99c0d396f4e9a",
+      "size": 7106560
     },
     "spectra_setup.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261203.1755/spectra_setup.exe",
-      "sha256": "40aabd57e70af5c8add09b4f927eb722c5801fe4d8d00226abac6764b219deee",
-      "size": 18028032
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261204.1740/spectra_setup.exe",
+      "sha256": "fefdf88ac3566faea913f5296790c3fe88d202ab3b40162aa0df440fa01525f7",
+      "size": 18037248
     },
     "spectra_linux.tar.gz": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261203.1755/spectra_linux.tar.gz",
-      "sha256": "fb589e95e7f62825d31ce84146af227777e374ace5ba30d074592c8668218d88",
-      "size": 9914627
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261204.1740/spectra_linux.tar.gz",
+      "sha256": "5b85685ed527fcc6664b48a5bb6e4f9b4db0d64e583c8b2ac7e689f5f2d64569",
+      "size": 9929860
     }
   }
 }
