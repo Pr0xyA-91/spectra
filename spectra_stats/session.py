@@ -158,7 +158,13 @@ class JuraStatsSession:
         if ov_art and ov_art.lower() not in ("unknown", "n/a"):
             self.telemetry["article_number"] = ov_art
         if ov_serial and ov_serial.lower() not in ("unknown", "n/a"):
-            self.telemetry["serial_number"] = ov_serial
+            cur_hw_sn = str(self.telemetry.get("serial_number") or "").strip()
+            # Preserve a live hardware-decoded 14-digit Jura serial (YYYYMMDD + 6-digit appliance #)
+            # so a model-wide EF override never clobbers another machine's factory serial number.
+            if not (cur_hw_sn.isdigit() and len(cur_hw_sn) >= 12):
+                self.telemetry["serial_number"] = ov_serial
+                if ov_serial.isdigit() and len(ov_serial) >= 12:
+                    self.telemetry["serial_read_status"] = "override"
         if ov_market and ov_market.lower() not in ("unknown", "n/a"):
             self.telemetry["market_region"] = ov_market
 
@@ -831,19 +837,25 @@ class JuraStatsSession:
 
                     # Jura Production Date decoding:
                     # 16-bit bitfield: Day (bits 0..4), Month (bits 5..8), Year = 1990 + (bits 9..15)
-                    prod_dt = decode_jura_date(prod_val)
+                    raw_prod_dt = decode_jura_date(prod_val) if prod_val not in (0, 0xFFFF) else None
+                    max_valid_year = datetime.now().year + 1
+                    prod_dt = raw_prod_dt if (raw_prod_dt and 1995 <= raw_prod_dt.year <= max_valid_year) else None
                     prod_date_str = f"{prod_dt.day}.{prod_dt.month}.{prod_dt.year}" if prod_dt else "N/A"
                     date_prefix = prod_dt.strftime("%Y%m%d") if prod_dt else ""
+                    valid_machine_num = 0 < machine_num < 0xFFFF
 
                     # Jura 14-digit Serial Number format (GS1 Application Identifier 21):
                     # Formed by YYYYMMDD (Production Date) + 6-digit zero-padded Appliance Number
                     # Example: 20130530 + 018016 -> "20130530018016"
-                    if date_prefix and machine_num:
+                    if date_prefix and valid_machine_num:
                         serial_number = f"{date_prefix}{machine_num:06d}"
-                    elif machine_num:
+                        serial_read_status = "ok"
+                    elif valid_machine_num:
                         serial_number = f"{machine_num:06d}"
+                        serial_read_status = "partial"
                     else:
                         serial_number = "N/A"
+                        serial_read_status = "failed"
 
                     # Country Code decoding:
                     # 0x00DA stores two ASCII characters for destination market (e.g. 0x435A -> 'CZ')
@@ -944,6 +956,7 @@ class JuraStatsSession:
 
                     self.telemetry = {
                         "serial_number": serial_number,
+                        "serial_read_status": serial_read_status,
                         "production_date": prod_date_str,
                         "appliance_number": machine_num,
                         "machine_number": machine_num,
@@ -1247,6 +1260,10 @@ class JuraStatsSession:
             "protocol_mode": self.protocol_mode,
             "power_spec": self.power_spec,
             "serial_number": self.telemetry.get("serial_number", "N/A"),
+            "serial_read_status": self.telemetry.get(
+                "serial_read_status",
+                "ok" if str(self.telemetry.get("serial_number", "")).isdigit() and len(str(self.telemetry.get("serial_number", ""))) >= 12 else "failed",
+            ),
             "production_date": self.telemetry.get("production_date", "N/A"),
             "machine_number": self.telemetry.get("machine_number", "N/A"),
             "country_code": self.telemetry.get("country_code", "N/A"),

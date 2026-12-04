@@ -414,9 +414,21 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
               <span className="text-gray-400">{t('lblPowerRating')}</span>
               <strong className="text-white">{statsData?.power_spec || '---'}</strong>
             </div>
-            <div className="flex justify-between py-1 border-b border-gray-800/60">
+            <div className="flex justify-between items-center py-1 border-b border-gray-800/60 gap-2">
               <span className="text-gray-400">{t('lblSerialEan')}</span>
-              <strong className="text-white">{statsData?.serial_number || '---'}</strong>
+              <span className="flex items-center gap-1.5">
+                <strong className="text-white">{statsData?.serial_number || '---'}</strong>
+                {statsData?.serial_read_status === 'failed' && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-700/60 text-amber-300">
+                    {t('serialReadFailedBadge')}
+                  </span>
+                )}
+                {statsData?.serial_read_status === 'partial' && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-700/60 text-amber-300">
+                    {t('serialReadPartialBadge')}
+                  </span>
+                )}
+              </span>
             </div>
             <div className="flex justify-between py-1 border-b border-gray-800/60">
               <span className="text-gray-400">{t('lblRawHz')}</span>
