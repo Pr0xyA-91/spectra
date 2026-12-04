@@ -15,8 +15,8 @@
 #include "win_safe.h"
 #include "zip_extract.h"
 
-#define SPECTRA_BUILD        "20261203.1755"
-#define SPECTRA_VERSION      "Build 20261203.1755"
+#define SPECTRA_BUILD        "20261204.1740"
+#define SPECTRA_VERSION      "Build 20261204.1740"
 #define SPECTRA_EDITION      "Windows Standalone Multi-Manufacturer"
 
 // ============================================================================

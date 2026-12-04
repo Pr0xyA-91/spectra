@@ -83,6 +83,7 @@ ARTICLE_MODEL_MAP: Dict[str, Tuple[str, str, str]] = {
     "13760": ("ENA 7", "13760 ENA 7 Blossom White EU 230V/50Hz", "ENA-Line"),
     "13501": ("ENA 7", "13501 ENA 7", "ENA-Line"),
     "13524": ("ENA 7", "13524 ENA 7", "ENA-Line"),
+    "15008": ("IMPRESSA F505", "15008 IMPRESSA F505 Fust Aroma+ Platin", "F-Line"),
 }
 
 # ---------------------------------------------------------------------------

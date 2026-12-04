@@ -35,9 +35,12 @@ const MAX_DEBUG_LOG_ENTRIES: usize = 500;
 const MAX_CONCURRENT_GATEWAY_CONNS: usize = 64;
 const GATEWAY_IO_TIMEOUT: Duration = Duration::from_secs(15);
 const GATEWAY_UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
-const GATEWAY_UPSTREAM_LONG_RESPONSE_TIMEOUT: Duration = Duration::from_secs(660);
 
-fn upstream_response_timeout_for(path: &str) -> Duration {
+/// Returns `None` (no hard gateway timeout) for long-running AI, calibration,
+/// HMI audit, export, and sweep routes so slow CPU-only local models are never
+/// killed mid-inference by the HTTP gateway (user cancellation via Turn AI Off
+/// terminates the sidecar request cleanly). Standard fast routes keep a 60s cap.
+fn upstream_response_timeout_for(path: &str) -> Option<Duration> {
     if path.starts_with("/api/ai/")
         || path.contains("/ai_")
         || path.starts_with("/api/hmi/semantic")
@@ -50,9 +53,9 @@ fn upstream_response_timeout_for(path: &str) -> Duration {
         || path.starts_with("/api/mapper/sweep")
         || path.starts_with("/api/backup")
     {
-        GATEWAY_UPSTREAM_LONG_RESPONSE_TIMEOUT
+        None
     } else {
-        GATEWAY_UPSTREAM_RESPONSE_TIMEOUT
+        Some(GATEWAY_UPSTREAM_RESPONSE_TIMEOUT)
     }
 }
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
@@ -1081,13 +1084,19 @@ async fn proxy_to_sidecar(
         }
     };
 
-    let resp_timeout = upstream_response_timeout_for(upstream_req.uri().path());
-    let upstream_resp = match tokio::time::timeout(
-        resp_timeout,
-        sender.send_request(upstream_req),
-    )
-    .await
-    {
+    let resp_result = match upstream_response_timeout_for(upstream_req.uri().path()) {
+        Some(resp_timeout) => match tokio::time::timeout(
+            resp_timeout,
+            sender.send_request(upstream_req),
+        )
+        .await
+        {
+            Ok(res) => Ok(res),
+            Err(_) => Err(()),
+        },
+        None => Ok(sender.send_request(upstream_req).await),
+    };
+    let upstream_resp = match resp_result {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             return json_response(
@@ -1095,7 +1104,7 @@ async fn proxy_to_sidecar(
                 &json!({"success": false, "error": format!("Sidecar request failed: {e}")}),
             );
         }
-        Err(_) => {
+        Err(()) => {
             return json_response(
                 StatusCode::GATEWAY_TIMEOUT,
                 &json!({"success": false, "error": "Sidecar response headers timed out"}),
@@ -1346,14 +1355,14 @@ mod tests {
         ] {
             assert_eq!(
                 upstream_response_timeout_for(long_path),
-                GATEWAY_UPSTREAM_LONG_RESPONSE_TIMEOUT,
-                "Expected 660s long timeout for {long_path}"
+                None,
+                "Expected no hard gateway timeout for {long_path}"
             );
         }
         for fast_path in ["/api/version", "/api/sensors", "/api/ports", "/api/ui_prefs"] {
             assert_eq!(
                 upstream_response_timeout_for(fast_path),
-                GATEWAY_UPSTREAM_RESPONSE_TIMEOUT,
+                Some(GATEWAY_UPSTREAM_RESPONSE_TIMEOUT),
                 "Expected 60s standard timeout for {fast_path}"
             );
         }
