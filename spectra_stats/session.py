@@ -27,6 +27,21 @@ from spectra_stats.decoders import (
 )
 from spectra_stats.live_sensors import query_live_sensors
 
+_MILK_WORDS = ("milk", "melk", "milch", "lait", "latte", "cappucc", "macchiato",
+               "flat white", "cortado", "foam", "schaum", "schuim", "mousse")
+_WATER_WORDS = ("water", "wasser", "eau", "thee", "tea", "tee", "the ")
+
+
+def classify_beverage(name: str) -> str:
+    """Category used for the drink chart colours: 'Milk', 'Water' or 'Coffee'."""
+    n = f" {str(name or '').lower()} "
+    if any(w in n for w in _MILK_WORDS):
+        return "Milk"
+    if any(w in n for w in _WATER_WORDS):
+        return "Water"
+    return "Coffee"
+
+
 class JuraStatsSession:
     """Manages an active interrogation session with a Jura machine."""
 
@@ -1196,7 +1211,8 @@ class JuraStatsSession:
                 "name": p.get("name", f"Product #{code}"),
                 "count": count,
                 "is_double": p.get("is_double", False),
-                "active": p.get("active", True)
+                "active": p.get("active", True),
+                "type": classify_beverage(p.get("name", "")),
             })
 
         # Add any other non-zero counters not in profile
@@ -1207,7 +1223,8 @@ class JuraStatsSession:
                     "name": profiles_db.get_product_name(self.profile, code),
                     "count": count,
                     "is_double": False,
-                    "active": True
+                    "active": True,
+                    "type": classify_beverage(profiles_db.get_product_name(self.profile, code)),
                 })
 
         # Build maintenance list

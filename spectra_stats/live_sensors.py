@@ -395,7 +395,13 @@ def query_live_sensors(
                 if as_resp and as_resp.startswith("as:"):
                     results["raw_as"] = as_resp
                     as_parts = as_resp[3:].split(",")
-                    if len(as_parts) >= 2 and len(as_parts[0]) >= 8 and len(as_parts[1]) >= 8:
+                    # Shunt self-test layout: "as:HHHHAAAAFFFF,..." where FFFF is a
+                    # 0000/0001 off/on flag. The GIGA 6 (EF566M) uses the same length
+                    # but puts a third measurement there (e.g. "as:037B2D882DDC,03792D352E77");
+                    # treating that as a shunt pair gives ratio ~0.99 and a false FAULT.
+                    def _is_shunt_group(p):
+                        return len(p) >= 8 and (len(p) < 12 or p[8:12] in ("0000", "0001"))
+                    if len(as_parts) >= 2 and _is_shunt_group(as_parts[0]) and _is_shunt_group(as_parts[1]):
                         try:
                             off_adc = int(as_parts[0][4:8], 16)
                             on_adc = int(as_parts[1][4:8], 16)

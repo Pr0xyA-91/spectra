@@ -1,0 +1,129 @@
+{
+  "ef_code": "EF566M",
+  "model_family": "GIGA 6",
+  "article_number": "15310",
+  "article_numbers": [
+    "15310"
+  ],
+  "appliance_type": "15310 GIGA 6",
+  "address_width": 4,
+  "max_words": 1024,
+  "notes": "Verified against the machine's own statistics screens (Dec 2026). Product table at 0x0280-0x029F; the display counts double-cup products twice. 0x0299 = 4 is either '2 Cappuccini' or 'Lungo Barista' (unconfirmed).",
+  "verified_offsets": {
+    "source": "manual_mapping_ef566m",
+    "products": [
+      {
+        "name": "Espresso",
+        "addr_hex": "0x0282",
+        "is_double": false,
+        "addr": 642
+      },
+      {
+        "name": "Coffee",
+        "addr_hex": "0x0283",
+        "is_double": false,
+        "addr": 643
+      },
+      {
+        "name": "Cappuccino",
+        "addr_hex": "0x0287",
+        "is_double": false,
+        "addr": 647
+      },
+      {
+        "name": "Latte Macchiato",
+        "addr_hex": "0x0288",
+        "is_double": false,
+        "addr": 648
+      },
+      {
+        "name": "Macchiato",
+        "addr_hex": "0x0289",
+        "is_double": false,
+        "addr": 649
+      },
+      {
+        "name": "Flat White",
+        "addr_hex": "0x028A",
+        "is_double": false,
+        "addr": 650
+      },
+      {
+        "name": "Caffe Latte",
+        "addr_hex": "0x028B",
+        "is_double": false,
+        "addr": 651
+      },
+      {
+        "name": "Espresso Doppio",
+        "addr_hex": "0x028C",
+        "is_double": false,
+        "addr": 652
+      },
+      {
+        "name": "Milk Foam Portion",
+        "addr_hex": "0x028D",
+        "is_double": false,
+        "addr": 653
+      },
+      {
+        "name": "Milk Portion",
+        "addr_hex": "0x028E",
+        "is_double": false,
+        "addr": 654
+      },
+      {
+        "name": "Hot Water",
+        "addr_hex": "0x0290",
+        "is_double": false,
+        "addr": 656
+      },
+      {
+        "name": "Hot Water (Green Tea)",
+        "addr_hex": "0x0292",
+        "is_double": false,
+        "addr": 658
+      },
+      {
+        "name": "2 Espressi",
+        "addr_hex": "0x0294",
+        "is_double": true,
+        "addr": 660
+      },
+      {
+        "name": "2 Coffees",
+        "addr_hex": "0x0295",
+        "is_double": true,
+        "addr": 661
+      },
+      {
+        "name": "2 Cappuccini (unconfirmed)",
+        "addr_hex": "0x0299",
+        "is_double": true,
+        "addr": 665
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Cleaning",
+        "addr_hex": "0x0013",
+        "addr": 19
+      },
+      {
+        "name": "Descaling",
+        "addr_hex": "0x0014",
+        "addr": 20
+      },
+      {
+        "name": "Filter Change",
+        "addr_hex": "0x0007",
+        "addr": 7
+      },
+      {
+        "name": "Milk System Cleaning",
+        "addr_hex": "0x0006",
+        "addr": 6
+      }
+    ]
+  }
+}
