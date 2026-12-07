@@ -8,99 +8,111 @@
   "appliance_type": "15310 GIGA 6",
   "address_width": 4,
   "max_words": 1024,
-  "notes": "Verified against the machine's own statistics screens (Dec 2026). Product table at 0x0280-0x029F; the display counts double-cup products twice. 0x0299 = 4 is either '2 Cappuccini' or 'Lungo Barista' (unconfirmed).",
+  "notes": "Verified against the machine's own statistics screens (Dec 2026). Product table at 0x0280-0x029F: singles at 0x0282-0x0292, double-cup counters at 0x0294-0x0299 in the same order (Espresso, Coffee, Cortado, Caffe Barista, Lungo Barista, Cappuccino). Like the display, each drink shows single + 2x double, and the total is the display's 'total preparations'. Cortado (0x0284/0x0296) and 2 Caffe Barista (0x0297) follow from that order; all were 0 when mapped. Coffee pot (Kannetje koffie) and pre-ground coffee are not located yet.",
   "verified_offsets": {
     "source": "manual_mapping_ef566m",
     "products": [
       {
         "name": "Espresso",
+        "addr": 642,
         "addr_hex": "0x0282",
         "is_double": false,
-        "addr": 642
+        "double_addr": 660,
+        "double_addr_hex": "0x0294"
       },
       {
         "name": "Coffee",
+        "addr": 643,
         "addr_hex": "0x0283",
         "is_double": false,
-        "addr": 643
+        "double_addr": 661,
+        "double_addr_hex": "0x0295"
+      },
+      {
+        "name": "Cortado",
+        "addr": 644,
+        "addr_hex": "0x0284",
+        "is_double": false,
+        "double_addr": 662,
+        "double_addr_hex": "0x0296"
+      },
+      {
+        "name": "Caffe Barista",
+        "addr": 645,
+        "addr_hex": "0x0285",
+        "is_double": false,
+        "double_addr": 663,
+        "double_addr_hex": "0x0297"
+      },
+      {
+        "name": "Lungo Barista",
+        "addr": 646,
+        "addr_hex": "0x0286",
+        "is_double": false,
+        "double_addr": 664,
+        "double_addr_hex": "0x0298"
       },
       {
         "name": "Cappuccino",
+        "addr": 647,
         "addr_hex": "0x0287",
         "is_double": false,
-        "addr": 647
+        "double_addr": 665,
+        "double_addr_hex": "0x0299"
       },
       {
         "name": "Latte Macchiato",
+        "addr": 648,
         "addr_hex": "0x0288",
-        "is_double": false,
-        "addr": 648
+        "is_double": false
       },
       {
         "name": "Macchiato",
+        "addr": 649,
         "addr_hex": "0x0289",
-        "is_double": false,
-        "addr": 649
+        "is_double": false
       },
       {
         "name": "Flat White",
+        "addr": 650,
         "addr_hex": "0x028A",
-        "is_double": false,
-        "addr": 650
+        "is_double": false
       },
       {
         "name": "Caffe Latte",
+        "addr": 651,
         "addr_hex": "0x028B",
-        "is_double": false,
-        "addr": 651
+        "is_double": false
       },
       {
         "name": "Espresso Doppio",
+        "addr": 652,
         "addr_hex": "0x028C",
-        "is_double": false,
-        "addr": 652
+        "is_double": false
       },
       {
         "name": "Milk Foam Portion",
+        "addr": 653,
         "addr_hex": "0x028D",
-        "is_double": false,
-        "addr": 653
+        "is_double": false
       },
       {
         "name": "Milk Portion",
+        "addr": 654,
         "addr_hex": "0x028E",
-        "is_double": false,
-        "addr": 654
+        "is_double": false
       },
       {
         "name": "Hot Water",
+        "addr": 656,
         "addr_hex": "0x0290",
-        "is_double": false,
-        "addr": 656
+        "is_double": false
       },
       {
         "name": "Hot Water (Green Tea)",
+        "addr": 658,
         "addr_hex": "0x0292",
-        "is_double": false,
-        "addr": 658
-      },
-      {
-        "name": "2 Espressi",
-        "addr_hex": "0x0294",
-        "is_double": true,
-        "addr": 660
-      },
-      {
-        "name": "2 Coffees",
-        "addr_hex": "0x0295",
-        "is_double": true,
-        "addr": 661
-      },
-      {
-        "name": "2 Cappuccini (unconfirmed)",
-        "addr_hex": "0x0299",
-        "is_double": true,
-        "addr": 665
+        "is_double": false
       }
     ],
     "maintenance": [
@@ -124,7 +136,8 @@
         "addr_hex": "0x0006",
         "addr": 6
       }
-    ]
+    ],
+    "match_machine_display": true
   },
   "custom_registers": {
     "0006": {
@@ -179,6 +192,27 @@
     "0283": {
       "name": "Coffee",
       "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0284": {
+      "name": "Cortado",
+      "description": "Product counter - from the table order (0 when mapped)",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    },
+    "0285": {
+      "name": "Caffe_Barista",
+      "description": "Product counter - matches the display (5) and closes the display total",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0286": {
+      "name": "Lungo_Barista",
+      "description": "Product counter - confirmed with a before/after dump of one Lungo Barista",
       "category": "counters",
       "unit": "preparations",
       "status": "mapped"
@@ -267,12 +301,33 @@
       "unit": "preparations",
       "status": "mapped"
     },
-    "0299": {
-      "name": "2_Cappuccini",
-      "description": "Double-cup product counter (display counts it twice) - could also be Lungo Barista, unconfirmed",
+    "0296": {
+      "name": "2_Cortado",
+      "description": "Double-cup counter - from the table order (0 when mapped)",
       "category": "counters",
       "unit": "preparations",
       "status": "theoretical"
+    },
+    "0297": {
+      "name": "2_Caffe_Barista",
+      "description": "Double-cup counter - from the table order (0 when mapped)",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    },
+    "0298": {
+      "name": "2_Lungo_Barista",
+      "description": "Double-cup product counter (display counts it twice) - follows from the display totals",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0299": {
+      "name": "2_Cappuccini",
+      "description": "Double-cup product counter (display counts it twice) - Cappuccino 58 + 2x4 = 66 on the display",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
     }
   }
 }

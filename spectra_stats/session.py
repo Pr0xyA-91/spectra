@@ -122,6 +122,7 @@ class JuraStatsSession:
                         "products": list(sv.get("products") or []),
                         "maintenance": list(sv.get("maintenance") or []),
                         "maintenance_pct": list(sv.get("maintenance_pct") or []),
+                        "match_machine_display": bool(sv.get("match_machine_display", False)),
                     }
                     cur_fam = str(self.model_family or "").strip().lower()
                     if not cur_fam or cur_fam in ("unknown", "unknown jura", "unknown jura machine") or "generic" in cur_fam:
@@ -150,6 +151,7 @@ class JuraStatsSession:
                     "products": list(verified.get("products") or []),
                     "maintenance": list(verified.get("maintenance") or []),
                     "maintenance_pct": list(verified.get("maintenance_pct") or []),
+                    "match_machine_display": bool(verified.get("match_machine_display", False)),
                 }
                 cur_fam = str(self.model_family or "").strip().lower()
                 if not cur_fam or cur_fam in ("unknown", "unknown jura", "unknown jura machine") or "generic" in cur_fam:
@@ -245,6 +247,7 @@ class JuraStatsSession:
             single_preps = 0
             double_preps = 0
             coffee_cups = 0
+            match_display = bool(ov.get("match_machine_display", False))
             for idx, item in enumerate(ov_prods, start=1):
                 if not isinstance(item, dict):
                     continue
@@ -265,14 +268,24 @@ class JuraStatsSession:
                 used_codes.add(code)
 
                 val = _read_word(item)
+                raw_val = val
                 is_dbl = bool(item.get("is_double", False))
+                # Display-style drink: single counter + 2x its double-cup counter,
+                # exactly as the machine's own statistics screen shows it.
+                dbl_addr = item.get("double_addr_hex", item.get("double_addr"))
+                if dbl_addr is not None and not is_dbl:
+                    dbl_val = _read_word(dbl_addr)
+                    double_preps += dbl_val
+                    val = val + 2 * dbl_val
                 item_name = str(item.get("name") or f"Product #{code}").strip() or f"Product #{code}"
                 new_counters[code] = val
                 if is_dbl:
-                    double_preps += val
+                    double_preps += raw_val
                 else:
-                    single_preps += val
-                if not is_non_coffee_product(item_name, code):
+                    single_preps += raw_val
+                # Some models (e.g. GIGA 6) show a display total that counts every
+                # product, hot water and milk included; match that when the spec says so.
+                if match_display or not is_non_coffee_product(item_name, code):
                     coffee_cups += (val * 2) if is_dbl else val
                 prod_def: Dict[str, Any] = {
                     "code": code,
@@ -290,6 +303,10 @@ class JuraStatsSession:
                 self.override_products = new_prod_defs
                 self.total_preparations = single_preps + double_preps
                 self.total_cups = coffee_cups
+                if match_display:
+                    # The machine calls its total "total preparations" and counts a
+                    # double as two; use that so SPECTRA shows the same number.
+                    self.total_preparations = coffee_cups
                 self.telemetry["total_preparations"] = self.total_preparations
                 self.telemetry["total_cups"] = self.total_cups
                 if self.telemetry.get("cups_since_intervention") == prev_total_cups:

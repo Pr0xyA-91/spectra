@@ -47,5 +47,46 @@ class TestBeverageCategories(unittest.TestCase):
         self.assertEqual(classify_beverage("Hot Water (Green Tea)"), "Water")
 
 
+
+class TestGiga6DisplayTotal(unittest.TestCase):
+    def test_total_matches_machine_display(self):
+        import tempfile
+        from unittest.mock import patch
+        from spectra_stats.session import JuraStatsSession
+        # Product table from a real GIGA 6 (display total 12829)
+        table = {0x0282: 19, 0x0283: 3041, 0x0285: 5, 0x0286: 8, 0x0287: 61, 0x0288: 12,
+                 0x0289: 1, 0x028A: 2, 0x028C: 1, 0x028D: 3, 0x028E: 1, 0x0290: 55,
+                 0x0292: 136, 0x0294: 7, 0x0295: 4730, 0x0298: 1, 0x0299: 4}
+
+        class Conn:
+            is_open = True
+            _is_smart_connect = False
+
+            def query_ascii(self, cmd, timeout=1.0):
+                if cmd.startswith("RE:"):
+                    return "re:%04X" % table.get(int(cmd[3:], 16), 0)
+                return None
+
+        with tempfile.TemporaryDirectory() as home, patch.dict("os.environ", {"HOME": home, "USERPROFILE": home}):
+            s = JuraStatsSession("COM_TEST")
+            s.conn = Conn()
+            s.is_legacy_cleartext = True
+            s.address_width = 4
+            s.ef_code = "EF566M V01.14"
+            s.telemetry["article_number"] = "15310"
+            mem = {a: 0 for a in range(0x40)}
+            self.assertTrue(s.apply_local_offset_override(mem, article_num="15310"))
+            self.assertEqual(s.total_cups, 12829)
+            self.assertEqual(s.total_preparations, 12829)
+            shown = {b["name"]: b["count"] for b in s.get_structured_summary()["beverages"]}
+            # Same numbers as the machine's statistics screen
+            self.assertEqual(shown["Espresso"], 33)
+            self.assertEqual(shown["Coffee"], 12501)
+            self.assertEqual(shown["Lungo Barista"], 10)
+            self.assertEqual(shown["Cappuccino"], 69)
+            self.assertEqual(shown["Cortado"], 0)
+            self.assertNotIn("2 Coffees", shown)
+
+
 if __name__ == "__main__":
     unittest.main()
