@@ -125,5 +125,154 @@
         "addr": 6
       }
     ]
+  },
+  "custom_registers": {
+    "0006": {
+      "name": "Milk_System_Cleaning_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0007": {
+      "name": "Filter_Change_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "000C": {
+      "name": "Hot_Water_Related_A",
+      "description": "Rose by 2 per hot-water preparation (water amount?) - unverified",
+      "category": "counters",
+      "unit": "",
+      "status": "theoretical"
+    },
+    "0013": {
+      "name": "Cleaning_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0014": {
+      "name": "Descaling_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0021": {
+      "name": "Hot_Water_Related_B",
+      "description": "Rose by 2 per hot-water preparation (water amount?) - unverified",
+      "category": "counters",
+      "unit": "",
+      "status": "theoretical"
+    },
+    "0282": {
+      "name": "Espresso",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0283": {
+      "name": "Coffee",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0287": {
+      "name": "Cappuccino",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0288": {
+      "name": "Latte_Macchiato",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0289": {
+      "name": "Macchiato",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028A": {
+      "name": "Flat_White",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028B": {
+      "name": "Caffe_Latte",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028C": {
+      "name": "Espresso_Doppio",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028D": {
+      "name": "Milk_Foam_Portion",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028E": {
+      "name": "Milk_Portion",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0290": {
+      "name": "Hot_Water",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0292": {
+      "name": "Hot_Water_(Green_Tea)",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0294": {
+      "name": "2_Espressi",
+      "description": "Double-cup product counter (display counts it twice) - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0295": {
+      "name": "2_Coffees",
+      "description": "Double-cup product counter (display counts it twice) - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0299": {
+      "name": "2_Cappuccini",
+      "description": "Double-cup product counter (display counts it twice) - could also be Lungo Barista, unconfirmed",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    }
   }
 }
