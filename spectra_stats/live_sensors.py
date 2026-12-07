@@ -31,14 +31,16 @@ _HZ_CLASSIC_COLUMNS = {
 # Dual-thermoblock 12-column layout observed on EF566M V01.14 (GIGA 6), e.g.
 #   hz:00101010000100,028A,00EE,0000,0000,00C5,00C7,3,7,0000,100100,12
 # Extra columns at [4] (always 0000 so far) and [8] (meaning unknown); TB1/TB2 at [5]/[6].
-# A 6-bit field sits at [10]; the only capture reads 100100, which under classic
-# semantics would mean "drip tray removed" and there's no evidence the tray was out.
-# Its bit meanings are therefore NOT assumed: tray / tank / grounds alarms are not derived from
-# HZ: on this layout until verified (pull the tray and re-capture to confirm).
-# Columns [4], [8], [10], [11] are left uninterpreted.
+# The 6-bit field at [10] does NOT use the classic meanings. Verified on a GIGA 6
+# by pulling each part (normal state 100100):
+#   bit0 = front door closed (1) / open (0)
+#   bit1 = water tank out (1)
+#   bit3 = drip tray in (1), bit4 = drip tray out (1)  -> in: "10", out: "01"
+# The grounds container has no sensor. Bean hoppers are not reported in HZ: either
+# (the display unit dims the products itself). Columns [4], [8], [11] are uninterpreted.
 _HZ_EXTENDED_DUAL_TB_COLUMNS = {
     "bu_upper": 1, "bu_pos": 2, "flow": 3, "heater": 5, "steam": 6,
-    "rotary": 7, "switches": None, "matrix": 9, "tail": None,
+    "rotary": 7, "switches": None, "matrix": 9, "tail": None, "giga6_switches": 10,
 }
 
 
@@ -157,6 +159,9 @@ def query_live_sensors(
 
             water_ok = True
             tray_ok = True
+            door_open = None        # only known on the GIGA 6 layout
+            tray_in = None
+            beans_reported = True   # False where the machine doesn't report the hoppers
             ready_ok = True
             ready_status = "Ready to Brew / Nominal"
             ready_badge = "READY"
@@ -240,6 +245,16 @@ def query_live_sensors(
                 water_ok = not water_low
 
                 grounds_full = len(switches) > 1 and switches[1] == "1"
+
+                # GIGA 6 (EF566M) layout: verified switch bits, see _HZ_EXTENDED_DUAL_TB_COLUMNS.
+                sw6 = _col(cols.get("giga6_switches"))
+                if _is_hz_bitfield(sw6):
+                    door_open = sw6[0] == "0"
+                    water_ok = sw6[1] != "1"
+                    tray_in = sw6[3] == "1" and sw6[4] != "1"
+                    # The tray only counts as in place once the front door is closed too.
+                    tray_ok = tray_in and not door_open
+                    beans_reported = False
 
             # Calculate Live Water Flow Rate (ml/s) from Flowmeter Pulse Deltas
             # Calibration constant: 2.366 pulses per ml for DigiMesa turbine (~422 pulses / dl)
@@ -431,7 +446,7 @@ def query_live_sensors(
             # On Jura appliances, puck compression measurement <= 14 ticks indicates an empty grinder run (Universal fallback).
             # Note: On EF518 (XJ5/XJ9), the optical bean barrier is wired directly to the EF518D Display PCB and monitored locally.
             puck_empty = (cake_thickness_ticks > 0 and cake_thickness_ticks <= 14)
-            beans_ok = not puck_empty
+            beans_ok = (not puck_empty) if beans_reported else True
             setattr(conn, "_cached_beans_ok", beans_ok)
 
             # Evaluate dynamic Brew Unit mechanical position & movement delta
@@ -490,6 +505,11 @@ def query_live_sensors(
                 ready_status = "Busy (Operation in Progress)"
                 ready_badge = "BUSY"
                 ready_icon = "⏳"
+            elif door_open:
+                ready_ok = False
+                ready_status = "Not Ready (Front Door Open)"
+                ready_badge = "DOOR OPEN"
+                ready_icon = "🚪"
             elif not tray_ok:
                 ready_ok = False
                 ready_status = "Not Ready (Drip Tray Missing)"
@@ -571,7 +591,7 @@ def query_live_sensors(
                 {
                     "id": "drip_tray",
                     "name": "Drip Tray / Drawer Presence",
-                    "status": "Tray Inserted" if tray_ok else "Tray Missing / Removed",
+                    "status": "Tray Inserted" if tray_ok else ("Tray In / Door Open" if (tray_in and door_open) else "Tray Missing / Removed"),
                     "ok": tray_ok,
                     "badge": "NORMAL" if tray_ok else "WARNING",
                     "icon": "📥"
@@ -579,10 +599,10 @@ def query_live_sensors(
                 {
                     "id": "bean_hopper",
                     "name": "Bean Hopper / Charge Sensor",
-                    "status": "Beans OK / Hopper Charged" if beans_ok else "Fill Beans / Hopper Empty",
+                    "status": ("Beans OK / Hopper Charged" if beans_ok else "Fill Beans / Hopper Empty") if beans_reported else "Not reported by this machine",
                     "ok": beans_ok,
-                    "badge": "NORMAL" if beans_ok else "FILL BEANS",
-                    "details": "Monitored Locally by Display MCU (EF518D)" if has_commercial_bean_sensor else ("Puck thickness nominal" if beans_ok else "Grinder dry run detected"),
+                    "badge": ("NORMAL" if beans_ok else "FILL BEANS") if beans_reported else "N/A",
+                    "details": ("Monitored Locally by Display MCU (EF518D)" if has_commercial_bean_sensor else ("Puck thickness nominal" if beans_ok else "Grinder dry run detected")) if beans_reported else "The display unit tracks the hoppers itself (empty products are dimmed there)",
                     "icon": "🫘"
                 },
                 {
@@ -618,6 +638,15 @@ def query_live_sensors(
                     "icon": "🛡️"
                 }
             ]
+            if door_open is not None:
+                results["switches"].insert(0, {
+                    "id": "front_door",
+                    "name": "Front Door",
+                    "status": "Door Open" if door_open else "Door Closed",
+                    "ok": not door_open,
+                    "badge": "OPEN" if door_open else "NORMAL",
+                    "icon": "🚪"
+                })
 
             # Build Diagnostic Hardware Health & Safety Sensors (dynamically mapped for Single vs Dual Heater)
             if is_dual_heater:
@@ -856,7 +885,9 @@ def query_live_sensors(
                 if display_firmware:
                     results["telemetry"]["display_firmware"] = display_firmware
             # Append only live physical lockouts to active alerts (historical RE:0028 faults stay in sensors/diagnostics)
-            if not tray_ok:
+            if door_open:
+                results["alerts"].append({"name": "Front Door Open", "details": "Close the front door", "blocking": True})
+            if not tray_ok and not (tray_in and door_open):
                 results["alerts"].append({"name": "Drip Tray Missing", "details": "Insert drip tray / grounds drawer", "blocking": True})
             if not water_ok:
                 results["alerts"].append({"name": "Water Tank Low / Empty", "details": "Refill water tank", "blocking": True})

@@ -88,5 +88,53 @@ class TestGiga6DisplayTotal(unittest.TestCase):
             self.assertNotIn("2 Coffees", shown)
 
 
+
+class TestGiga6Switches(unittest.TestCase):
+    """HZ: lines captured on a real GIGA 6 while pulling each part."""
+
+    def _switches(self, hz):
+        conn = serial_io.JuraSerialConnection("DEMO / SIMULATION (Jura S8)")
+        orig = conn.query_ascii
+
+        def fake(cmd, timeout=1.0):
+            if cmd.strip() == "HZ:":
+                return hz
+            return orig(cmd, timeout=timeout)
+
+        conn.query_ascii = fake
+        res = sc.query_live_sensors("mock_giga6_sw", conn=conn, fast_poll=False)
+        return {s["id"]: s for s in res["switches"]}, [a["name"] for a in res["alerts"]]
+
+    def test_all_in(self):
+        sw, alerts = self._switches("hz:01010110001100,0289,00EE,005F,0122,03BE,0291,3,7,0025,100100,12")
+        self.assertTrue(sw["front_door"]["ok"])
+        self.assertTrue(sw["drip_tray"]["ok"])
+        self.assertTrue(sw["water_tank"]["ok"])
+        self.assertEqual(sw["bean_hopper"]["badge"], "N/A")
+        self.assertNotIn("Drip Tray Missing", alerts)
+
+    def test_door_open_tray_out(self):
+        sw, alerts = self._switches("hz:01010110000100,0289,00EE,00EF,0157,03E8,0253,3,7,0021,000010,12")
+        self.assertFalse(sw["front_door"]["ok"])
+        self.assertFalse(sw["drip_tray"]["ok"])
+        self.assertIn("Front Door Open", alerts)
+        self.assertIn("Drip Tray Missing", alerts)
+
+    def test_door_open_tray_in(self):
+        sw, alerts = self._switches("hz:01010110000100,0289,00EE,00EF,0157,03DB,024E,3,7,0021,000100,12")
+        self.assertFalse(sw["front_door"]["ok"])
+        # Tray is in, but only counts once the door is closed
+        self.assertFalse(sw["drip_tray"]["ok"])
+        self.assertEqual(sw["drip_tray"]["status"], "Tray In / Door Open")
+        self.assertIn("Front Door Open", alerts)
+        self.assertNotIn("Drip Tray Missing", alerts)
+
+    def test_water_tank_out(self):
+        sw, alerts = self._switches("hz:01010110001100,0289,00EE,00EF,0157,03B5,0243,3,7,0021,110100,12")
+        self.assertFalse(sw["water_tank"]["ok"])
+        self.assertTrue(sw["drip_tray"]["ok"])
+        self.assertIn("Water Tank Low / Empty", alerts)
+
+
 if __name__ == "__main__":
     unittest.main()
