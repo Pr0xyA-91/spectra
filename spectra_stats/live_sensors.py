@@ -592,6 +592,7 @@ def query_live_sensors(
                     "id": "drip_tray",
                     "name": "Drip Tray / Drawer Presence",
                     "status": "Tray Inserted" if tray_ok else ("Tray In / Door Open" if (tray_in and door_open) else "Tray Missing / Removed"),
+                    "door_open": bool(tray_in and door_open),
                     "ok": tray_ok,
                     "badge": "NORMAL" if tray_ok else "WARNING",
                     "icon": "📥"

@@ -133,6 +133,7 @@ class TestGiga6Switches(unittest.TestCase):
         # Tray is in, but only counts once the door is closed
         self.assertFalse(sw["drip_tray"]["ok"])
         self.assertEqual(sw["drip_tray"]["status"], "Tray In / Door Open")
+        self.assertTrue(sw["drip_tray"]["door_open"])
         self.assertIn("Front Door Open", alerts)
         self.assertNotIn("Drip Tray Missing", alerts)
 
