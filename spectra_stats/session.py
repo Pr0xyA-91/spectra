@@ -27,9 +27,9 @@ from spectra_stats.decoders import (
 )
 from spectra_stats.live_sensors import query_live_sensors
 
-_MILK_WORDS = ("milk", "melk", "milch", "lait", "latte", "cappucc", "macchiato",
-               "flat white", "cortado", "foam", "schaum", "schuim", "mousse")
-_WATER_WORDS = ("water", "wasser", "eau", "thee", "tea", "tee", "the ")
+_MILK_WORDS = ("milk", "melk", "milch", "lait", "mléko", "latte", "cappucc", "macchiato",
+               "flat white", "cortado", "foam", "schaum", "schuim", "mousse", "pěna")
+_WATER_WORDS = ("water", "wasser", "eau", "voda", "thee", "tea", "tee", "thé", "čaj")
 
 
 def classify_beverage(name: str) -> str:
