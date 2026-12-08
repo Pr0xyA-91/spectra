@@ -1,0 +1,333 @@
+{
+  "ef_code": "EF566M",
+  "model_family": "GIGA 6",
+  "article_number": "15310",
+  "article_numbers": [
+    "15310"
+  ],
+  "appliance_type": "15310 GIGA 6",
+  "address_width": 4,
+  "max_words": 1024,
+  "notes": "Verified against the machine's own statistics screens (Dec 2026). Product table at 0x0280-0x029F: singles at 0x0282-0x0292, double-cup counters at 0x0294-0x0299 in the same order (Espresso, Coffee, Cortado, Caffe Barista, Lungo Barista, Cappuccino). Like the display, each drink shows single + 2x double, and the total is the display's 'total preparations'. Cortado (0x0284/0x0296) and 2 Caffe Barista (0x0297) follow from that order; all were 0 when mapped. Coffee pot (Kannetje koffie) and pre-ground coffee are not located yet.",
+  "verified_offsets": {
+    "source": "manual_mapping_ef566m",
+    "products": [
+      {
+        "name": "Espresso",
+        "addr": 642,
+        "addr_hex": "0x0282",
+        "is_double": false,
+        "double_addr": 660,
+        "double_addr_hex": "0x0294"
+      },
+      {
+        "name": "Coffee",
+        "addr": 643,
+        "addr_hex": "0x0283",
+        "is_double": false,
+        "double_addr": 661,
+        "double_addr_hex": "0x0295"
+      },
+      {
+        "name": "Cortado",
+        "addr": 644,
+        "addr_hex": "0x0284",
+        "is_double": false,
+        "double_addr": 662,
+        "double_addr_hex": "0x0296"
+      },
+      {
+        "name": "Caffe Barista",
+        "addr": 645,
+        "addr_hex": "0x0285",
+        "is_double": false,
+        "double_addr": 663,
+        "double_addr_hex": "0x0297"
+      },
+      {
+        "name": "Lungo Barista",
+        "addr": 646,
+        "addr_hex": "0x0286",
+        "is_double": false,
+        "double_addr": 664,
+        "double_addr_hex": "0x0298"
+      },
+      {
+        "name": "Cappuccino",
+        "addr": 647,
+        "addr_hex": "0x0287",
+        "is_double": false,
+        "double_addr": 665,
+        "double_addr_hex": "0x0299"
+      },
+      {
+        "name": "Latte Macchiato",
+        "addr": 648,
+        "addr_hex": "0x0288",
+        "is_double": false
+      },
+      {
+        "name": "Macchiato",
+        "addr": 649,
+        "addr_hex": "0x0289",
+        "is_double": false
+      },
+      {
+        "name": "Flat White",
+        "addr": 650,
+        "addr_hex": "0x028A",
+        "is_double": false
+      },
+      {
+        "name": "Caffe Latte",
+        "addr": 651,
+        "addr_hex": "0x028B",
+        "is_double": false
+      },
+      {
+        "name": "Espresso Doppio",
+        "addr": 652,
+        "addr_hex": "0x028C",
+        "is_double": false
+      },
+      {
+        "name": "Milk Foam Portion",
+        "addr": 653,
+        "addr_hex": "0x028D",
+        "is_double": false
+      },
+      {
+        "name": "Milk Portion",
+        "addr": 654,
+        "addr_hex": "0x028E",
+        "is_double": false
+      },
+      {
+        "name": "Hot Water",
+        "addr": 656,
+        "addr_hex": "0x0290",
+        "is_double": false
+      },
+      {
+        "name": "Hot Water (Green Tea)",
+        "addr": 658,
+        "addr_hex": "0x0292",
+        "is_double": false
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Cleaning",
+        "addr_hex": "0x0013",
+        "addr": 19
+      },
+      {
+        "name": "Descaling",
+        "addr_hex": "0x0014",
+        "addr": 20
+      },
+      {
+        "name": "Filter Change",
+        "addr_hex": "0x0007",
+        "addr": 7
+      },
+      {
+        "name": "Milk System Cleaning",
+        "addr_hex": "0x0006",
+        "addr": 6
+      }
+    ],
+    "match_machine_display": true
+  },
+  "custom_registers": {
+    "0006": {
+      "name": "Milk_System_Cleaning_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0007": {
+      "name": "Filter_Change_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "000C": {
+      "name": "Hot_Water_Related_A",
+      "description": "Rose by 2 per hot-water preparation (water amount?) - unverified",
+      "category": "counters",
+      "unit": "",
+      "status": "theoretical"
+    },
+    "0013": {
+      "name": "Cleaning_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0014": {
+      "name": "Descaling_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0021": {
+      "name": "Hot_Water_Related_B",
+      "description": "Rose by 2 per hot-water preparation (water amount?) - unverified",
+      "category": "counters",
+      "unit": "",
+      "status": "theoretical"
+    },
+    "0282": {
+      "name": "Espresso",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0283": {
+      "name": "Coffee",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0284": {
+      "name": "Cortado",
+      "description": "Product counter - from the table order (0 when mapped)",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    },
+    "0285": {
+      "name": "Caffe_Barista",
+      "description": "Product counter - matches the display (5) and closes the display total",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0286": {
+      "name": "Lungo_Barista",
+      "description": "Product counter - confirmed with a before/after dump of one Lungo Barista",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0287": {
+      "name": "Cappuccino",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0288": {
+      "name": "Latte_Macchiato",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0289": {
+      "name": "Macchiato",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028A": {
+      "name": "Flat_White",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028B": {
+      "name": "Caffe_Latte",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028C": {
+      "name": "Espresso_Doppio",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028D": {
+      "name": "Milk_Foam_Portion",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "028E": {
+      "name": "Milk_Portion",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0290": {
+      "name": "Hot_Water",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0292": {
+      "name": "Hot_Water_(Green_Tea)",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0294": {
+      "name": "2_Espressi",
+      "description": "Double-cup product counter (display counts it twice) - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0295": {
+      "name": "2_Coffees",
+      "description": "Double-cup product counter (display counts it twice) - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0296": {
+      "name": "2_Cortado",
+      "description": "Double-cup counter - from the table order (0 when mapped)",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    },
+    "0297": {
+      "name": "2_Caffe_Barista",
+      "description": "Double-cup counter - from the table order (0 when mapped)",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    },
+    "0298": {
+      "name": "2_Lungo_Barista",
+      "description": "Double-cup product counter (display counts it twice) - follows from the display totals",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0299": {
+      "name": "2_Cappuccini",
+      "description": "Double-cup product counter (display counts it twice) - Cappuccino 58 + 2x4 = 66 on the display",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    }
+  }
+}
