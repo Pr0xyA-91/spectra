@@ -423,6 +423,12 @@ def query_live_sensors(
                             # P518Ani.exe Check Sensor valid window: 180 < off_adc < 17000
                             if 0 < off_adc < 17000 and 0 < on_adc < 18500:
                                 setattr(conn, "_cached_bean_adcs", (off_adc, on_adc))
+                                # The 1.050-1.070 window was verified with the off/on flags in
+                                # this order (0000 first, 0001 second). Some models (e.g. EF631M,
+                                # J9.2 One Touch: "as:078F05DA0001,078F064C0000") send them the
+                                # other way round with a different gain, so don't judge those.
+                                f0, f1 = as_parts[0][8:12], as_parts[1][8:12]
+                                setattr(conn, "_as_layout_verified", not (f0 or f1) or (f0 == "0000" and f1 == "0001"))
                                 setattr(conn, "_last_as_ts", now_ts)
                                 setattr(conn, "_as_supported", True)
                                 setattr(conn, "_as_fail_count", 0)
@@ -747,19 +753,35 @@ def query_live_sensors(
                 shunt_ratio = round(on_adc / off_adc, 4) if off_adc > 0 else 1.0
                 gain_pct = round((shunt_ratio - 1.0) * 100.0, 2)
                 ntc_self_test_ok = (180 < off_adc < 17000) and (1.050 <= shunt_ratio <= 1.070)
+                as_verified = getattr(conn, "_as_layout_verified", True)
+                if not as_verified:
+                    ntc_self_test_ok = None
 
                 # Coffee Heater NTC Diagnostic Sensor Self-Test (P518Ani.exe Check Sensor VA 0x004E6E28, String #251)
-                sensor_list.append({
-                    "id": "heater_ntc_diagnostic_sensor",
-                    "name": "Coffee Heater NTC Diagnostic Sensor",
-                    "status": "CALIBRATION NOMINAL (+6.0% Shunt OK)" if ntc_self_test_ok else "CALIBRATION WARNING / OUT OF RANGE",
-                    "ok": ntc_self_test_ok,
-                    "badge": f"{shunt_ratio:.4f} (+{gain_pct}%)" if ntc_self_test_ok else "FAULT",
-                    "details": f"NTC Calibration Self-Test (AS:): Shunt ON ADC {on_adc} / Ambient OFF ADC {off_adc} (Ratio: {shunt_ratio:.4f}, Gain: +{gain_pct}%) | Range: 180..17000 | Status: {'Circuit Nominal' if ntc_self_test_ok else 'False Values (P518 String #251)'}",
-                    "icon": "🌡️",
-                    "value": shunt_ratio,
-                    "unit": "ratio"
-                })
+                if not as_verified:
+                    sensor_list.append({
+                        "id": "heater_ntc_diagnostic_sensor",
+                        "name": "Coffee Heater NTC Diagnostic Sensor",
+                        "status": "Not verified for this model",
+                        "ok": True,
+                        "badge": "N/A",
+                        "details": f"AS: reply uses a different off/on order than the verified layout; not judged. Raw ADC {off_adc} / {on_adc}",
+                        "icon": "🌡️",
+                        "value": None,
+                        "unit": "ratio"
+                    })
+                else:
+                    sensor_list.append({
+                        "id": "heater_ntc_diagnostic_sensor",
+                        "name": "Coffee Heater NTC Diagnostic Sensor",
+                        "status": "CALIBRATION NOMINAL (+6.0% Shunt OK)" if ntc_self_test_ok else "CALIBRATION WARNING / OUT OF RANGE",
+                        "ok": ntc_self_test_ok,
+                        "badge": f"{shunt_ratio:.4f} (+{gain_pct}%)" if ntc_self_test_ok else "FAULT",
+                        "details": f"NTC Calibration Self-Test (AS:): Shunt ON ADC {on_adc} / Ambient OFF ADC {off_adc} (Ratio: {shunt_ratio:.4f}, Gain: +{gain_pct}%) | Range: 180..17000 | Status: {'Circuit Nominal' if ntc_self_test_ok else 'False Values (P518 String #251)'}",
+                        "icon": "🌡️",
+                        "value": shunt_ratio,
+                        "unit": "ratio"
+                    })
 
 
 
