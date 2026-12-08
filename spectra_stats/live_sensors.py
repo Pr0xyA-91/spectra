@@ -40,7 +40,7 @@ _HZ_CLASSIC_COLUMNS = {
 # (the display unit dims the products itself). Columns [4], [8], [11] are uninterpreted.
 _HZ_EXTENDED_DUAL_TB_COLUMNS = {
     "bu_upper": 1, "bu_pos": 2, "flow": 3, "heater": 5, "steam": 6,
-    "rotary": 7, "switches": None, "matrix": 9, "tail": None, "giga6_switches": 10,
+    "rotary": 7, "switches": None, "matrix": 9, "tail": None, "extended_switches": 10,
 }
 
 
@@ -159,7 +159,7 @@ def query_live_sensors(
 
             water_ok = True
             tray_ok = True
-            door_open = None        # only known on the GIGA 6 layout
+            door_open = None        # reported on extended 12-column dual-thermoblock layout
             tray_in = None
             beans_reported = True   # False where the machine doesn't report the hoppers
             ready_ok = True
@@ -246,12 +246,12 @@ def query_live_sensors(
 
                 grounds_full = len(switches) > 1 and switches[1] == "1"
 
-                # GIGA 6 (EF566M) layout: verified switch bits, see _HZ_EXTENDED_DUAL_TB_COLUMNS.
-                sw6 = _col(cols.get("giga6_switches"))
-                if _is_hz_bitfield(sw6):
-                    door_open = sw6[0] == "0"
-                    water_ok = sw6[1] != "1"
-                    tray_in = sw6[3] == "1" and sw6[4] != "1"
+                # Extended 12-column dual-TB layout (verified on EF566M / GIGA 6), see _HZ_EXTENDED_DUAL_TB_COLUMNS.
+                sw_ext = _col(cols.get("extended_switches"))
+                if _is_hz_bitfield(sw_ext):
+                    door_open = sw_ext[0] == "0"
+                    water_ok = sw_ext[1] != "1"
+                    tray_in = sw_ext[3] == "1" and sw_ext[4] != "1"
                     # The tray only counts as in place once the front door is closed too.
                     tray_ok = tray_in and not door_open
                     beans_reported = False

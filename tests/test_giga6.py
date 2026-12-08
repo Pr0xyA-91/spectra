@@ -24,6 +24,8 @@ class TestGiga6AsLayout(unittest.TestCase):
             return orig(cmd, timeout=timeout)
 
         conn.query_ascii = fake
+        self.addCleanup(sc._last_bu_samples.pop, port, None)
+        self.addCleanup(sc._last_flowmeter_samples.pop, port, None)
         return sc.query_live_sensors(port, conn=conn, fast_poll=False)
 
     def test_giga6_reply_gives_no_false_fault(self):
@@ -42,9 +44,11 @@ class TestBeverageCategories(unittest.TestCase):
     def test_categories_for_chart_colours(self):
         from spectra_stats.session import classify_beverage
         self.assertEqual(classify_beverage("2 Coffees"), "Coffee")
+        self.assertEqual(classify_beverage("Coffee on the Rocks"), "Coffee")
         self.assertEqual(classify_beverage("Latte Macchiato"), "Milk")
         self.assertEqual(classify_beverage("Milk Foam Portion"), "Milk")
         self.assertEqual(classify_beverage("Hot Water (Green Tea)"), "Water")
+        self.assertEqual(classify_beverage("Thé vert"), "Water")
 
 
 
@@ -102,7 +106,10 @@ class TestGiga6Switches(unittest.TestCase):
             return orig(cmd, timeout=timeout)
 
         conn.query_ascii = fake
-        res = sc.query_live_sensors("mock_giga6_sw", conn=conn, fast_poll=False)
+        port_key = "mock_giga6_sw"
+        self.addCleanup(sc._last_bu_samples.pop, port_key, None)
+        self.addCleanup(sc._last_flowmeter_samples.pop, port_key, None)
+        res = sc.query_live_sensors(port_key, conn=conn, fast_poll=False)
         return {s["id"]: s for s in res["switches"]}, [a["name"] for a in res["alerts"]]
 
     def test_all_in(self):
