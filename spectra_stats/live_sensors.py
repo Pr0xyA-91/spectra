@@ -642,6 +642,7 @@ def query_live_sensors(
                     "status": "CLARIS Active" if filter_claris else ("External Active" if filter_ext else "Filter Inactive / Bypass"),
                     "ok": True,
                     "badge": "ACTIVE" if (filter_claris or filter_ext) else "BYPASS",
+                    "active": bool(filter_claris or filter_ext),
                     "icon": "🛡️"
                 }
             ]
