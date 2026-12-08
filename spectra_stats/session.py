@@ -123,6 +123,7 @@ class JuraStatsSession:
                         "maintenance": list(sv.get("maintenance") or []),
                         "maintenance_pct": list(sv.get("maintenance_pct") or []),
                         "match_machine_display": bool(sv.get("match_machine_display", False)),
+                        "preparations_coffee_only": bool(sv.get("preparations_coffee_only", False)),
                     }
                     cur_fam = str(self.model_family or "").strip().lower()
                     if not cur_fam or cur_fam in ("unknown", "unknown jura", "unknown jura machine") or "generic" in cur_fam:
@@ -152,6 +153,7 @@ class JuraStatsSession:
                     "maintenance": list(verified.get("maintenance") or []),
                     "maintenance_pct": list(verified.get("maintenance_pct") or []),
                     "match_machine_display": bool(verified.get("match_machine_display", False)),
+                    "preparations_coffee_only": bool(verified.get("preparations_coffee_only", False)),
                 }
                 cur_fam = str(self.model_family or "").strip().lower()
                 if not cur_fam or cur_fam in ("unknown", "unknown jura", "unknown jura machine") or "generic" in cur_fam:
@@ -248,6 +250,8 @@ class JuraStatsSession:
             double_preps = 0
             coffee_cups = 0
             match_display = bool(ov.get("match_machine_display", False))
+            coffee_only_preps = bool(ov.get("preparations_coffee_only", False))
+            coffee_preps = 0
             for idx, item in enumerate(ov_prods, start=1):
                 if not isinstance(item, dict):
                     continue
@@ -269,6 +273,7 @@ class JuraStatsSession:
 
                 val = _read_word(item)
                 raw_val = val
+                dbl_val = 0
                 is_dbl = bool(item.get("is_double", False))
                 # Display-style drink: single counter + 2x its double-cup counter,
                 # exactly as the machine's own statistics screen shows it.
@@ -287,6 +292,7 @@ class JuraStatsSession:
                 # product, hot water and milk included; match that when the spec says so.
                 if match_display or not is_non_coffee_product(item_name, code):
                     coffee_cups += (val * 2) if is_dbl else val
+                    coffee_preps += raw_val + (dbl_val if (dbl_addr is not None and not is_dbl) else 0)
                 prod_def: Dict[str, Any] = {
                     "code": code,
                     "name": item_name,
@@ -303,6 +309,10 @@ class JuraStatsSession:
                 self.override_products = new_prod_defs
                 self.total_preparations = single_preps + double_preps
                 self.total_cups = coffee_cups
+                if coffee_only_preps:
+                    # Some models (e.g. J9.2 One Touch) show a total of coffee
+                    # preparations only: a double counts once, hot water and milk not at all.
+                    self.total_preparations = coffee_preps
                 if match_display:
                     # The machine calls its total "total preparations" and counts a
                     # double as two; use that so SPECTRA shows the same number.
