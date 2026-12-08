@@ -129,15 +129,19 @@ export default function SensorsTabView({
                 <div className="flex justify-between font-mono text-[11px]">
                   <span className="text-gray-400">
                     {t('selfTestLabel')}{' '}
-                    <strong className={telem.heater_ntc_self_test_ok ? 'text-emerald-400' : 'text-amber-400'}>
+                    <strong className={telem.heater_ntc_self_test_ok ? 'text-emerald-400' : telem.heater_ntc_self_test_ok === false ? 'text-rose-400' : 'text-zinc-400'}>
                       {telem.heater_ntc_self_test_ok
                         ? t('nominalShuntOk')
                         : telem.heater_ntc_self_test_ok === false
                         ? t('outOfRange')
+                        : telem.bean_adcs
+                        ? 'N/A'
                         : t('kpiStandby')}
                     </strong>
                   </span>
-                  <span className="text-amber-400">{t('p518ValidRange')}</span>
+                  {telem.heater_ntc_shunt_ratio != null && (
+                    <span className="text-amber-400">{t('p518ValidRange')}</span>
+                  )}
                 </div>
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-[11px] font-mono text-gray-400">
@@ -248,7 +252,15 @@ export default function SensorsTabView({
                   </div>
                   <div className="flex items-center space-x-2">
                     <span className="text-gray-400">{txVal(lang, sw.status)}</span>
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${sw.ok ? 'bg-emerald-950 text-emerald-400 border border-emerald-700' : 'bg-rose-950 text-rose-400 border border-rose-700'}`}>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      sw.badge === 'N/A' || sw.ok == null
+                        ? 'bg-zinc-900 text-zinc-400 border border-zinc-700'
+                        : sw.ok
+                        ? 'bg-emerald-950 text-emerald-400 border border-emerald-700'
+                        : sw.door_open
+                        ? 'bg-amber-950 text-amber-400 border border-amber-700'
+                        : 'bg-rose-950 text-rose-400 border border-rose-700'
+                    }`}>
                       {txVal(lang, sw.badge)}
                     </span>
                   </div>
@@ -277,7 +289,13 @@ export default function SensorsTabView({
                   <span className="text-gray-300">{txVal(lang, s.name)}</span>
                   <div className="flex items-center space-x-2">
                     <span className="text-[11px] text-gray-400">{txVal(lang, s.status)}</span>
-                    <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${s.ok ? 'bg-emerald-950 text-emerald-400' : 'bg-rose-950 text-rose-400'}`}>
+                    <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                      s.badge === 'N/A' || s.ok == null
+                        ? 'bg-zinc-900 text-zinc-400'
+                        : s.ok
+                        ? 'bg-emerald-950 text-emerald-400'
+                        : 'bg-rose-950 text-rose-400'
+                    }`}>
                       {txVal(lang, s.badge)}
                     </span>
                   </div>
