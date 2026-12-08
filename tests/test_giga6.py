@@ -33,6 +33,14 @@ class TestGiga6AsLayout(unittest.TestCase):
         ntc = [i for i in _all_items(res) if i.get("id") == "heater_ntc_diagnostic_sensor"]
         self.assertFalse(any(i.get("ok") is False for i in ntc))
 
+    def test_reversed_flag_order_not_judged(self):
+        # Jura J9.2 One Touch (EF631M): flags come as 0001 then 0000
+        res = self._poll("as:078F05DA0001,078F064C0000", "mock_ef631m_as")
+        ntc = [i for i in _all_items(res) if i.get("id") == "heater_ntc_diagnostic_sensor"]
+        self.assertTrue(ntc)
+        self.assertEqual(ntc[0]["badge"], "N/A")
+        self.assertIsNot(ntc[0]["ok"], False)
+
     def test_classic_shunt_reply_still_evaluated(self):
         res = self._poll("as:077206450000,077206A50001", "mock_classic_as")
         ntc = [i for i in _all_items(res) if i.get("id") == "heater_ntc_diagnostic_sensor"]
@@ -142,6 +150,43 @@ class TestGiga6Switches(unittest.TestCase):
         self.assertFalse(sw["water_tank"]["ok"])
         self.assertTrue(sw["drip_tray"]["ok"])
         self.assertIn("Water Tank Low / Empty", alerts)
+
+
+
+class TestJ92Counters(unittest.TestCase):
+    """IMPRESSA J9.2 One Touch (EF631M): counters from a real machine (display total 18403)."""
+
+    def test_total_and_drinks_match_display(self):
+        import tempfile
+        from unittest.mock import patch
+        from spectra_stats.session import JuraStatsSession
+        table = {0x0000: 113, 0x0001: 120, 0x0002: 15883, 0x0004: 606, 0x0005: 313, 0x0006: 66,
+                 0x0008: 80, 0x0009: 28, 0x0013: 467, 0x0014: 305, 0x0021: 11, 0x00E2: 1302}
+
+        class Conn:
+            is_open = True
+            _is_smart_connect = False
+
+            def query_ascii(self, cmd, timeout=1.0):
+                if cmd.startswith("RE:"):
+                    return "re:%04X" % table.get(int(cmd[3:], 16), 0)
+                return None
+
+        with tempfile.TemporaryDirectory() as home, patch.dict("os.environ", {"HOME": home, "USERPROFILE": home}):
+            s = JuraStatsSession("COM_TEST_J9")
+            s.conn = Conn()
+            s.is_legacy_cleartext = True
+            s.address_width = 4
+            s.ef_code = "EF631M"
+            s.telemetry["article_number"] = "13765"
+            mem = {a: table.get(a, 0) for a in range(0x40)}
+            self.assertTrue(s.apply_local_offset_override(mem, article_num="13765"))
+            self.assertEqual(s.total_preparations, 18403)
+            shown = {b["name"]: b["count"] for b in s.get_structured_summary()["beverages"]}
+            self.assertEqual(shown["Coffee"], 15883)
+            self.assertEqual(shown["2 Coffees"], 1302)
+            self.assertEqual(shown["Hot Water"], 305)
+            self.assertEqual(shown["Milk Portion"], 467)
 
 
 if __name__ == "__main__":
