@@ -337,10 +337,12 @@ class HmiDialogsMixin:
 
         # Linux
         if sys.platform.startswith("linux"):
-            # 1. Native GTK3 FileChooserDialog via isolated Python subprocess (works on Omarchy/Hyprland/Wayland/X11 without zenity or tk)
+            # 1. Native GTK3 FileChooserNative via xdg-desktop-portal (honors user's default file chooser
+            #    such as Folio, Dolphin, or Nautilus, and falls back to GTK's built-in dialog if no portal is active).
             try:
                 gtk_script = (
                     "import os, sys\n"
+                    "os.environ.setdefault('GTK_USE_PORTAL', '1')\n"
                     "os.environ.setdefault('GTK_THEME', 'Adwaita:dark')\n"
                     "try:\n"
                     "    import gi\n"
@@ -354,27 +356,20 @@ class HmiDialogsMixin:
                     "if settings:\n"
                     "    try: settings.set_property('gtk-application-prefer-dark-theme', True)\n"
                     "    except Exception: pass\n"
-                    "dlg = Gtk.FileChooserDialog(\n"
-                    "    title='Select Coffee Machine Firmware Target (.apk, .bin, ELF, or Folder)',\n"
-                    "    parent=None,\n"
-                    "    action=Gtk.FileChooserAction.OPEN,\n"
+                    "dlg = Gtk.FileChooserNative.new(\n"
+                    "    'Select Coffee Machine Firmware Target (.apk, .bin, ELF, or Folder)',\n"
+                    "    None,\n"
+                    "    Gtk.FileChooserAction.OPEN,\n"
+                    "    '_Open',\n"
+                    "    '_Cancel',\n"
                     ")\n"
-                    "dlg.add_buttons(\n"
-                    "    '_Cancel', Gtk.ResponseType.CANCEL,\n"
-                    "    'Select Current _Folder', Gtk.ResponseType.APPLY,\n"
-                    "    '_Open File / Folder', Gtk.ResponseType.OK,\n"
-                    ")\n"
-                    "dlg.set_default_size(860, 560)\n"
-                    "dlg.set_keep_above(True)\n"
                     "init_dir = sys.argv[1] if len(sys.argv) > 1 else ''\n"
                     "if init_dir and os.path.isdir(init_dir):\n"
                     "    dlg.set_current_folder(init_dir)\n"
                     "resp = dlg.run()\n"
                     "chosen = ''\n"
-                    "if resp == Gtk.ResponseType.OK:\n"
+                    "if resp == Gtk.ResponseType.ACCEPT:\n"
                     "    chosen = dlg.get_filename() or dlg.get_current_folder() or ''\n"
-                    "elif resp == Gtk.ResponseType.APPLY:\n"
-                    "    chosen = dlg.get_current_folder() or dlg.get_filename() or ''\n"
                     "dlg.destroy()\n"
                     "while Gtk.events_pending():\n"
                     "    Gtk.main_iteration()\n"
@@ -548,10 +543,11 @@ class HmiDialogsMixin:
 
         # Linux
         if sys.platform.startswith("linux"):
-            # 1. Native GTK3 FileChooserDialog via isolated Python subprocess
+            # 1. Native GTK3 FileChooserNative via xdg-desktop-portal
             try:
                 gtk_script = (
                     "import os, sys\n"
+                    "os.environ.setdefault('GTK_USE_PORTAL', '1')\n"
                     "os.environ.setdefault('GTK_THEME', 'Adwaita:dark')\n"
                     "try:\n"
                     "    import gi\n"
@@ -568,23 +564,19 @@ class HmiDialogsMixin:
                     "title = sys.argv[1]\n"
                     "def_name = sys.argv[2]\n"
                     "init_dir = sys.argv[3] if len(sys.argv) > 3 else ''\n"
-                    "dlg = Gtk.FileChooserDialog(\n"
-                    "    title=title,\n"
-                    "    parent=None,\n"
-                    "    action=Gtk.FileChooserAction.SAVE,\n"
-                    ")\n"
-                    "dlg.add_buttons(\n"
-                    "    '_Cancel', Gtk.ResponseType.CANCEL,\n"
-                    "    '_Save', Gtk.ResponseType.OK,\n"
+                    "dlg = Gtk.FileChooserNative.new(\n"
+                    "    title,\n"
+                    "    None,\n"
+                    "    Gtk.FileChooserAction.SAVE,\n"
+                    "    '_Save',\n"
+                    "    '_Cancel',\n"
                     ")\n"
                     "dlg.set_do_overwrite_confirmation(True)\n"
                     "if init_dir and os.path.isdir(init_dir):\n"
                     "    dlg.set_current_folder(init_dir)\n"
                     "dlg.set_current_name(def_name)\n"
-                    "dlg.set_default_size(860, 560)\n"
-                    "dlg.set_keep_above(True)\n"
                     "resp = dlg.run()\n"
-                    "chosen = dlg.get_filename() if resp == Gtk.ResponseType.OK else ''\n"
+                    "chosen = dlg.get_filename() if resp == Gtk.ResponseType.ACCEPT else ''\n"
                     "dlg.destroy()\n"
                     "while Gtk.events_pending():\n"
                     "    Gtk.main_iteration()\n"

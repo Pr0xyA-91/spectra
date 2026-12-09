@@ -184,9 +184,11 @@ def build_encrypted_frame(plaintext: str, key: int = 0x2A) -> bytes:
     body.extend(crypt(raw_pt, key))
     return b"&" + escape_frame(bytes(body)) + b"\r\n"
 
-def decode_encrypted_frame(frame: bytes) -> Optional[str]:
+def decode_encrypted_frame(frame: bytes, strict_ascii: bool = False) -> Optional[str]:
     """
     Decode received '&' frame back to plaintext command.
+    When strict_ascii=True, rejects frames whose decrypted payload contains
+    non-printable/binary noise or does not start with '@'.
     """
     clean = frame.strip(b"\r\n")
     if not clean.startswith(b"&") or len(clean) < 2:
@@ -196,10 +198,81 @@ def decode_encrypted_frame(frame: bytes) -> Optional[str]:
         return None
     key = body[0]
     payload = crypt(body[1:], key)
+    if strict_ascii:
+        for b in payload:
+            if b not in (9, 10, 13) and not (32 <= b <= 126):
+                return None
+        text = payload.decode("ascii")
+        if not text.strip().startswith("@"):
+            return None
+        return text
     try:
         return payload.decode("ascii", errors="replace")
     except Exception:
         return None
+
+
+def is_valid_ascii_reply(cmd_sent: str, resp: Optional[str]) -> bool:
+    """
+    Validate that an ASCII optical/serial reply is genuine Jura protocol text
+    rather than sleeping-machine UART echo or binary line noise (e.g. 'Td¥SC\\nY:').
+    """
+    if not resp or not isinstance(resp, str):
+        return False
+    s = resp.strip()
+    if not s or ":" not in s:
+        return False
+    # Reject control chars and non-ASCII garbage
+    for ch in s:
+        o = ord(ch)
+        if o < 32 or o > 126:
+            return False
+    sent_clean = str(cmd_sent or "").strip()
+    if sent_clean and s == sent_clean:
+        return False
+    low = s.lower()
+    if low.startswith(("ok:", "err:", "?")):
+        return True
+    sent_low = sent_clean.lower()
+    if ":" in sent_low:
+        expected_prefix = sent_low.split(":", 1)[0] + ":"
+        if low.startswith(expected_prefix):
+            return True
+        # Sub-bus gateway replies (e.g. TY$: -> ty$: or ty:)
+        if expected_prefix.endswith("$:") and low.startswith(expected_prefix[:-2] + ":"):
+            return True
+    return False
+
+
+def is_valid_smart_connect_reply(cmd_sent: str, resp: Optional[str]) -> bool:
+    """
+    Validate that a decrypted Smart Connect '@'-protocol reply is well-formed printable
+    ASCII matching the command family, rejecting TX echoes and random noise.
+    """
+    if not resp or not isinstance(resp, str):
+        return False
+    s = resp.strip()
+    if not s or not s.startswith("@"):
+        return False
+    for ch in s:
+        o = ord(ch)
+        if o < 32 or o > 126:
+            return False
+    sent_clean = str(cmd_sent or "").strip()
+    if sent_clean and s == sent_clean:
+        return False
+    low = s.lower()
+    sent_low = sent_clean.lower()
+    if sent_low.startswith("@t0"):
+        # Genuine @T0 handshake replies are '@t0', '@t0:...', '@T0:...' (never bare '@T0' echo)
+        return low.startswith("@t0") and s != "@T0"
+    if sent_low.startswith("@t1"):
+        return low.startswith("@t2:") or low.startswith("@t1")
+    if sent_low.startswith("@t2"):
+        return low.startswith("@t3:") or low.startswith("@t2")
+    if sent_low.startswith("@t3"):
+        return low.startswith("@t3") or low.startswith("@ok")
+    return True
 
 # ============================================================================
 # 3. Protocol Parser Helpers

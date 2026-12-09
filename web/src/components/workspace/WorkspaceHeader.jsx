@@ -14,6 +14,7 @@ import {
   BookOpen,
   Flag,
   Database,
+  Unplug,
 } from 'lucide-react';
 
 function WorkspaceHeader({
@@ -31,11 +32,13 @@ function WorkspaceHeader({
   onSelectPort,
   onRefreshPorts,
   onQuerySensors,
+  isConnected,
   isPolling,
   setIsPolling,
   isInterrogating,
   interrogationProgress,
   onRunInterrogation,
+  onOpenDisconnectModal,
   statsData,
   onOpenServiceReport,
   onOpenExportModal,
@@ -192,6 +195,21 @@ function WorkspaceHeader({
           )}
           <Sparkles className="w-3.5 h-3.5 text-purple-400 z-10" />
           <span className="z-10">{isInterrogating ? t('btnReadingPct', { pct: interrogationProgress }) : t('btnInterrogate')}</span>
+        </button>
+
+        {/* Disconnect Button (Enabled when connected, polling, or cached data is loaded) */}
+        <button
+          onClick={onOpenDisconnectModal}
+          disabled={isInterrogating || (!isConnected && !isPolling && !statsData)}
+          className={`flex items-center space-x-1 px-2.5 py-1 font-bold rounded transition-all font-mono ${
+            isConnected || isPolling || statsData
+              ? 'bg-rose-950/40 hover:bg-rose-900/60 border border-rose-700/70 text-rose-300 cursor-pointer'
+              : 'bg-zinc-900/40 border border-zinc-800 text-zinc-600 cursor-not-allowed opacity-50'
+          }`}
+          title={isConnected || isPolling || statsData ? t('btnDisconnectTitle') : t('btnDisconnectDisabledTitle')}
+        >
+          <Unplug className="w-3.5 h-3.5" />
+          <span>{t('btnDisconnect')}</span>
         </button>
 
         {/* Service Report Trigger Button (Enabled ONLY when read) */}

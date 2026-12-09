@@ -14,6 +14,7 @@ Precedence hierarchy for runtime EEPROM decoding:
 import copy
 import json
 import os
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -113,7 +114,7 @@ def _extract_spec_offsets(spec: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]
 
 def _extract_override_offsets(ov: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     """Normalize an EEPROM offset override dictionary into standard lists."""
-    def _clean(rows: Any) -> List[Dict[str, Any]]:
+    def _clean(rows: Any, is_products: bool = False) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         if not isinstance(rows, list):
             return out
@@ -123,11 +124,21 @@ def _extract_override_offsets(ov: Dict[str, Any]) -> Dict[str, List[Dict[str, An
             addr_i = _parse_addr_int(row.get("addr") if "addr" in row else row.get("addr_hex"))
             if addr_i is None:
                 continue
-            item = {
+            item: Dict[str, Any] = {
                 "name": str(row.get("name") or f"0x{addr_i:04X}").strip(),
                 "addr": addr_i,
                 "addr_hex": f"0x{addr_i:04X}",
             }
+            if is_products:
+                if "is_double" in row:
+                    item["is_double"] = bool(row["is_double"])
+                dbl_i = _parse_addr_int(row.get("double_addr") if "double_addr" in row else row.get("double_addr_hex"))
+                if dbl_i is not None:
+                    item["double_addr"] = dbl_i
+                    item["double_addr_hex"] = f"0x{dbl_i:04X}"
+                raw_code = row.get("code")
+                if isinstance(raw_code, int) and not isinstance(raw_code, bool) and 1 <= raw_code <= 999:
+                    item["code"] = raw_code
             if "byte" in row:
                 item["byte"] = str(row["byte"]).strip().lower()
             if "joe_count" in row:
@@ -138,10 +149,32 @@ def _extract_override_offsets(ov: Dict[str, Any]) -> Dict[str, List[Dict[str, An
         return out
 
     return {
-        "products": _clean(ov.get("products")),
+        "products": _clean(ov.get("products"), is_products=True),
         "maintenance": _clean(ov.get("maintenance")),
         "maintenance_pct": _clean(ov.get("maintenance_pct")),
     }
+
+
+def _extract_base_ef(code: str) -> str:
+    txt = _norm_ef(code)
+    m = re.search(r"(EF\w+)", txt)
+    return m.group(1) if m else txt
+
+
+def _model_name_matches(entry_mf: str, det_model: str) -> bool:
+    mf = (entry_mf or "").strip().lower()
+    dm = (det_model or "").strip().lower()
+    if not mf or not dm:
+        return False
+    if mf == dm:
+        return True
+    # Word-boundary token match prevents short codes like "E6" from matching "E60"/"WE6"
+    # or "E8" from matching "WE8", while still matching "WE8" in "Jura WE8 Chrome".
+    if len(mf) >= 2 and re.search(r"(?<![a-z0-9])" + re.escape(mf) + r"(?![a-z0-9])", dm):
+        return True
+    if len(dm) >= 2 and re.search(r"(?<![a-z0-9])" + re.escape(dm) + r"(?![a-z0-9])", mf):
+        return True
+    return False
 
 
 def _matches_connected(
@@ -150,30 +183,37 @@ def _matches_connected(
     detected_art: str,
     detected_model: str,
 ) -> bool:
+    entry_arts = [str(a).strip() for a in (entry.get("article_numbers") or []) if str(a).strip()]
+    det_art = (detected_art or "").strip()
+    if det_art.lower() in ("unknown", "n/a", "none"):
+        det_art = ""
+
+    # 1. Authoritative article-number check (disambiguates shared-EF models like EF532M E6/E60/WE6)
+    if det_art and entry_arts:
+        return det_art in entry_arts
+
     if HAS_RUST_CORE and _rust_core is not None and hasattr(_rust_core, "machine_matches_connected"):
         try:
             return bool(_rust_core.machine_matches_connected(
                 str(entry.get("ef_code") or ""),
-                [str(a) for a in (entry.get("article_numbers") or [])],
+                entry_arts,
                 str(entry.get("model_family") or ""),
                 str(detected_ef or ""),
-                str(detected_art or ""),
+                det_art,
                 str(detected_model or ""),
             ))
         except Exception:
             pass
-    det_ef = _norm_ef(detected_ef)
-    det_art = (detected_art or "").strip()
-    det_model = (detected_model or "").strip().lower()
 
-    if det_ef and entry.get("ef_code", "").upper() == det_ef:
-        return True
-    if det_art and det_art in entry.get("article_numbers", []):
-        return True
-    if det_model and entry.get("model_family"):
-        mf = entry["model_family"].lower()
-        if mf == det_model or mf in det_model or det_model in mf:
+    det_ef = _norm_ef(detected_ef)
+    entry_ef = _norm_ef(str(entry.get("ef_code") or ""))
+    if det_ef and entry_ef:
+        if entry_ef == det_ef or _extract_base_ef(entry_ef) == _extract_base_ef(det_ef):
             return True
+    if det_art and det_art in entry_arts:
+        return True
+    if _model_name_matches(str(entry.get("model_family") or ""), detected_model):
+        return True
     return False
 
 
@@ -245,12 +285,29 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
         entry["product_labels"] = prods
         entry["maintenance_labels"] = _norm_str_list(prof.get("maintenance_counters"))
 
-    # 2. Verified model specs (docs/models/*.json)
-    for spec_key, spec in specs.items():
-        if not isinstance(spec, dict):
+    # 2. Verified model specs (docs/models/*.json) — deduplicate by spec identity & keep shared-EF articles distinct
+    unique_specs: List[Dict[str, Any]] = []
+    seen_spec_ids = set()
+    ef_spec_counts: Dict[str, int] = {}
+    for _spec_key, spec in specs.items():
+        if not isinstance(spec, dict) or id(spec) in seen_spec_ids:
             continue
-        ef = _norm_ef(spec.get("ef_code") or spec_key)
-        key = ef or str(spec_key)
+        seen_spec_ids.add(id(spec))
+        unique_specs.append(spec)
+        ef_k = _norm_ef(spec.get("ef_code") or "")
+        if ef_k:
+            ef_spec_counts[ef_k] = ef_spec_counts.get(ef_k, 0) + 1
+
+    for spec in unique_specs:
+        ef = _norm_ef(spec.get("ef_code") or "")
+        art_primary = str(spec.get("article_number") or "").strip()
+        if not art_primary and isinstance(spec.get("article_numbers"), list) and spec["article_numbers"]:
+            art_primary = str(spec["article_numbers"][0]).strip()
+        # Keep distinct catalog rows when multiple verified specs share the same ef_code (e.g. E6 15058 vs E60 15082)
+        if ef and ef_spec_counts.get(ef, 0) > 1 and art_primary:
+            key = f"{ef}#{art_primary}"
+        else:
+            key = ef or art_primary or str(spec.get("model_family") or "SPEC")
         entry = _get_or_init(key, ef, str(spec.get("model_family") or key))
         entry["series"] = str(spec.get("series") or entry["series"] or "")
         entry["has_verified_spec"] = True
@@ -470,6 +527,8 @@ def build_offset_patch_payload(
             "products": norms["products"],
             "maintenance": norms["maintenance"],
             "maintenance_pct": norms["maintenance_pct"],
+            "match_machine_display": bool(override.get("match_machine_display", False)),
+            "preparations_coffee_only": bool(override.get("preparations_coffee_only", False)),
             "notes": str(override.get("notes") or ""),
         },
     }
@@ -515,6 +574,8 @@ def import_offset_patch(raw_payload: Any, model_key: Optional[str] = None) -> Tu
         "products": normalized["products"],
         "maintenance": normalized["maintenance"],
         "maintenance_pct": normalized["maintenance_pct"],
+        "match_machine_display": bool(candidate.get("match_machine_display", False)),
+        "preparations_coffee_only": bool(candidate.get("preparations_coffee_only", False)),
         "notes": str(candidate.get("notes") or "Imported into SPECTRA Machine Library."),
     }
 

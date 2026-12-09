@@ -12,6 +12,7 @@ block_cipher = None
 
 added_files = [
     ('profiles_data.json', '.'),
+    ('docs/models', 'docs/models'),
     ('spectra_logo.svg', '.'),
     ('icon.ico', '.'),
     ('spectra_hmi/ai_manifest.json', 'spectra_hmi'),

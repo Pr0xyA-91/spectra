@@ -385,8 +385,24 @@ _ALLOWED_MACHINE_KEYS: Set[str] = {
     "updated_at",
 }
 
-_ALLOWED_OFFSET_SECTIONS: Set[str] = {"products", "maintenance", "maintenance_pct"}
-_ALLOWED_PRODUCT_OFFSET_KEYS: Set[str] = {"code", "name", "addr", "addr_hex", "is_double", "confidence"}
+_ALLOWED_OFFSET_SECTIONS: Set[str] = {
+    "products",
+    "maintenance",
+    "maintenance_pct",
+    "source",
+    "match_machine_display",
+    "preparations_coffee_only",
+}
+_ALLOWED_PRODUCT_OFFSET_KEYS: Set[str] = {
+    "code",
+    "name",
+    "addr",
+    "addr_hex",
+    "is_double",
+    "double_addr",
+    "double_addr_hex",
+    "confidence",
+}
 _ALLOWED_MAINT_OFFSET_KEYS: Set[str] = {"name", "addr", "addr_hex", "confidence"}
 _ALLOWED_PCT_OFFSET_KEYS: Set[str] = {"name", "addr", "addr_hex", "byte", "confidence"}
 
@@ -596,6 +612,18 @@ def _validate_offset_item(item: Any, section: str, path: str) -> Tuple[bool, str
             return False, f"{path}.is_double must be boolean"
         if "code" in item and (isinstance(item["code"], bool) or not isinstance(item["code"], int) or not (1 <= item["code"] <= 999)):
             return False, f"{path}.code must be an integer 1..999"
+        if "double_addr" in item:
+            d_addr = item.get("double_addr")
+            if isinstance(d_addr, bool) or not isinstance(d_addr, int) or not (0 <= d_addr <= 0xFFFF):
+                return False, f"{path}.double_addr must be an integer in 0..65535"
+            if "double_addr_hex" in item:
+                dah = str(item.get("double_addr_hex") or "").strip()
+                if not _HEX_ADDR_RE.fullmatch(dah) or int(dah, 16) != d_addr:
+                    return False, f"{path}.double_addr_hex ({dah!r}) does not match double_addr {d_addr}"
+        elif "double_addr_hex" in item:
+            dah = str(item.get("double_addr_hex") or "").strip()
+            if not _HEX_ADDR_RE.fullmatch(dah):
+                return False, f"{path}.double_addr_hex ({dah!r}) invalid hex address"
 
     if section == "maintenance_pct":
         b = str(item.get("byte") or "low").strip().lower()
@@ -628,7 +656,8 @@ def validate_machine_entry(machine_id: str, entry: Any) -> Tuple[bool, str]:
 
     for opt_str in ("id", "series", "manufacturer", "appliance_type", "article_number", "notes", "updated_at"):
         if opt_str in entry and entry[opt_str] is not None:
-            ok, err = _validate_safe_string(entry[opt_str], f"machines[{machine_id}].{opt_str}", max_len=300, allow_empty=True)
+            max_l = 2000 if opt_str == "notes" else 300
+            ok, err = _validate_safe_string(entry[opt_str], f"machines[{machine_id}].{opt_str}", max_len=max_l, allow_empty=True)
             if not ok:
                 return False, err
 
@@ -657,6 +686,16 @@ def validate_machine_entry(machine_id: str, entry: Any) -> Tuple[bool, str]:
     extra_vo = set(vo.keys()) - _ALLOWED_OFFSET_SECTIONS
     if extra_vo:
         return False, f"machines[{machine_id}].verified_offsets has disallowed sections: {sorted(extra_vo)}"
+
+    if "source" in vo and vo["source"] is not None:
+        ok, err = _validate_safe_string(vo["source"], f"machines[{machine_id}].verified_offsets.source", max_len=100)
+        if not ok:
+            return False, err
+    for flag_k in ("match_machine_display", "preparations_coffee_only"):
+        if flag_k in vo and not isinstance(vo[flag_k], bool):
+            return False, f"machines[{machine_id}].verified_offsets.{flag_k} must be boolean"
+    if vo.get("match_machine_display") and vo.get("preparations_coffee_only"):
+        return False, f"machines[{machine_id}].verified_offsets cannot enable both match_machine_display and preparations_coffee_only"
 
     total_items = 0
     for sec in ("products", "maintenance", "maintenance_pct"):

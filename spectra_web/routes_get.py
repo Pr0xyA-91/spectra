@@ -196,7 +196,12 @@ class GetRoutesMixin:
                     if isinstance(cached_stats, dict):
                         ef = str(cached_stats.get("ef_code") or "")
                         art = str(cached_stats.get("article_number") or "")
-                        mdl = str(cached_stats.get("model_name") or cached_stats.get("model_family") or "")
+                        mdl = str(
+                            cached_stats.get("machine_model")
+                            or cached_stats.get("model_name")
+                            or cached_stats.get("model_family")
+                            or ""
+                        )
                 catalog = machine_library.list_machines(
                     detected_ef=ef,
                     detected_art=art,

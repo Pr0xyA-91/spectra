@@ -1,7 +1,8 @@
 # SPECTRA — Jednoduchá uživatelská příručka (Čeština)
 
+> **Platí pro:** SPECTRA Build `20261209.0955` (Windows & Linux)
 > **Pro koho je tento návod:** Pro servisní techniky i běžné uživatele kávovarů, kteří nechtějí řešit složité programátorské detaily. Návod vás krok za krokem provede základním používáním programu, zapnutím místní AI a opravou špatných počitadel nápojů.
-> **Podporované kávovary:** Jura, Nivona CafeRomatica, Kalerm (Lamanti-KL) a Jetinno (Lamanti-JN).
+> **Podporované kávovary (234 modelů):** Jura (174 profilů), Nivona CafeRomatica (38), Kalerm / Lamanti-KL (13) a Jetinno / Lamanti-JN (9).
 
 <p align="center">
   <img src="images/spectra_overview_workflow.svg" alt="Přehled pracovního okna SPECTRA" width="100%">
@@ -71,9 +72,10 @@ Po připojení portu se v horní části okna ihned začnou automaticky aktualiz
 - **`OBNOVIT`** — okamžitě jednou načte aktuální stav senzorů.
 - **`SLEDUJI` / `SPUSTIT SLEDOVÁNÍ`** — zapíná nebo pozastavuje průběžné živé sledování teplot a spínačů (každou vteřinu).
 - **`⚡ NAČÍST STROJ`** — **nejdůležitější tlačítko!** Přečte z paměti kávovaru kompletní historii nápojů, počty čištění/odvápnění, sériové číslo a případné závady. *(Bez kliknutí na toto tlačítko zůstanou záložky Nápoje, Údržba a Přehled prázdné.)*
-- **`PROTOKOL`** — vytvoří přehledný servisní protokol připravený k tisku nebo uložení do PDF pro zákazníka.
+- **`PROTOKOL` & `ARCHIV`** — vytvoří přehledný servisní protokol připravený k tisku nebo uložení do PDF pro zákazníka a uloží jej do lokálního fulltextového archivu protokolů (`SQLite`).
 - **`EXPORTOVAT`** — uloží naměřená data do souboru (`.json`, `.csv`, `.txt`) nebo vytvoří diagnostický balíček.
-- **`AI: VYP` / `AI: ZAP`** — hlavní vypínač místní umělé inteligence (ve výchozím stavu vypnuto, aby šetřila paměť počítače).
+- **`AKTUALIZACE` (`UPDATE`) & `OFFSET DB`** — ověří dostupnost novější verze SPECTRA (s kontrolou SHA-256) nebo stáhne digitálně podepsané (Ed25519) aktualizace paměťových map kávovarů bez nutnosti přeinstalace programu.
+- **`AI: VYP` / `AI: ZAP`** — hlavní vypínač místní umělé inteligence (`llama.cpp` na `127.0.0.1:11435`, ve výchozím stavu vypnuto, aby šetřila paměť počítače).
 - **`NASTAVENÍ`** — otevírá okno nastavení (jazyk, stahování AI modelů, knihovna kávovarů, opravy počitadel, GitHub).
 
 ### Přehled hlavních záložek
@@ -93,19 +95,21 @@ Po připojení portu se v horní části okna ihned začnou automaticky aktualiz
   <img src="images/spectra_ai_and_offset_calibration.svg" alt="Lokální AI a oprava offsetů ve SPECTRA" width="100%">
 </p>
 
-SPECTRA umí používat **lokální umělou inteligenci (AI)**, která běží **přímo ve vašem počítači**.
+SPECTRA používá **lokální umělou inteligenci (AI)** postavenou přímo na přenosném enginu **`llama.cpp`** (`127.0.0.1:11435` s automatickým využitím Vulkan GPU nebo CPU) a modelech **Google Gemma 3 / Gemma 4**.
 - **Nic se nikam neodesílá** — vaše data zůstávají u vás a AI funguje i bez internetu (jakmile jednou stáhnete model).
-- **Nepotřebujete nic instalovat ručně** — SPECTRA si vše stáhne a nastaví sama do své vlastní složky.
+- **Nepotřebujete nic instalovat ručně** (ani Ollama) — SPECTRA si ověřený engine i model (SHA-256) stáhne a nastaví sama do své vlastní složky.
 - **Ve výchozím stavu je AI vypnutá** (`0 MB RAM`), aby nezpomalovala slabší notebooky.
 
 ### Krok 1: Stažení AI modelu (stačí udělat jen jednou)
 1. Klikněte v horní liště na **`NASTAVENÍ`** (zůstáváte v první záložce **`Lokální AI a modely`**).
-2. V dolní části vyberte jeden z přednastavených modelů podle toho, kolik má váš počítač operační paměti (RAM):
-   - **`qwen2.5:0.5b`** *(nejlehčí, stačí 4–8 GB RAM)* — velmi rychlý model pro textovou diagnostiku a souhrny pro zákazníka.
-   - **`gemma3:1b`** *(doporučený základ)* — výborný poměr rychlosti a kvality v češtině.
-   - **`gemma3:4b (Vision)`** *(pro počítače s 8–16+ GB RAM)* — **umí číst obrázky a snímky obrazovky** (skvělé, pokud chcete opravovat počitadla jen z fotky aplikace J.O.E.!).
+2. V dolní části vyberte jeden z přednastavených modelů Google Gemma podle toho, kolik má váš počítač operační paměti (RAM):
+   - **`gemma3:1b`** *(~770 MB, stačí 4 GB+ RAM)* — nejlehčí a velmi rychlý model pro textovou diagnostiku a souhrny pro zákazníka v češtině.
+   - **`gemma3:4b (Vision)`** *(~3,2 GB, pro počítače s 8 GB+ RAM)* — **umí číst obrázky a snímky obrazovky** (skvělé, pokud chcete opravovat počitadla jen z fotky aplikace J.O.E. nebo displeje!).
+   - **`gemma4:e2b (Vision)`** *(~3,9 GB, 8 GB+ RAM)* — moderní rychlý multimodální model nové generace (text + fotky, 128K kontext).
+   - **`gemma4:e4b (Vision)`** *(~5,7 GB, 16 GB+ RAM / >=8 GB VRAM)* — ještě přesnější čtení fotek LCD/PCB a česká/německá diagnostika.
+   - **`gemma4:26b` / `gemma4:31b`** *(pracovní stanice s 24–32 GB+ RAM)* — špičková přesnost pro náročné analýzy.
 3. Klikněte na **`Stáhnout model`**.
-4. Program sám projde 3 kroky (stažení přenosného AI enginu, jeho spuštění a stažení vybraného modelu) a ukáže přehledný ukazatel průběhu v procentech.
+4. Program sám projde 3 kroky (stažení přenosného enginu `llama.cpp`, stažení a ověření modelu GGUF, spuštění na `127.0.0.1:11435`) a ukáže přehledný ukazatel průběhu v procentech.
 5. V rozbalovacím seznamu **`Výchozí AI model`** zkontrolujte, že je vybraný váš stažený model.
 6. Doporučujeme nechat zaškrtnutou volbu **`Automaticky uvolnit model z paměti RAM ihned po dokončení každé úlohy`** — počítač tak zůstane svižný.
 
@@ -181,6 +185,6 @@ Pokud chcete jedním kliknutím posílat ověřené opravy počitadel nebo diagn
 | **Program nevidí připojený kabel / port** | Zkontrolujte, že nemáte otevřený jiný servisní program (Jura SW, PuTTY apod.), který by port blokoval. Klikněte na ikonu obnovení vedle seznamu portů. |
 | **Záložky Nápoje / Údržba jsou prázdné** | Je potřeba nejprve kliknout na **`⚡ NAČÍST STROJ`** v horní liště — živé sledování čte jen teploty a spínače, historii čte až toto tlačítko. |
 | **Kalibrace ze screenshotu hlásí chybu Vision modelu** | Otevřete **`NASTAVENÍ → Lokální AI a modely`**, stáhněte model **`gemma3:4b`**, vyberte ho jako výchozí a zkuste kalibraci znovu. |
-| **Počítač je při spuštěné AI pomalý** | Zkontrolujte v `NASTAVENÍ`, že máte vybraný lehký model (`qwen2.5:0.5b` nebo `gemma3:1b`) a zaškrtnuté automatické uvolnění z RAM po dokončení úlohy. Když AI nepotřebujete, klikněte na **`AI: ZAP`** pro její vypnutí. |
+| **Počítač je při spuštěné AI pomalý** | Zkontrolujte v `NASTAVENÍ`, že máte vybraný lehký model (`gemma3:1b` nebo `gemma3:4b`) a zaškrtnuté automatické uvolnění z RAM po dokončení úlohy. Když AI nepotřebujete, klikněte na **`AI: ZAP`** pro její vypnutí. |
 | **Chci vrátit původní (tovární) počitadla před opravou** | Otevřete **`NASTAVENÍ → Vlastní úpravy a kalibrace`** a u příslušného stroje klikněte na **`Vrátit původní`**. |
 | **Potřebuji zjistit, proč něco hlásí chybu** | Klikněte na malou ikonu broučka **`🐞`** v pravém horním rohu — otevře se okno s podrobným záznamem událostí, který můžete jedním kliknutím zkopírovat. |

@@ -1240,8 +1240,11 @@ class JuraSerialConnection:
             else self._query_raw_ascii(cmd_clean, timeout=timeout)
         )
         if ans is not None:
-            self.wire_mode = "raw_ascii"
-            return ans
+            import jura_protocol as jp
+            if jp.is_valid_ascii_reply(cmd_clean, ans):
+                self.wire_mode = "raw_ascii"
+                return ans
+            return None
 
         return None
 
@@ -1269,7 +1272,7 @@ class JuraSerialConnection:
                 if _lab_authorized
                 else self._query_wire_4to1_ascii(cmd_clean, timeout=probe_timeout, carrier=carrier)
             )
-            if ans_wire and ":" in ans_wire:
+            if ans_wire and jp.is_valid_ascii_reply(cmd_clean, ans_wire):
                 self.wire_mode = "wire_4to1_ascii"
                 self.wire_carrier = carrier
                 return ans_wire
@@ -1293,12 +1296,14 @@ class JuraSerialConnection:
                 search_idx = next_amp
                 continue
             frame = decoded[amp:end + 2]
-            pt = jp.decode_encrypted_frame(frame)
+            pt = jp.decode_encrypted_frame(frame, strict_ascii=True)
             if pt is None:
                 search_idx = amp + 1
                 continue
             search_idx = end + 2
             if pt.strip() == cmd_clean:
+                continue
+            if not jp.is_valid_smart_connect_reply(cmd_clean, pt):
                 continue
             return pt
         return None
