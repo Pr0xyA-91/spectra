@@ -1,0 +1,199 @@
+{
+  "ef_code": "EF631M",
+  "model_family": "IMPRESSA J9.2 One Touch",
+  "article_number": "13765",
+  "article_numbers": [
+    "13765"
+  ],
+  "address_width": 4,
+  "notes": "Verified against the machine's own statistics screen (Dec 2026): Ristretto 120, Espresso 113, Coffee 15883, 2 Coffees 1302, Cappuccino 606, Latte Macchiato 313, Ground Coffee 66, Hot Water 305, Milk 467; Cleaning 80, Descaling 28, Cappuccino cleaning 11. The display total (18403) counts coffee preparations only, a double once. Same counter layout as the Z5 (singles at 0x0000-0x0006, doubles at 0x00E0-0x00E2); 2 Espressi / 2 Ristretti were 0, so their order follows the Z5 layout.",
+  "verified_offsets": {
+    "source": "manual_mapping_ef631m",
+    "preparations_coffee_only": true,
+    "products": [
+      {
+        "name": "Ristretto",
+        "addr": 1,
+        "addr_hex": "0x0001",
+        "is_double": false
+      },
+      {
+        "name": "2 Ristretti",
+        "addr": 225,
+        "addr_hex": "0x00E1",
+        "is_double": true
+      },
+      {
+        "name": "Espresso",
+        "addr": 0,
+        "addr_hex": "0x0000",
+        "is_double": false
+      },
+      {
+        "name": "2 Espressi",
+        "addr": 224,
+        "addr_hex": "0x00E0",
+        "is_double": true
+      },
+      {
+        "name": "Coffee",
+        "addr": 2,
+        "addr_hex": "0x0002",
+        "is_double": false
+      },
+      {
+        "name": "2 Coffees",
+        "addr": 226,
+        "addr_hex": "0x00E2",
+        "is_double": true
+      },
+      {
+        "name": "Cappuccino",
+        "addr": 4,
+        "addr_hex": "0x0004",
+        "is_double": false
+      },
+      {
+        "name": "Latte Macchiato",
+        "addr": 5,
+        "addr_hex": "0x0005",
+        "is_double": false
+      },
+      {
+        "name": "Ground Coffee",
+        "addr": 6,
+        "addr_hex": "0x0006",
+        "is_double": false
+      },
+      {
+        "name": "Hot Water",
+        "addr": 20,
+        "addr_hex": "0x0014",
+        "is_double": false
+      },
+      {
+        "name": "Milk Portion",
+        "addr": 19,
+        "addr_hex": "0x0013",
+        "is_double": false
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Cleaning",
+        "addr": 8,
+        "addr_hex": "0x0008"
+      },
+      {
+        "name": "Descaling",
+        "addr": 9,
+        "addr_hex": "0x0009"
+      },
+      {
+        "name": "Cappuccino Cleaning",
+        "addr": 33,
+        "addr_hex": "0x0021"
+      }
+    ]
+  },
+  "custom_registers": {
+    "0000": {
+      "name": "Espresso",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0001": {
+      "name": "Ristretto",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0002": {
+      "name": "Coffee",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0004": {
+      "name": "Cappuccino",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0005": {
+      "name": "Latte_Macchiato",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0006": {
+      "name": "Ground_Coffee",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0008": {
+      "name": "Cleaning_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0009": {
+      "name": "Descaling_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0013": {
+      "name": "Milk_Portion",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0014": {
+      "name": "Hot_Water",
+      "description": "Product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    },
+    "0021": {
+      "name": "Cappuccino_Cleaning_Count",
+      "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "00E0": {
+      "name": "2_Espressi",
+      "description": "Double-cup product counter - 0 when mapped, order from the Z5 layout",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    },
+    "00E1": {
+      "name": "2_Ristretti",
+      "description": "Double-cup product counter - 0 when mapped, order from the Z5 layout",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "theoretical"
+    },
+    "00E2": {
+      "name": "2_Coffees",
+      "description": "Double-cup product counter - verified against the machine's statistics screen",
+      "category": "counters",
+      "unit": "preparations",
+      "status": "mapped"
+    }
+  }
+}

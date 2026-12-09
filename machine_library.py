@@ -113,7 +113,7 @@ def _extract_spec_offsets(spec: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]
 
 def _extract_override_offsets(ov: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     """Normalize an EEPROM offset override dictionary into standard lists."""
-    def _clean(rows: Any) -> List[Dict[str, Any]]:
+    def _clean(rows: Any, is_products: bool = False) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         if not isinstance(rows, list):
             return out
@@ -123,11 +123,21 @@ def _extract_override_offsets(ov: Dict[str, Any]) -> Dict[str, List[Dict[str, An
             addr_i = _parse_addr_int(row.get("addr") if "addr" in row else row.get("addr_hex"))
             if addr_i is None:
                 continue
-            item = {
+            item: Dict[str, Any] = {
                 "name": str(row.get("name") or f"0x{addr_i:04X}").strip(),
                 "addr": addr_i,
                 "addr_hex": f"0x{addr_i:04X}",
             }
+            if is_products:
+                if "is_double" in row:
+                    item["is_double"] = bool(row["is_double"])
+                dbl_i = _parse_addr_int(row.get("double_addr") if "double_addr" in row else row.get("double_addr_hex"))
+                if dbl_i is not None:
+                    item["double_addr"] = dbl_i
+                    item["double_addr_hex"] = f"0x{dbl_i:04X}"
+                raw_code = row.get("code")
+                if isinstance(raw_code, int) and not isinstance(raw_code, bool) and 1 <= raw_code <= 999:
+                    item["code"] = raw_code
             if "byte" in row:
                 item["byte"] = str(row["byte"]).strip().lower()
             if "joe_count" in row:
@@ -138,7 +148,7 @@ def _extract_override_offsets(ov: Dict[str, Any]) -> Dict[str, List[Dict[str, An
         return out
 
     return {
-        "products": _clean(ov.get("products")),
+        "products": _clean(ov.get("products"), is_products=True),
         "maintenance": _clean(ov.get("maintenance")),
         "maintenance_pct": _clean(ov.get("maintenance_pct")),
     }
@@ -470,6 +480,8 @@ def build_offset_patch_payload(
             "products": norms["products"],
             "maintenance": norms["maintenance"],
             "maintenance_pct": norms["maintenance_pct"],
+            "match_machine_display": bool(override.get("match_machine_display", False)),
+            "preparations_coffee_only": bool(override.get("preparations_coffee_only", False)),
             "notes": str(override.get("notes") or ""),
         },
     }
@@ -515,6 +527,8 @@ def import_offset_patch(raw_payload: Any, model_key: Optional[str] = None) -> Tu
         "products": normalized["products"],
         "maintenance": normalized["maintenance"],
         "maintenance_pct": normalized["maintenance_pct"],
+        "match_machine_display": bool(candidate.get("match_machine_display", False)),
+        "preparations_coffee_only": bool(candidate.get("preparations_coffee_only", False)),
         "notes": str(candidate.get("notes") or "Imported into SPECTRA Machine Library."),
     }
 

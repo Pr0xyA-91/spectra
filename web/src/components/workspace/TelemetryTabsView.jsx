@@ -211,11 +211,11 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
               <div className="flex justify-between text-xs font-mono">
                 <span className="text-gray-300">{t('maintClarisFilter')}</span>
                 <span className="text-sky-400 font-bold">
-                  {filterSw?.ok ? t('maintFilterActive') : t('maintFilterBypass')}
+                  {filterSw?.active ? t('maintFilterActive') : t('maintFilterBypass')}
                 </span>
               </div>
               <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                <div className="h-full bg-sky-500" style={{ width: filterSw?.ok ? '60%' : '0%' }} />
+                <div className="h-full bg-sky-500" style={{ width: filterSw?.active ? '60%' : '0%' }} />
               </div>
             </div>
           </div>

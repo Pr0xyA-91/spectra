@@ -92,8 +92,8 @@ function KpiRibbon({
           <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">
             {t('kpiDripTray')}
           </div>
-          <div className={`text-xs font-bold font-mono my-1 ${traySw ? (traySw.ok ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-            {traySw ? (traySw.ok ? t('kpiInserted') : t('kpiMissing')) : '---'}
+          <div className={`text-xs font-bold font-mono my-1 ${traySw ? (traySw.ok ? 'text-emerald-400' : (traySw.door_open ? 'text-amber-400' : 'text-rose-400')) : 'text-zinc-500'}`}>
+            {traySw ? (traySw.ok ? t('kpiInserted') : (traySw.door_open ? t('kpiDoorOpen') : t('kpiMissing'))) : '---'}
           </div>
           <div className="text-[10px] text-gray-500 truncate">{hasTelem ? t('kpiContactSwitch') : t('kpiStandby')}</div>
         </div>
