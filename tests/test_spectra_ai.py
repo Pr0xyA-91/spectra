@@ -1208,7 +1208,7 @@ class TestTxtCalibrationIdentityAndHarvester(unittest.TestCase):
                     with urllib.request.urlopen(req, timeout=5) as resp:
                         res = json.loads(resp.read().decode("utf-8"))
                     self.assertTrue(res["success"])
-                    self.assertEqual(res["saved_key"], "EF532M")
+                    self.assertEqual(res["saved_key"], "EF532M:15364")
                     self.assertEqual(res["updated_stats"]["machine_model"], "Jura E8 (NA)")
                     self.assertEqual(res["updated_stats"]["total_preparations"], 50)
                     self.assertEqual(res["updated_stats"]["total_cups"], 42)
@@ -1216,11 +1216,11 @@ class TestTxtCalibrationIdentityAndHarvester(unittest.TestCase):
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/offsets/overrides", timeout=5) as resp:
                         ov_list = json.loads(resp.read().decode("utf-8"))
                     self.assertTrue(ov_list["success"])
-                    self.assertIn("EF532M", ov_list["overrides"])
+                    self.assertIn("EF532M:15364", ov_list["overrides"])
 
                     del_req = urllib.request.Request(
                         f"http://127.0.0.1:{port}/api/offsets/delete",
-                        data=json.dumps({"key": "EF532M"}).encode("utf-8"),
+                        data=json.dumps({"key": "EF532M:15364"}).encode("utf-8"),
                         headers={"Content-Type": "application/json"},
                         method="POST",
                     )

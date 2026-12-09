@@ -6,7 +6,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
   const [availablePorts, setAvailablePorts] = useState([]);
   const [selectedPort, setSelectedPort] = useState('');
   const [isConnected, setIsConnected] = useState(false);
-  const [isPolling, setIsPolling] = useState(true);
+  const [isPolling, setIsPolling] = useState(false);
   const [isInterrogating, setIsInterrogating] = useState(false);
   const [hardwareError, setHardwareError] = useState(null);
   const [connectionStatusText, setConnectionStatusText] = useState(() => createTranslator(lang)('detectingPorts'));
@@ -160,13 +160,12 @@ export function useHardwareTelemetry({ lang, langRef }) {
           ports[0];
         activePortRef.current = hwPort;
         setSelectedPort(hwPort);
-        setIsPolling(true);
-        querySensors(true, hwPort);
+        setConnectionStatusText(createTranslator(langRef.current)('connStandby', { port: hwPort }));
       }
     } catch (e) {
       console.warn('API error fetching ports:', e);
     }
-  }, [querySensors]);
+  }, [langRef]);
 
   const fetchCalibration = useCallback(async () => {
     try {
@@ -234,6 +233,14 @@ export function useHardwareTelemetry({ lang, langRef }) {
         setInterrogationProgress(100);
         setInterrogationStage(createTranslator(langRef.current)('stageComplete'));
         setStatsData(data);
+        if (data.live_sensors && typeof data.live_sensors === 'object') {
+          setLiveData(data.live_sensors);
+        }
+        pollFailCountRef.current = 0;
+        setHardwareError(null);
+        setIsConnected(true);
+        setIsPolling(true);
+        setLastTimestamp(data.timestamp || new Date().toLocaleTimeString());
         setConnectionStatusText(createTranslator(langRef.current)('connInterrogateComplete', { model: data.machine_model || 'Appliance', preps: data.total_preparations || 0 }));
       }
     } catch (err) {
@@ -288,6 +295,76 @@ export function useHardwareTelemetry({ lang, langRef }) {
     }
   }, [txCommand, selectedPort, querySensors]);
 
+  const confirmMachineModel = useCallback(async (candidate) => {
+    if (!candidate) return false;
+    try {
+      const res = await fetch('/api/session/confirm_model', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          article_number: candidate.article_number || '',
+          ef_code: candidate.ef_code || '',
+          model_family: candidate.model_family || '',
+        }),
+      });
+      const data = await parseJsonResponse(res);
+      if (data && data.success && data.updated_stats) {
+        setStatsData(data.updated_stats);
+        return true;
+      }
+    } catch (err) {
+      console.warn('Error confirming machine model:', err);
+    }
+    return false;
+  }, []);
+
+  const disconnectSession = useCallback(async (clearCache = true) => {
+    const shouldClear = Boolean(clearCache);
+    if (sensorAbortRef.current) {
+      try { sensorAbortRef.current.abort(); } catch {}
+      sensorAbortRef.current = null;
+    }
+    activePollIdRef.current += 1;
+    inFlightPollRef.current = false;
+    pollFailCountRef.current = 0;
+    setIsPolling(false);
+    setIsConnected(false);
+    setHardwareError(null);
+
+    // Update UI state immediately so a wedged/unplugged USB serial read can never block clearing
+    const portLabel = activePortRef.current || '---';
+    const tr = createTranslator(langRef.current);
+    if (shouldClear) {
+      setStatsData(null);
+      setLiveData({ switches: [], sensors: [], telemetry: {}, alerts: [] });
+      setBusEvents([]);
+      setTxResponseHistory([]);
+      setLastTimestamp('---');
+      setConnectionStatusText(tr('connDisconnectedCleared', { port: portLabel }));
+    } else {
+      setConnectionStatusText(tr('connDisconnectedKept', { port: portLabel }));
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      try { controller.abort(); } catch {}
+    }, 3000);
+    try {
+      await fetch('/api/session/disconnect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clear_cache: shouldClear }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Error disconnecting session:', err);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }, [langRef]);
+
   return {
     availablePorts,
     selectedPort,
@@ -301,6 +378,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
     hardwareError,
     setHardwareError,
     connectionStatusText,
+    setConnectionStatusText,
     lastTimestamp,
     liveData,
     setLiveData,
@@ -318,6 +396,8 @@ export function useHardwareTelemetry({ lang, langRef }) {
     querySensors,
     fetchPorts,
     runFullInterrogation,
+    disconnectSession,
     handleTransmitCommand,
+    confirmMachineModel,
   };
 }

@@ -2,13 +2,35 @@
 """SPECTRA Jura scalar, thermal, date, GS1, and brew-unit position decoders."""
 
 from datetime import datetime
-from typing import Any, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from spectra_stats.calibration import (
     DUAL_HEATER_EFS,
     _rust_core,
     is_rust_core_enabled,
 )
+
+
+def decode_hw_article(eeprom: Dict[int, int]) -> Optional[str]:
+    """
+    Decode the 5-digit Jura hardware article number from EEPROM words 0x007E (high byte)
+    and 0x007F (low byte). Supports articles whose low byte is 0x00 (e.g. 15104 = 0x3B00,
+    15360 = 0x3C00) while rejecting unprogrammed 0xFFFF / 0x0000 words.
+    """
+    if 0x7E not in eeprom or 0x7F not in eeprom:
+        return None
+    hi_w = eeprom.get(0x7E, 0)
+    lo_w = eeprom.get(0x7F, 0)
+    if hi_w in (0, 0xFFFF) or lo_w == 0xFFFF:
+        return None
+    hi_b = (hi_w >> 8) if (hi_w & 0xFF00) else (hi_w & 0xFF)
+    lo_b = (lo_w >> 8) if (lo_w & 0xFF00) else (lo_w & 0xFF)
+    if hi_b <= 0:
+        return None
+    cand = (hi_b << 8) | lo_b
+    if 10000 <= cand <= 99999:
+        return str(cand)
+    return None
 
 def decode_jura_date(val: int) -> Optional[datetime]:
     """

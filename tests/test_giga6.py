@@ -299,6 +299,19 @@ class TestUniversalSpecSchemaAndRegisterCsv(unittest.TestCase):
                 self.assertEqual(rows[id_addr]["Decimal"], "")
                 self.assertEqual(rows[id_addr]["Status"], "redacted")
 
+    def test_shared_ef_does_not_hijack_unknown_article_while_single_family_ef_shares_layout(self):
+        import profiles_db
+
+        profiles_db.invalidate_model_specs_cache()
+        # EF532M is shared across distinct models (E6 15058, E60 15082, WE6 15417):
+        # an uncatalogued article must NOT fall back to E6's spec.
+        self.assertIsNone(profiles_db.get_model_spec("EF532M V01.31", article_number="15999"))
+        # EF631M is a single model family (IMPRESSA J9.2 One Touch): regional/color
+        # article variants still inherit the verified EF631M counter layout.
+        spec_j92 = profiles_db.get_model_spec("EF631M", article_number="13587")
+        self.assertIsNotNone(spec_j92)
+        self.assertEqual(spec_j92["ef_code"], "EF631M")
+
 
 if __name__ == "__main__":
     unittest.main()

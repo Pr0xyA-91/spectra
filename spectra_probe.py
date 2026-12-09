@@ -717,19 +717,11 @@ def decode_machine_identity(eeprom: Dict[int, int], gateways: Dict[str, str]) ->
     elif "Z5" in ty.upper() or "EF642" in ty.upper():
         ident["platform_family"] = "Motorola 68HC (Legacy Top-Tronic)"
 
-    # Factory Article Number from 0x007E / 0x007F (RL78 standard)
-    if 0x007E in eeprom and 0x007F in eeprom:
-        w_7e = eeprom[0x007E]
-        w_7f = eeprom[0x007F]
-        art_calc = ((w_7e >> 8) << 8) | (w_7f >> 8)
-        if 10000 <= art_calc <= 99999:
-            ident["article_number"] = str(art_calc)
-
-    # Fallback article from 0x0030
-    if ident["article_number"] == "N/A":
-        art_30 = eeprom.get(0x0030, 0)
-        if 10000 <= art_30 <= 99999:
-            ident["article_number"] = str(art_30)
+    # Factory Article Number from 0x007E / 0x007F (RL78 & modern Jura standard)
+    from spectra_stats.decoders import decode_hw_article
+    art_calc = decode_hw_article(eeprom)
+    if art_calc:
+        ident["article_number"] = art_calc
 
     ident["appliance_number"] = eeprom.get(0x0030, 0)
 

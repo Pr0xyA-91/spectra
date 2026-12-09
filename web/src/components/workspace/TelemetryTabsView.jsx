@@ -355,6 +355,7 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
   selectedPort,
   isInterrogating,
   onRunInterrogation,
+  onConfirmModel,
 }) {
   return (
     <div className={`p-4 border rounded ${theme.surfaceClass} space-y-4`}>
@@ -390,9 +391,30 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
           <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-2">
             <div className="text-gray-500 font-bold uppercase text-[10px]">{t('electronicIdentity')}</div>
-            <div className="flex justify-between py-1 border-b border-gray-800/60">
+            <div className="flex justify-between items-center py-1 border-b border-gray-800/60 gap-2">
               <span className="text-gray-400">{t('lblMachineModel')}</span>
-              <strong className="text-white">{statsData?.machine_model || '---'}</strong>
+              <span className="flex items-center gap-1.5">
+                <strong className="text-white">{statsData?.machine_model || '---'}</strong>
+                {statsData?.article_number && statsData.article_number !== 'N/A' && statsData.article_number !== 'Unknown' && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-700/60 text-sky-300">
+                    #{statsData.article_number}
+                  </span>
+                )}
+                {statsData?.detection_confidence && (
+                  <span
+                    className={`text-[9px] px-1.5 py-0.5 rounded border uppercase ${
+                      statsData.detection_confidence === 'high'
+                        ? 'bg-emerald-950/70 border-emerald-700/60 text-emerald-300'
+                        : statsData.detection_confidence === 'medium'
+                          ? 'bg-amber-950/70 border-amber-700/60 text-amber-300'
+                          : 'bg-rose-950/70 border-rose-700/60 text-rose-300'
+                    }`}
+                    title={statsData.detection_source || ''}
+                  >
+                    {statsData.detection_source || statsData.detection_confidence}
+                  </span>
+                )}
+              </span>
             </div>
             <div className="flex justify-between py-1 border-b border-gray-800/60">
               <span className="text-gray-400">{t('lblFirmwareString')}</span>
@@ -439,6 +461,41 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
               <strong className="text-white">{selectedPort}</strong>
             </div>
           </div>
+          {Array.isArray(statsData?.candidate_models) && statsData.candidate_models.length > 1 && onConfirmModel && (
+            <div className={`md:col-span-2 p-3 rounded border space-y-2 ${
+              statsData?.detection_confidence !== 'high'
+                ? 'bg-amber-950/30 border-amber-600/60'
+                : 'bg-black/40 border-gray-800'
+            }`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                  {statsData?.detection_confidence !== 'high'
+                    ? 'Shared EF Firmware — Confirm Exact Model Variant'
+                    : 'Shared EF Firmware Variants (1-Click Switch)'}
+                </span>
+                <span className="text-[10px] text-gray-400">{statsData?.ef_code}</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {statsData.candidate_models.map((cand) => {
+                  const isCurrent = String(statsData?.article_number || '') === String(cand.article_number || '');
+                  return (
+                    <button
+                      key={`${cand.ef_code}-${cand.article_number}`}
+                      type="button"
+                      onClick={() => onConfirmModel(cand)}
+                      className={`px-2.5 py-1 rounded text-[11px] font-mono border transition-colors ${
+                        isCurrent
+                          ? 'bg-emerald-900/50 border-emerald-500 text-emerald-200 font-bold'
+                          : 'bg-black/50 border-gray-700 text-gray-200 hover:border-amber-400 hover:text-amber-200'
+                      }`}
+                    >
+                      {cand.model_family} {cand.article_number ? `(#${cand.article_number})` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

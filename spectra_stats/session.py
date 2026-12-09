@@ -23,6 +23,7 @@ from spectra_stats.calibration import (
 )
 from spectra_stats.decoders import (
     calculate_gs1_check_digit,
+    decode_hw_article,
     decode_jura_date,
 )
 from spectra_stats.live_sensors import query_live_sensors
@@ -58,6 +59,9 @@ class JuraStatsSession:
         self.protocol_mode = "Auto-Detecting"
         self.power_spec = "Standard (230V / 50Hz)"
         self.profile = profiles_db.DEFAULT_PROFILE
+        self.detection_source = "unknown"
+        self.detection_confidence = "low"
+        self.candidate_models: List[Dict[str, Any]] = []
         self.counters: Dict[int, int] = {}
         self.total_preparations = 0
         self.total_cups = 0
@@ -508,9 +512,94 @@ class JuraStatsSession:
                         self.power_spec = f"IC Code: {raw_ic}"
                     self.log(f"Machine Power Rating: {self.power_spec}")
 
-                # Determine EEPROM address width and architecture
+                # Determine EEPROM address width early so we can probe hardware article (0x7E/0x7F)
+                # BEFORE selecting architecture flags and EEPROM block-sweep lists.
+                auto_detected_two_digit = False
                 is_two_digit = (
                     self.profile.get("address_width") == 2
+                    or any(self.ef_code.upper().startswith(p) for p in TWO_DIGIT_ADDRESS_EFS)
+                )
+                address_width = 2 if is_two_digit else 4
+
+                eeprom: Dict[int, int] = {}
+                early_hw_article: Optional[str] = None
+                early_re_supported = True
+                addr_7e = "7E" if address_width == 2 else "007E"
+                ans_7e = self.conn.query_ascii(f"RE:{addr_7e}", timeout=0.8)
+                if ans_7e and ans_7e.lower().startswith("re:"):
+                    try:
+                        eeprom[0x7E] = int(ans_7e[3:].strip(), 16)
+                    except ValueError:
+                        pass
+                    addr_7f = "7F" if address_width == 2 else "007F"
+                    ans_7f = self.conn.query_ascii(f"RE:{addr_7f}", timeout=0.8)
+                    if ans_7f and ans_7f.lower().startswith("re:"):
+                        try:
+                            eeprom[0x7F] = int(ans_7f[3:].strip(), 16)
+                        except ValueError:
+                            pass
+                    # Universal 2-digit EEPROM auto-detection:
+                    # Legacy 2-digit MCUs (e.g. E-LINE / Top-Tronic) silently truncate
+                    # 4-digit addresses like RE:007E / RE:007F to the first two hex digits (00),
+                    # returning identical word 0x0000 for both. Verify with 2-digit RE:7E / RE:7F.
+                    if (
+                        address_width == 4
+                        and 0x7E in eeprom
+                        and 0x7F in eeprom
+                        and eeprom[0x7E] == eeprom[0x7F]
+                    ):
+                        ans_7e_2 = self.conn.query_ascii("RE:7E", timeout=0.8)
+                        ans_7f_2 = self.conn.query_ascii("RE:7F", timeout=0.8) if (ans_7e_2 and ans_7e_2.lower().startswith("re:")) else None
+                        if (
+                            ans_7e_2 and ans_7e_2.lower().startswith("re:")
+                            and ans_7f_2 and ans_7f_2.lower().startswith("re:")
+                        ):
+                            try:
+                                v7e_2 = int(ans_7e_2[3:].strip(), 16)
+                                v7f_2 = int(ans_7f_2[3:].strip(), 16)
+                                if v7e_2 != v7f_2 or v7e_2 != eeprom[0x7E]:
+                                    eeprom[0x7E] = v7e_2
+                                    eeprom[0x7F] = v7f_2
+                                    address_width = 2
+                                    is_two_digit = True
+                                    auto_detected_two_digit = True
+                                    self.log(
+                                        f"Auto-detected 2-digit EEPROM addressing "
+                                        f"(RE:7E=0x{v7e_2:04X}, RE:7F=0x{v7f_2:04X})"
+                                    )
+                            except ValueError:
+                                pass
+                else:
+                    early_re_supported = False
+                early_hw_article = decode_hw_article(eeprom)
+
+                self.candidate_models = profiles_db.list_model_candidates_for_ef(self.raw_model_str)
+                if early_hw_article:
+                    art_profile = profiles_db.find_profile(self.raw_model_str, article_number=early_hw_article)
+                    if art_profile and art_profile != profiles_db.DEFAULT_PROFILE:
+                        self.profile = art_profile
+                        ascii_profile_hint = art_profile
+                        self.model_family = self.profile.get("model_family", self.model_family)
+                    if early_hw_article in ARTICLE_MODEL_MAP and not profiles_db.get_model_spec(early_hw_article):
+                        self.model_family = ARTICLE_MODEL_MAP[early_hw_article][0]
+                    self.detection_source = "eeprom_article"
+                    self.detection_confidence = "high"
+                    self.log(f"Hardware article disambiguation (0x7E/0x7F): {early_hw_article} -> {self.model_family}")
+                else:
+                    exact_spec = profiles_db.get_model_spec(self.raw_model_str)
+                    if isinstance(exact_spec, dict) and str(exact_spec.get("ef_code") or "").strip().upper() == self.raw_model_str.upper():
+                        self.detection_source = "exact_firmware_ef"
+                        self.detection_confidence = "medium" if len(self.candidate_models) > 1 else "high"
+                    elif self.profile != profiles_db.DEFAULT_PROFILE:
+                        self.detection_source = "base_ef"
+                        self.detection_confidence = "low" if len(self.candidate_models) > 1 else "medium"
+                    else:
+                        self.detection_source = "fallback"
+                        self.detection_confidence = "low"
+
+                is_two_digit = (
+                    auto_detected_two_digit
+                    or self.profile.get("address_width") == 2
                     or any(self.ef_code.upper().startswith(p) for p in TWO_DIGIT_ADDRESS_EFS)
                 )
                 address_width = 2 if is_two_digit else 4
@@ -519,6 +608,7 @@ class JuraStatsSession:
                 is_a1 = "EF509" in self.ef_code.upper() or "A1" in self.model_family.upper() or "ENA MICRO" in self.model_family.upper()
                 is_we8 = "EF535" in self.ef_code.upper() or "WE8" in self.model_family.upper()
                 is_e8 = "EF533" in self.ef_code.upper() or "E8" in self.model_family.upper()
+                is_e6 = "EF532" in self.ef_code.upper()
                 is_ena7 = "EF634" in self.ef_code.upper() or "ENA 7" in self.model_family.upper() or "ENA7" in self.model_family.upper()
 
                 # Query Display Sub-Bus Firmware Gateway (TY$:)
@@ -528,21 +618,29 @@ class JuraStatsSession:
                 elif ty_sub and ty_sub.lower().startswith("ty:"):
                     display_fw = ty_sub[3:].strip()
                 else:
-                    display_fw = self.profile.get("software_version_display", "N/A (Symbol Display)" if (is_d4 or is_a1) else "EF518D V02.04")
+                    def _clean_fw(val: Any) -> str:
+                        s = str(val or "").strip()
+                        return "" if s.lower() in ("", "none", "null", "n/a") else s
+                    display_fw = (
+                        _clean_fw(self.profile.get("display_ef"))
+                        or _clean_fw(self.profile.get("software_version_display"))
+                        or ("N/A (Symbol Display)" if (is_d4 or is_a1) else "N/A")
+                    )
 
-                # Query EEPROM memory blocks
+                # Query EEPROM memory blocks (dynamically expanded from verified_offsets / architecture)
                 blocks = [0x00, 0x10, 0x20, 0x30]
                 if is_z5 or is_two_digit:
-                    blocks.append(0x70)
-                    blocks.append(0xE0)
+                    blocks.extend([0x70, 0xE0])
                 elif is_d4:
                     blocks.append(0x0330)
                 elif is_we8 or is_e8:
                     blocks.extend([0x70, 0xE0, 0x160, 0x170, 0x180, 0x1E0])
+                elif is_e6:
+                    blocks.extend([0x70, 0xE0, 0x180])
                 elif is_ena7:
                     blocks.extend([0x50, 0x60, 0x70, 0xD0])
 
-                # Ensure every 16-word block referenced by verified_offsets (including double_addr) is swept
+                # Ensure every 16-word block referenced by the matched profile's verified_offsets (incl. double_addr) is swept
                 verified_cfg = self.profile.get("verified_offsets") if isinstance(self.profile, dict) else None
                 if isinstance(verified_cfg, dict):
                     for bucket in ("products", "maintenance", "maintenance_pct"):
@@ -567,7 +665,6 @@ class JuraStatsSession:
                 blocks = sorted(set(blocks))
 
                 update_prog(0.30, f"Reading EEPROM diagnostic blocks ({'2-digit' if address_width == 2 else '4-digit'} addressing)...")
-                eeprom: Dict[int, int] = {}
                 rt_blocks_succeeded = 0
                 consecutive_rt_timeouts = 0
 
@@ -646,7 +743,7 @@ class JuraStatsSession:
                     id_addrs.append((0xD6, "Machine Switch-On"))
 
                 run_re_fallback = rt_blocks_succeeded > 0
-                if not run_re_fallback:
+                if not run_re_fallback and early_re_supported:
                     probe_addr_str = "00" if address_width == 2 else "0000"
                     re_probe = self.conn.query_ascii(f"RE:{probe_addr_str}", timeout=1.0)
                     if re_probe and re_probe.lower().startswith("re:"):
@@ -952,47 +1049,46 @@ class JuraStatsSession:
                     prep_since_intervention = since_prep if since_prep > 0 else since_serv
 
                     # Article Number and Full EAN Code:
-                    # Hardware EEPROM Article Number (words 0x7E/0x7F on EF509/A1/ENA platforms)
-                    hw_article = None
-                    if 0x7E in eeprom and 0x7F in eeprom:
-                        hi_w = eeprom.get(0x7E, 0)
-                        lo_w = eeprom.get(0x7F, 0)
-                        hi_b = (hi_w >> 8) if (hi_w & 0xFF00) else (hi_w & 0xFF)
-                        lo_b = (lo_w >> 8) if (lo_w & 0xFF00) else (lo_w & 0xFF)
-                        if hi_b > 0 and lo_b > 0:
-                            cand = (hi_b << 8) | lo_b
-                            if 10000 <= cand <= 99999:
-                                hw_article = str(cand)
+                    # Hardware EEPROM Article Number (words 0x7E/0x7F on modern/RL78 & EF509 platforms)
+                    hw_article = decode_hw_article(eeprom)
 
                     if hw_article:
                         article_num = hw_article
-                        if hw_article in ARTICLE_MODEL_MAP:
+                        self.detection_source = "eeprom_article"
+                        self.detection_confidence = "high"
+                        art_spec = profiles_db.get_model_spec(hw_article)
+                        if isinstance(art_spec, dict):
+                            merged_profile = dict(self.profile) if isinstance(self.profile, dict) else {}
+                            existing_alerts = merged_profile.get("alerts")
+                            for k, v in art_spec.items():
+                                if v is not None:
+                                    merged_profile[k] = v
+                            if not merged_profile.get("alerts") and existing_alerts:
+                                merged_profile["alerts"] = existing_alerts
+                            self.profile = merged_profile
+                            spec_fam = str(art_spec.get("model_family") or "").strip()
+                            if spec_fam:
+                                self.model_family = spec_fam
+                            app_type = str(art_spec.get("appliance_type") or (f"{hw_article} {spec_fam}" if spec_fam else f"{hw_article} {self.model_family}")).strip()
+                            # Preserve specific variant naming (e.g. "WE8 (EA)") when ARTICLE_MODEL_MAP refines a shared spec
+                            if hw_article in ARTICLE_MODEL_MAP:
+                                fam, app_desc, _ = ARTICLE_MODEL_MAP[hw_article]
+                                self.model_family = fam
+                                app_type = app_desc
+                        elif hw_article in ARTICLE_MODEL_MAP:
                             fam, app_desc, _ = ARTICLE_MODEL_MAP[hw_article]
                             self.model_family = fam
                             app_type = app_desc
-                            # If hardware article specifies a refined model (e.g. WE8 vs E8), switch to its profile
-                            art_profile = profiles_db.get_model_spec(hw_article) or profiles_db.find_profile(fam)
+                            art_profile = profiles_db.find_profile(fam, article_number=hw_article)
                             if art_profile and art_profile != profiles_db.DEFAULT_PROFILE:
                                 self.profile = art_profile
                         else:
-                            art_spec = profiles_db.get_model_spec(hw_article)
-                            if isinstance(art_spec, dict):
-                                merged_profile = dict(self.profile) if isinstance(self.profile, dict) else {}
-                                existing_alerts = merged_profile.get("alerts")
-                                for k, v in art_spec.items():
-                                    if v is not None:
-                                        merged_profile[k] = v
-                                if not merged_profile.get("alerts") and existing_alerts:
-                                    merged_profile["alerts"] = existing_alerts
-                                self.profile = merged_profile
-                                spec_fam = str(art_spec.get("model_family") or "").strip()
-                                if spec_fam:
-                                    self.model_family = spec_fam
-                                app_type = str(art_spec.get("appliance_type") or (f"{hw_article} {spec_fam}" if spec_fam else f"{hw_article} {self.model_family}")).strip()
-                            else:
-                                app_type = f"{hw_article} {self.model_family}"
+                            app_type = f"{hw_article} {self.model_family}"
                     else:
-                        article_num = str(self.profile.get("article_number", "13356" if is_z5 else ("15221" if is_d4 else ("15133" if is_a1 else ("13500" if is_ena7 else "13705")))))
+                        article_num = str(
+                            self.profile.get("article_number")
+                            or ("13356" if is_z5 else ("15221" if is_d4 else ("15133" if is_a1 else ("13500" if is_ena7 else "Unknown"))))
+                        )
                         app_type = self.profile.get("appliance_type", self.model_family)
 
                     ean_code = "N/A"
@@ -1083,10 +1179,13 @@ class JuraStatsSession:
             self.log("Initiating Smart Connect handshake (@T0)...")
             update_prog(0.20, "Initiating Smart Connect handshake (@T0)...")
             t0_resp = self._send_encrypted_cmd("@T0\r\n", key=0x20, timeout=1.2)
+            t0_valid = bool(t0_resp and ("@t0" in t0_resp.lower() or t0_resp.strip().startswith("@")))
 
-            if not t0_resp:
+            if not t0_valid:
+                if t0_resp:
+                    self.log(f"Notice: Ignoring non-Smart-Connect noise on @T0 reply ({t0_resp[:24]!r}).")
                 if ascii_model_hint:
-                    self.log("Notice: Smart Connect (@T0) also returned no reply; returning ASCII identity without valid EEPROM.")
+                    self.log("Notice: Smart Connect (@T0) also returned no valid reply; returning ASCII identity without valid EEPROM.")
                 else:
                     self.log("ERROR: Machine did not respond to ASCII (TY:) or Smart Connect (@T0).")
                 return False
@@ -1111,10 +1210,16 @@ class JuraStatsSession:
                 idx = t3_resp.find("@T3:")
                 self.raw_model_str = t3_resp[idx + 4:].strip()
                 self._send_encrypted_cmd("@t3\r\n", key=0x23, timeout=0.6)
+                self.detection_source = "smart_connect"
+                self.detection_confidence = "medium"
             elif ascii_model_hint:
                 self.raw_model_str = ascii_model_hint
+                self.detection_source = "base_ef"
+                self.detection_confidence = "medium"
             else:
-                self.raw_model_str = "EF536M V02.01 (Smart Connect)"
+                self.raw_model_str = "Unknown (Smart Connect)"
+                self.detection_source = "fallback"
+                self.detection_confidence = "low"
 
             self.profile = profiles_db.find_profile(self.raw_model_str)
             if (self.profile == profiles_db.DEFAULT_PROFILE or not self.profile) and ascii_profile_hint:
@@ -1345,6 +1450,9 @@ class JuraStatsSession:
             "live_sensors": self.live_sensors,
             "raw_log_entries": len(self.raw_log),
             "offset_override": self.offset_override_info,
+            "detection_source": self.detection_source,
+            "detection_confidence": self.detection_confidence,
+            "candidate_models": self.candidate_models,
         }
 
     # ========================================================================

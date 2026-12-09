@@ -92,7 +92,8 @@ ARTICLE_MODEL_MAP: Dict[str, Tuple[str, str, str]] = {
 TWO_DIGIT_ADDRESS_EFS = {
     "EF509M", "EF511", "EF511M", "EF527M", "EF631D", "EF632D",
     "EF642D", "EF642M", "EF643D", "EF644D", "EPSILON", "IOTA",
-    "UFO", "E90", "ALPHAM", "ALPHAD", "C1300", "E1300", "E100"
+    "UFO", "E90", "ALPHAM", "ALPHAD", "C1300", "E1300", "E100",
+    "E-LINE",
 }
 
 _optical_bean_threshold = DEFAULT_OPTICAL_BEAN_THRESHOLD

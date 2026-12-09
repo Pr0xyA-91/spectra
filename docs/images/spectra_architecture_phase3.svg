@@ -1,62 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" font-family="'JetBrains Mono', 'Fira Code', 'Consolas', monospace">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 580" width="1200" height="580" font-family="'JetBrains Mono', 'Fira Code', 'Consolas', monospace">
   <defs>
     <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#07090F"/>
-      <stop offset="100%" stop-color="#0E1525"/>
+      <stop offset="0%" stop-color="#070709"/>
+      <stop offset="100%" stop-color="#0C0C12"/>
     </linearGradient>
+    <marker id="arrY" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,1 L6,4 L0,7 Z" fill="#FCEE09"/>
+    </marker>
     <marker id="arrC" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-      <path d="M0,1 L6,4 L0,7 Z" fill="#06B6D4"/>
+      <path d="M0,1 L6,4 L0,7 Z" fill="#00F0FF"/>
     </marker>
     <marker id="arrP" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
       <path d="M0,1 L6,4 L0,7 Z" fill="#A855F7"/>
     </marker>
   </defs>
 
-  <rect width="1200" height="560" fill="url(#bg4)"/>
-  <rect x="16" y="16" width="1168" height="528" rx="10" fill="#0B0F19" stroke="#1E293B" stroke-width="1.5"/>
+  <rect width="1200" height="580" fill="url(#bg4)"/>
+  <polygon points="28,14 1186,14 1186,552 1172,566 14,566 14,28" fill="#0B0B10" stroke="#FCEE09" stroke-opacity="0.3" stroke-width="1.2"/>
 
-  <text x="40" y="50" fill="#06B6D4" font-size="18" font-weight="bold" letter-spacing="1.2">SPECTRA PHASE 3 HYBRID RUST + PYTHON ARCHITECTURE</text>
-  <text x="40" y="70" fill="#94A3B8" font-size="11.5">Single-Window Native Desktop Shell, Embedded Rust HTTP Gateway, &amp; Deterministic Core Engine (Build 20261114.0020)</text>
+  <text x="38" y="48" fill="#FCEE09" font-size="17" font-weight="bold" letter-spacing="1.5">⚡ SPECTRA PHASE 3 HYBRID RUST + PYTHON ARCHITECTURE</text>
+  <text x="38" y="68" fill="#A1A1AA" font-size="11">Single-Window Native Shell, Embedded Rust HTTP/1.1 Gateway, Direct llama.cpp &amp; Deterministic Core — Build 20261209.0955</text>
 
   <!-- Layer 1: Native Desktop Shell -->
-  <rect x="40" y="96" width="1120" height="100" rx="8" fill="#0F172A" stroke="#06B6D4" stroke-width="1.4"/>
-  <text x="60" y="122" fill="#67E8F9" font-size="13" font-weight="bold">LAYER 1: NATIVE DESKTOP SHELL (`crates/spectra-shell`)</text>
-  <text x="60" y="144" fill="#E2E8F0" font-size="11">• tao + wry native window hosting WebView2 (Windows) / WebKitGTK (Linux) — single window &amp; taskbar SPECTRA icon</text>
-  <text x="60" y="162" fill="#CBD5E1" font-size="10.5">• Remembers maximized state &amp; geometry in window_state.json; assigns AppUserModelID ("SPECTRA.Diagnostics.Suite")</text>
-  <text x="60" y="180" fill="#94A3B8" font-size="10">• Launches cleanly via spectra.exe (Win32 GUI subsystem + splash) or run_ui.sh; supports standalone `--pure-rust` flag</text>
+  <rect x="38" y="90" width="1124" height="102" rx="4" fill="#0E0E12" stroke="#FCEE09" stroke-opacity="0.7" stroke-width="1.3"/>
+  <text x="58" y="116" fill="#FCEE09" font-size="12.5" font-weight="bold">LAYER 1 // NATIVE DESKTOP SHELL (crates/spectra-shell)</text>
+  <text x="58" y="138" fill="#F4F4F5" font-size="10.5">• tao 0.30 + wry 0.47 native WebView2 (Windows) / WebKitGTK 4.1 (Linux) — single window &amp; RGBA .ico taskbar icon</text>
+  <text x="58" y="156" fill="#D4D4D8" font-size="10.2">• Persistent window_state.json geometry, 128-bit SPECTRA_SIDECAR_NONCE auth, Win32 AppUserModelID &amp; DLL hardening</text>
+  <text x="58" y="174" fill="#A1A1AA" font-size="10">• Launches via spectra.exe (Win32) or ./run.sh / ./run_ui.sh (Linux); supports standalone --pure-rust mode</text>
 
-  <line x1="600" y1="196" x2="600" y2="226" stroke="#06B6D4" stroke-width="2" marker-end="url(#arrC)"/>
+  <line x1="600" y1="192" x2="600" y2="222" stroke="#FCEE09" stroke-width="2" marker-end="url(#arrY)"/>
 
   <!-- Layer 2: Embedded Rust HTTP Gateway -->
-  <rect x="40" y="232" width="1120" height="122" rx="8" fill="#0F172A" stroke="#A855F7" stroke-width="1.4"/>
-  <text x="60" y="258" fill="#E9D5FF" font-size="13" font-weight="bold">LAYER 2: EMBEDDED RUST HTTP GATEWAY (`crates/spectra-agent/src/http_gateway.rs`)</text>
+  <rect x="38" y="228" width="1124" height="124" rx="4" fill="#0E0E12" stroke="#A855F7" stroke-opacity="0.85" stroke-width="1.3"/>
+  <text x="58" y="254" fill="#C084FC" font-size="12.5" font-weight="bold">LAYER 2 // EMBEDDED RUST HTTP/1.1 GATEWAY (crates/spectra-agent/src/http_gateway.rs)</text>
 
-  <rect x="60" y="274" width="520" height="66" rx="6" fill="#090D16" stroke="#334155"/>
-  <text x="76" y="294" fill="#67E8F9" font-size="11" font-weight="bold">Native Rust Control Plane (Zero Latency)</text>
-  <text x="76" y="312" fill="#CBD5E1" font-size="10">• Serves React UI (`web/dist/`), `/api/version`,</text>
-  <text x="76" y="328" fill="#CBD5E1" font-size="10">  `/api/app/heartbeat`, &amp; `/api/debug/*` logs natively</text>
+  <rect x="58" y="270" width="522" height="68" rx="3" fill="#070709" stroke="#27272A"/>
+  <text x="74" y="290" fill="#00F0FF" font-size="10.8" font-weight="bold">Native Rust Control Plane (Zero Latency)</text>
+  <text x="74" y="308" fill="#D4D4D8" font-size="9.8">• Serves React + Vite UI (web/dist/), /api/version,</text>
+  <text x="74" y="324" fill="#D4D4D8" font-size="9.8">  /api/app/heartbeat &amp; /api/debug/* with strict CSP/CORS</text>
 
-  <rect x="600" y="274" width="540" height="66" rx="6" fill="#090D16" stroke="#334155"/>
-  <text x="616" y="294" fill="#C084FC" font-size="11" font-weight="bold">Dual Execution Mode (`--pure-rust` vs Hybrid)</text>
-  <text x="616" y="312" fill="#CBD5E1" font-size="10">• `--pure-rust`: Handles `/api/ports`, `/api/machines`, `/api/command` directly</text>
-  <text x="616" y="328" fill="#CBD5E1" font-size="10">• Hybrid: Reverse-proxies `/api/stats`, `/api/ai/*`, `/api/hmi/*` to Python sidecar</text>
+  <rect x="600" y="270" width="542" height="68" rx="3" fill="#070709" stroke="#27272A"/>
+  <text x="616" y="290" fill="#C084FC" font-size="10.8" font-weight="bold">Dual Execution Mode (--pure-rust vs Hybrid)</text>
+  <text x="616" y="308" fill="#D4D4D8" font-size="9.8">• --pure-rust: Direct /api/ports, /api/machines, /api/command</text>
+  <text x="616" y="324" fill="#D4D4D8" font-size="9.8">• Hybrid: Reverse-proxies /api/stats, /api/ai/*, /api/hmi/*</text>
 
-  <line x1="320" y1="354" x2="320" y2="384" stroke="#06B6D4" stroke-width="2" marker-end="url(#arrC)"/>
-  <line x1="880" y1="354" x2="880" y2="384" stroke="#A855F7" stroke-width="2" marker-end="url(#arrP)"/>
+  <line x1="312" y1="352" x2="312" y2="382" stroke="#00F0FF" stroke-width="2" marker-end="url(#arrC)"/>
+  <line x1="888" y1="352" x2="888" y2="382" stroke="#A855F7" stroke-width="2" marker-end="url(#arrP)"/>
 
   <!-- Layer 3 Left: Rust Core & HAL + PyO3 -->
-  <rect x="40" y="390" width="545" height="134" rx="8" fill="#091512" stroke="#10B981" stroke-width="1.4"/>
-  <text x="60" y="416" fill="#6EE7B7" font-size="13" font-weight="bold">LAYER 3A: DETERMINISTIC RUST CORE &amp; HAL</text>
-  <text x="60" y="438" fill="#E2E8F0" font-size="10.5">• `crates/spectra-core`: 4:1 UART codec, `@`-cipher S-box,</text>
-  <text x="60" y="454" fill="#E2E8F0" font-size="10.5">  NTC/date decoders, `correlate_with_joe_ranked`, machine matcher</text>
-  <text x="60" y="474" fill="#CBD5E1" font-size="10.5">• `crates/spectra-hal`: Serial transport, port scan, 8ms/16ms pacing</text>
-  <text x="60" y="494" fill="#67E8F9" font-size="10.5">• `crates/spectra-py`: Native C-ABI (`spectra_py.so` / `.pyd`)</text>
+  <rect x="38" y="388" width="546" height="156" rx="4" fill="#091310" stroke="#00FF66" stroke-opacity="0.7" stroke-width="1.3"/>
+  <text x="58" y="414" fill="#00FF66" font-size="12.5" font-weight="bold">LAYER 3A // DETERMINISTIC RUST CORE &amp; HAL</text>
+  <text x="58" y="438" fill="#F4F4F5" font-size="10.2">• crates/spectra-core: 4:1 UART (0x5B/0xDB), @-cipher,</text>
+  <text x="58" y="455" fill="#D4D4D8" font-size="10.2">  Nivona/Kalerm/Jetinno, NTC/date, J.O.E. correlator, ELF</text>
+  <text x="58" y="477" fill="#D4D4D8" font-size="10.2">• crates/spectra-hal: tokio-serial UART, port ranking,</text>
+  <text x="58" y="494" fill="#D4D4D8" font-size="10.2">  8ms/16ms pacing &amp; Android ADB /dev/ttyS* bridge</text>
+  <text x="58" y="518" fill="#00F0FF" font-size="10.2">• crates/spectra-py: PyO3 0.29 ABI3 (spectra_py.so / .pyd)</text>
 
   <!-- Layer 3 Right: Python Domain Sidecar -->
-  <rect x="615" y="390" width="545" height="134" rx="8" fill="#160F24" stroke="#F59E0B" stroke-width="1.4"/>
-  <text x="635" y="416" fill="#FCD34D" font-size="13" font-weight="bold">LAYER 3B: PYTHON SIDECAR ORCHESTRATOR</text>
-  <text x="635" y="438" fill="#E2E8F0" font-size="10.5">• `web_server.py` + Multi-Vendor Drivers (Jura, Nivona, Kalerm, Jetinno)</text>
-  <text x="635" y="456" fill="#CBD5E1" font-size="10.5">• `spectra_ai.py`: Local AI triage, customer notes &amp; Vision OCR</text>
-  <text x="635" y="474" fill="#CBD5E1" font-size="10.5">• `machine_library.py` &amp; `profiles_db.py`: 172 Profiles + Overrides</text>
-  <text x="635" y="492" fill="#CBD5E1" font-size="10.5">• `hmi_inspector.py` &amp; `github_auth.py`: Firmware &amp; OAuth/PAT Sync</text>
+  <rect x="616" y="388" width="546" height="156" rx="4" fill="#130D1C" stroke="#00F0FF" stroke-opacity="0.7" stroke-width="1.3"/>
+  <text x="636" y="414" fill="#00F0FF" font-size="12.5" font-weight="bold">LAYER 3B // MODULAR PYTHON SIDECAR &amp; LOCAL AI</text>
+  <text x="636" y="438" fill="#F4F4F5" font-size="10.2">• spectra_web/ + drivers/ (Jura, Nivona, Kalerm, Jetinno)</text>
+  <text x="636" y="457" fill="#D4D4D8" font-size="10.2">• spectra_stats/ &amp; spectra_mapper/: Telemetry &amp; Diff Scope</text>
+  <text x="636" y="476" fill="#C084FC" font-size="10.2">• spectra_hmi/llama_service.py: Direct llama.cpp (b12927,</text>
+  <text x="636" y="493" fill="#C084FC" font-size="10.2">  :11435, Vulkan/CPU) + Gemma 3/4 GGUF (Default-OFF)</text>
+  <text x="636" y="512" fill="#FCEE09" font-size="10.2">• offset_db_sync.py (Ed25519) &amp; report_archive.py (FTS5)</text>
+  <text x="636" y="531" fill="#A1A1AA" font-size="10.2">• updater.py (Signed Releases) &amp; github_auth.py (OAuth/PAT)</text>
 </svg>
