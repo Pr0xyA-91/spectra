@@ -66,6 +66,86 @@ class PostHardwareRoutesMixin:
             self._handle_mapper_sweep_request(port, block_param)
             return True
 
+        if url.path == "/api/session/confirm_model":
+            import profiles_db
+            from spectra_web.sensors import compute_advisor_health
+
+            art = str(data.get("article_number") or "").strip()
+            ef = str(data.get("ef_code") or "").strip()
+            model_fam = str(data.get("model_family") or "").strip()
+            if not (art or ef or model_fam):
+                self._send_json({"success": False, "error": "Provide article_number, ef_code, or model_family"})
+                return True
+
+            with _session_lock:
+                sess = _wstate._active_session
+                if sess is None:
+                    self._send_json({"success": False, "error": "No active interrogation session"})
+                    return True
+                target_ef = ef or getattr(sess, "raw_model_str", "") or getattr(sess, "ef_code", "")
+                new_profile = profiles_db.find_profile(target_ef, article_number=art or None)
+                sess.profile = new_profile
+                resolved_fam = model_fam or str(new_profile.get("model_family") or sess.model_family or "")
+                if resolved_fam:
+                    sess.model_family = resolved_fam
+                if art:
+                    sess.telemetry["article_number"] = art
+                    sess.telemetry["appliance_type"] = str(new_profile.get("appliance_type") or f"{art} {sess.model_family}").strip()
+                elif resolved_fam:
+                    sess.telemetry["appliance_type"] = resolved_fam
+                sess.detection_source = "user_confirmed"
+                sess.detection_confidence = "high"
+                if getattr(sess, "last_eeprom", None):
+                    sess.apply_local_offset_override(sess.last_eeprom, article_num=art or sess.telemetry.get("article_number"))
+                updated_stats = sess.get_structured_summary()
+                score, cards = compute_advisor_health(updated_stats, {})
+                updated_stats["health_score"] = score
+                updated_stats["advisor_cards"] = cards
+                _wstate._last_stats_cache = updated_stats
+
+            self._send_json({"success": True, "updated_stats": updated_stats})
+            return True
+
+        if url.path == "/api/session/disconnect":
+            clear_cache = bool(data.get("clear_cache", True))
+            acquired = _session_lock.acquire(timeout=0.4)
+            if not acquired:
+                # A wedged serial read (e.g. unplugged USB adapter) may be holding _session_lock.
+                # Best-effort close the active session to unblock the serial fd, then retry briefly.
+                wedged_sess = _wstate._active_session
+                if wedged_sess is not None:
+                    try:
+                        wedged_sess.close()
+                    except Exception:
+                        pass
+                acquired = _session_lock.acquire(timeout=0.6)
+            try:
+                prev_port = _wstate._current_port
+                if _wstate._active_session is not None:
+                    try:
+                        _wstate._active_session.close()
+                    except Exception:
+                        pass
+                    _wstate._active_session = None
+                _wstate._current_port = ""
+                _wstate._mapper_engine = None
+                _wstate._consecutive_sensor_errors = 0
+                _wstate._last_sensor_payload = None
+                if clear_cache:
+                    _wstate._last_stats_cache = None
+            finally:
+                if acquired:
+                    _session_lock.release()
+
+            self._send_json({
+                "success": True,
+                "disconnected": True,
+                "previous_port": prev_port,
+                "cache_cleared": clear_cache,
+                "forced": not acquired,
+            })
+            return True
+
         # 1. API: Raw Command Injection (Safe prefixes or hex)
         if url.path == "/api/command":
             port = str(data.get("port", "") or "").strip()

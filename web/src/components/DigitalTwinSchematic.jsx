@@ -70,6 +70,7 @@ function DigitalTwinSchematic({
 
   const trayHas = Boolean(traySw);
   const trayOk = traySw ? traySw.ok !== false : true;
+  const trayDoorOpen = Boolean(traySw?.door_open && !trayOk);
   const trayStatus = traySw?.status ?? '';
   const trayBadge = traySw?.badge ?? '';
 
@@ -635,11 +636,12 @@ function DigitalTwinSchematic({
       icon: '📥',
       supported: true,
       status: trayHas ? txVal(lang, trayStatus) : (isCs ? 'POHOTOVOST' : 'STANDBY'),
-      primary: trayHas ? (trayOk ? (isCs ? 'Vložena' : 'Present') : (isCs ? 'Chybí' : 'Missing')) : '---',
+      primary: trayHas ? (trayOk ? (isCs ? 'Vložena' : 'Present') : (trayDoorOpen ? (isCs ? 'Dvířka otev.' : 'Door Open') : (isCs ? 'Chybí' : 'Missing'))) : '---',
       details: isCs ? 'Kontaktní pružinky snímající zasunutí odkapní misky / zásobníku sedliny.' : 'Rear chassis leaf contacts detecting drip tray & grounds drawer insertion.',
       hardware: isCs ? 'Mechanický mikrospínač | Bezpečnostní blokace pohonu' : 'Mechanical leaf contacts | Safety Interlock: immediate drive inhibit',
-      badge: trayHas ? txVal(lang, trayBadge) : (isCs ? 'POHOT.' : 'STANDBY'),
+      badge: trayHas ? (trayDoorOpen ? (isCs ? 'DVÍŘKA' : 'DOOR OPEN') : txVal(lang, trayBadge)) : (isCs ? 'POHOT.' : 'STANDBY'),
       ok: trayHas ? trayOk : true,
+      warn: trayDoorOpen,
       x: 435,
       y: 195,
     };
@@ -887,15 +889,20 @@ function DigitalTwinSchematic({
             {Object.values(NODES).map((node) => {
               const isSelected = node.id === selectedNode?.id;
               const isUnsupported = node.supported === false;
+              const isWarn = Boolean(node.warn);
               const badgeBg = isUnsupported
                 ? 'rgba(113, 113, 122, 0.2)'
                 : node.ok
                 ? 'rgba(16, 185, 129, 0.15)'
+                : isWarn
+                ? 'rgba(245, 158, 11, 0.22)'
                 : 'rgba(239, 68, 68, 0.22)';
               const badgeFg = isUnsupported
                 ? '#A1A1AA'
                 : node.ok
                 ? '#34D399'
+                : isWarn
+                ? '#FBBF24'
                 : '#F87171';
               return (
                 <g
@@ -922,6 +929,8 @@ function DigitalTwinSchematic({
                         ? '#52525B'
                         : node.ok
                         ? '#334155'
+                        : isWarn
+                        ? '#F59E0B'
                         : '#EF4444'
                     }
                   />
@@ -946,7 +955,7 @@ function DigitalTwinSchematic({
                     fontSize="10.5"
                     fontWeight="bold"
                     fontFamily="monospace"
-                    fill={isUnsupported ? '#94A3B8' : node.ok ? '#F8FAFC' : '#F87171'}
+                    fill={isUnsupported ? '#94A3B8' : node.ok ? '#F8FAFC' : isWarn ? '#FBBF24' : '#F87171'}
                   >
                     {String(node.primary).length > 12 ? String(node.primary).slice(0, 11) + '..' : node.primary}
                   </text>

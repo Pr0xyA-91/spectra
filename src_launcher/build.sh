@@ -181,6 +181,12 @@ cp "$ROOT_DIR"/icon.png "$UPDATE_BUNDLE_DIR/" 2>/dev/null || true
 cp "$ROOT_DIR"/spectra_logo.svg "$UPDATE_BUNDLE_DIR/" 2>/dev/null || true
 mkdir -p "$UPDATE_BUNDLE_DIR/docs"
 cp -r "$ROOT_DIR"/docs/models "$UPDATE_BUNDLE_DIR/docs/"
+mkdir -p "$UPDATE_BUNDLE_DIR/contrib"
+for c_py in "$ROOT_DIR"/contrib/*.py; do
+    if [ -f "$c_py" ] && [ "$(basename "$c_py")" != "restore_eeprom.py" ]; then
+        cp "$c_py" "$UPDATE_BUNDLE_DIR/contrib/"
+    fi
+done
 mkdir -p "$UPDATE_BUNDLE_DIR/web"
 cp -r "$ROOT_DIR"/web/dist "$UPDATE_BUNDLE_DIR/web/"
 for pkg_dir in drivers spectra_mapper spectra_stats spectra_web spectra_hmi; do

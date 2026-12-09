@@ -12,6 +12,7 @@ import { useGlobalAiControl } from './workspace/useGlobalAiControl';
 import { useHardwareTelemetry } from './workspace/useHardwareTelemetry';
 import { useExportAndGithub } from './workspace/useExportAndGithub';
 import WorkspaceHeader from './workspace/WorkspaceHeader';
+import DisconnectModal from './workspace/DisconnectModal';
 import KpiRibbon from './workspace/KpiRibbon';
 import {
   BeveragesTabView,
@@ -22,7 +23,7 @@ import {
 } from './workspace/TelemetryTabsView';
 
 export { THEMES };
-export const FALLBACK_BUILD = '20261204.1740';
+export const FALLBACK_BUILD = '20261209.0955';
 
 const SensorsTabView = React.lazy(() => import('./workspace/SensorsTabView'));
 const MemMapperTab = React.lazy(() => import('./MemMapperTab'));
@@ -83,6 +84,7 @@ export default function SpectraWorkspace({
 
   // Modal visibility states
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showDisconnectModal, setShowDisconnectModal] = useState(false);
   const [showIssueModal, setShowIssueModal] = useState(false);
   const [isReportingIssue, setIsReportingIssue] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -222,6 +224,7 @@ export default function SpectraWorkspace({
     hardwareError,
     setHardwareError,
     connectionStatusText,
+    setConnectionStatusText,
     lastTimestamp,
     liveData,
     setLiveData,
@@ -239,7 +242,9 @@ export default function SpectraWorkspace({
     querySensors,
     fetchPorts,
     runFullInterrogation,
+    disconnectSession,
     handleTransmitCommand,
+    confirmMachineModel,
   } = useHardwareTelemetry({ lang, langRef });
 
   const liveDataRef = useRef(liveData);
@@ -393,8 +398,8 @@ export default function SpectraWorkspace({
     activePortRef.current = demo;
     setSelectedPort(demo);
     setHardwareError(null);
-    querySensors(true, demo);
-  }, [availablePorts, activePortRef, setSelectedPort, setHardwareError, querySensors]);
+    setConnectionStatusText(createTranslator(langRef.current)('connStandby', { port: demo }));
+  }, [availablePorts, activePortRef, setSelectedPort, setHardwareError, setConnectionStatusText, langRef]);
   const handleRunInterrogateFromGuide = useCallback(() => {
     if (!activePortRef.current) {
       const demo = availablePorts.find((p) => p.toUpperCase().includes('DEMO')) || 'DEMO / SIMULATION';
@@ -425,13 +430,25 @@ export default function SpectraWorkspace({
   }, []);
 
   const handleSelectPort = useCallback((newPort) => {
+    if (isConnected || isPolling) {
+      disconnectSession(false);
+    }
     activePortRef.current = newPort;
     setSelectedPort(newPort);
     setHardwareError(null);
-    setBusEvents([]);
-    setLiveData({ switches: [], sensors: [], telemetry: {}, alerts: [] });
-    querySensors(true, newPort);
-  }, [activePortRef, setSelectedPort, setHardwareError, setBusEvents, setLiveData, querySensors]);
+    setConnectionStatusText(createTranslator(langRef.current)('connStandby', { port: newPort }));
+  }, [isConnected, isPolling, disconnectSession, activePortRef, setSelectedPort, setHardwareError, setConnectionStatusText, langRef]);
+
+  const handleOpenDisconnectModal = useCallback(() => setShowDisconnectModal(true), []);
+  const handleCloseDisconnectModal = useCallback(() => setShowDisconnectModal(false), []);
+  const handleDisconnectKeep = useCallback(() => {
+    setShowDisconnectModal(false);
+    disconnectSession(false);
+  }, [disconnectSession]);
+  const handleDisconnectClear = useCallback(() => {
+    setShowDisconnectModal(false);
+    disconnectSession(true);
+  }, [disconnectSession]);
 
   const handleRefreshPorts = useCallback(() => fetchPorts(true), [fetchPorts]);
   const handleQuerySensorsClick = useCallback(() => querySensors(true), [querySensors]);
@@ -534,11 +551,13 @@ export default function SpectraWorkspace({
           onSelectPort={handleSelectPort}
           onRefreshPorts={handleRefreshPorts}
           onQuerySensors={handleQuerySensorsClick}
+          isConnected={isConnected}
           isPolling={isPolling}
           setIsPolling={setIsPolling}
           isInterrogating={isInterrogating}
           interrogationProgress={interrogationProgress}
           onRunInterrogation={runFullInterrogation}
+          onOpenDisconnectModal={handleOpenDisconnectModal}
           statsData={statsData}
           onOpenServiceReport={handleOpenServiceReportDefault}
           onOpenExportModal={handleOpenExportModal}
@@ -813,6 +832,7 @@ export default function SpectraWorkspace({
             selectedPort={selectedPort}
             isInterrogating={isInterrogating}
             onRunInterrogation={runFullInterrogation}
+            onConfirmModel={confirmMachineModel}
           />
         )}
 
@@ -1083,6 +1103,17 @@ export default function SpectraWorkspace({
           </Suspense>
         </ErrorBoundary>
       )}
+
+      {/* ZONE 5e: DISCONNECT CONFIRMATION MODAL (KEEP DATA VS CLEAR DATA) */}
+      <DisconnectModal
+        isOpen={showDisconnectModal}
+        onClose={handleCloseDisconnectModal}
+        onDisconnectKeep={handleDisconnectKeep}
+        onDisconnectClear={handleDisconnectClear}
+        selectedPort={selectedPort}
+        machineModel={statsData?.machine_model || ''}
+        t={t}
+      />
 
       {/* ZONE 6: FOOTER STATUS BAR */}
       <footer className={`px-4 py-2 border-t ${theme.border} ${theme.headerBg} text-[11px] text-gray-400 flex flex-wrap items-center justify-between gap-2`}>

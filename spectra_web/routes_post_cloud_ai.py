@@ -978,7 +978,12 @@ class PostCloudAiRoutesMixin:
 
                 ef = str(stats_snapshot.get("ef_code") or "")
                 art = str(stats_snapshot.get("article_number") or "")
-                mdl = str(stats_snapshot.get("model_name") or stats_snapshot.get("model_family") or "")
+                mdl = str(
+                    stats_snapshot.get("machine_model")
+                    or stats_snapshot.get("model_name")
+                    or stats_snapshot.get("model_family")
+                    or ""
+                )
                 catalog = machine_library.list_machines(detected_ef=ef, detected_art=art, detected_model=mdl)
                 catalog["success"] = True
                 catalog["message"] = msg

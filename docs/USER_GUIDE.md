@@ -1,7 +1,7 @@
 # SPECTRA Operator & Field Technician Guide
 
-> **Applies to**: SPECTRA Build `20261114.0020` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
-> **Supported Platforms**: Jura (Plain-ASCII Optical & Encrypted `@` Smart Connect), Nivona CafeRomatica, Lamanti-KL (Kalerm), Lamanti-JN (Jetinno)
+> **Applies to**: SPECTRA Build `20261209.0955` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
+> **Supported Platforms**: Jura (174 profiles — Plain-ASCII Optical & Encrypted `@` Smart Connect), Nivona CafeRomatica (38), Lamanti-KL / Kalerm (13), Lamanti-JN / Jetinno (9) — **234 cataloged models**
 > **Česká verze / Czech Guide**: [Jednoduchá uživatelská příručka v češtině](USER_GUIDE_CS.md)
 
 <p align="center">
@@ -112,20 +112,22 @@ Select **`DEMO / SIMULATION`** in the top-left port selector to explore all tabs
 
 ### Top Control Bar
 - **Port Selector**: Automatically discovers `COM*` (Windows) or `/dev/ttyUSB*` / `/dev/ttyACM*` (Linux), plus `DEMO / SIMULATION`. Click **REFRESH** after plugging in a USB adapter.
-- **`START POLL` / `POLLING`**: Toggles continuous 2-second **fast live telemetry (`HZ:`)** polling. Fast poll reads only dynamic heater temperatures, flow rate, brew unit encoder position, and microswitches so the UI never stalls EEPROM reads or overwrites static water-hardness settings.
+- **`START POLL` / `POLLING`**: Toggles continuous `1.1s` **fast live telemetry (`HZ:`)** polling. Fast poll reads only dynamic heater temperatures, flow rate, brew unit encoder position, and microswitches so the UI never stalls EEPROM reads or overwrites static water-hardness settings.
 - **`INTERROGATE`**: Performs a full deterministic interrogation sweep across identity (`TY:`, `CS:`, `RE:`), hardware configuration (`IC:`, `HZ:`), and the entire `RT:0000`–`RT:01F0` (512-word) EEPROM map using exclusive serial port locking (`fcntl.flock` / mutex lock) so background commands never collide on the UART wire.
-- **`REPORT` & `EXPORT`**:
-  - Generates printable service reports or structured **JSON**, **CSV**, or **Text (`.txt`)** exports.
+- **`REPORT`, `ARCHIVE` & `EXPORT`**:
+  - Generates printable service reports (with optional Local AI customer summaries), persists them in the local **SQLite WAL + FTS5 Report Archive** (`ARCHIVE`) with full-text search, or saves structured **JSON**, **CSV**, or **Text (`.txt`)** exports.
   - Native OS "Save As..." dialogs (`GetSaveFileNameW` on Windows, GTK/zenity on Linux) open **focused above the SPECTRA window**.
   - Inside **EXPORT**, you can also sweep and save a full **Diagnostic Bundle**, run the **Local AI Offset Fixer**, or submit anonymized captures to the community repo.
-- **`FIRMWARE INSPECTOR`**: Shortcut button jumping directly to Tab 09 (`09 // FIRMWARE INSPECTOR`).
-- **`AI: OFF / ON`**: Master opt-in switch for the **Local AI** engine. Remains **OFF (`0 MB RAM`)** by default until clicked.
-- **`CONFIG`**: Opens **SPECTRA Configuration & AI Engine**, featuring a top **Language / Jazyk (`English` / `Čeština`)** toggle, an **Interactive Guide** relaunch reminder/button in the footer (also shown automatically on first startup), and four tabs:
-  1. `Local AI & Models`
-  2. `Machine Library (172)` *(count grows with imported/verified profiles)*
+- **`UPDATE`**: Checks GitHub Releases (`Pr0xyA-91/spectra`) for newer SPECTRA builds and performs atomic, SHA-256-verified self-updates (with automatic rollback on failure).
+- **`OFFSET DB`**: Syncs Ed25519-signed community EEPROM offset bundles from `Pr0xyA-91/spectra-captures` so newly mapped machines work immediately without waiting for a full app release.
+- **`AI: OFF / ON`**: Master opt-in switch for the **Local AI** engine (`llama.cpp` on `127.0.0.1:11435`). Remains **OFF (`0 MB RAM`)** by default until clicked.
+- **`CONFIG`**: Opens **SPECTRA Configuration & AI Engine**, featuring a top **Language / Jazyk (`English` / `Čeština`)** toggle, an **Interactive Guide** (`HELP`) relaunch button, and four tabs:
+  1. `Local AI & Models` *(direct `llama.cpp` + Google Gemma 3 / Gemma 4 GGUF catalog)*
+  2. `Machine Library (234)` *(174 Jura + 38 Nivona + 13 Kalerm + 9 Jetinno; grows with synced/imported profiles)*
   3. `GitHub Connection`
   4. `Overrides & Calibration`
-- **Profile Badge (`AUTO`)**: Shows the automatically matched EF code / machine profile (preferring `Local Override > Verified Model Spec > Built-in Profile`), or lets you pick a profile manually.
+- **Utility Buttons (`HELP`, `DBG`, `ISSUE`)**: Launch the interactive onboarding guide, open the live Debug Console (`/api/debug/logs`), or file a pre-filled diagnostic bug report.
+- **Profile Badge (`AUTO`)**: Shows the automatically matched EF code / machine profile (preferring `Local Override > Verified Model Spec > Signed Offset DB > Built-in Profile`), or lets you pick a profile manually.
 
 ### Live KPI Strip (9 Cards)
 1. **TOTAL PREPS**: Total beverage preparations decoded from EEPROM.
@@ -156,25 +158,27 @@ Select **`DEMO / SIMULATION`** in the top-left port selector to explore all tabs
   <img src="images/spectra_ai_and_offset_calibration.svg" alt="SPECTRA Local AI Setup and EEPROM Offset Calibration Pipeline" width="100%">
 </p>
 
-SPECTRA runs **all AI locally on your computer (`127.0.0.1:11434`)** with zero cloud telemetry. By default, Local AI is **OFF (`0% CPU`, `0 MB RAM`)** so SPECTRA stays lightweight on workshop laptops.
+SPECTRA runs **all AI locally on your computer** using a direct, user-space **`llama.cpp` (`llama-server b12927`)** runtime on **`127.0.0.1:11435`** with automatic Vulkan GPU acceleration (falling back cleanly to CPU) and zero cloud telemetry. No Ollama or external daemon is required. By default, Local AI is **OFF (`0% CPU`, `0 MB RAM`)** so SPECTRA stays lightweight on workshop laptops.
 
 ### Step 1: Open `CONFIG -> Local AI & Models`
 1. Click **`CONFIG`** in the top control bar (or click **`Models & Machine Library`** inside the Overview AI panel).
-2. Inspect the automatic **Host Hardware Self-Check**: SPECTRA detects total RAM, CPU SIMD capabilities (`AVX2`), free disk space, and discrete GPU VRAM, then marks compatible models vs `INSUFFICIENT_RAM`.
+2. Inspect the automatic **Host Hardware Self-Check**: SPECTRA detects total RAM, CPU SIMD capabilities (`AVX2`), free disk space, and Vulkan/discrete GPU VRAM, then marks compatible models vs `INSUFFICIENT_RAM`.
 
-### Step 2: Pull a Model (Auto-Installs Portable Engine)
-You do **not** need to pre-install any third-party AI software manually:
+### Step 2: Download a Gemma Model (Auto-Installs `llama.cpp`)
+You do **not** need to pre-install any third-party AI software manually — all engine binaries and GGUF weights are SHA-256-pinned in `spectra_hmi/ai_manifest.json`:
 
-1. Under **Download / Pull Model Tag (Auto-Installs Engine)**, click one of the quick-pick model tags (or type any compatible tag such as **`gemma3:1b`**, **`qwen2.5:0.5b`**, **`gemma2:2b`**, **`gemma3:4b`**):
-   - **`qwen2.5:0.5b`** *(Recommended on 4–8 GB RAM)* — Ultra-light CPU text triage & fast summaries.
-   - **`gemma3:1b`** — Google Gemma 3 compact model for clear technician diagnostics & customer notes.
-   - **`qwen2.5:1.5b` / `gemma2:2b`** — Higher accuracy on 12+ GB RAM hosts.
-   - **`gemma3:4b` (Vision)** — Multimodal vision model capable of reading screenshots directly (`.png`, `.jpg`, `.webp`) without separate OCR tools.
-2. Click **`Pull Model`**.
+1. Under **Download / Pull Model (Auto-Installs `llama.cpp` Engine)**, select one of the curated Google Gemma 3 / Gemma 4 GGUF models:
+   - **`gemma3:1b`** *(~770 MB disk, 4 GB+ RAM)* — Ultra-light CPU text triage & fast customer summaries.
+   - **`gemma3:4b` (Vision)** *(~3.2 GB disk + `mmproj`, 8 GB+ RAM)* — Lightweight multimodal vision model capable of reading J.O.E. / LCD screenshots directly (`.png`, `.jpg`, `.webp`) without separate OCR tools.
+   - **`gemma4:e2b` (Vision, 128K ctx)** *(~3.9 GB disk, 8 GB+ RAM)* — Fast next-gen edge multimodal OCR & diagnostics.
+   - **`gemma4:e4b` (Vision, 128K ctx)** *(~5.7 GB disk, 16 GB+ RAM / >=8 GB VRAM)* — High-accuracy LCD/PCB vision OCR and Czech/German/English diagnostics.
+   - **`gemma4:26b` (MoE 4B active, 256K ctx)** *(~17.3 GB disk, 24–32 GB RAM)* — Workstation-class reasoning at ~4B speed.
+   - **`gemma4:31b` (Dense Flagship, 256K ctx)** *(~18.6 GB disk, 24 GB+ VRAM / 32 GB+ RAM)* — Highest precision for complex EEPROM diffs & OCR.
+2. Click **`Download Model`** (or **`Pull Model`**).
 3. Watch the 3-stage automated installer progress bar:
-   - **`Step 1/3: Installing Portable Local AI Engine`**: Downloads a user-space portable runtime (using OS TLS root verification / Windows SChannel fallback via `tls_utils.py` so corporate/VM certificate stores work cleanly) into `%LOCALAPPDATA%\SPECTRA\ollama\` (Windows) or `~/.local/share/spectra/ollama/` (Linux) — **no admin/sudo required**.
-   - **`Step 2/3: Starting Local AI Engine (127.0.0.1:11434)`**: Starts the local loopback daemon cleanly inside SPECTRA's process group (no stray console windows, terminates automatically when SPECTRA exits unless already running as a system service).
-   - **`Step 3/3: Pulling Model`**: Streams the model layers with live download speed (`MB/s`), percentage, and ETA.
+   - **`Step 1/3: Installing Portable llama.cpp Runtime`**: Downloads the SHA-256-verified `llama-server b12927` binary (Vulkan or CPU build, via OS TLS root verification / Windows SChannel fallback) into `%LOCALAPPDATA%\SPECTRA\llama-cpp\` (Windows) or `~/.local/share/spectra/llama-cpp/` (Linux) — **no admin/sudo required**.
+   - **`Step 2/3: Downloading SHA-256-Verified GGUF Weights`**: Streams the quantized `.gguf` model (plus `mmproj` projector for Vision models) into `%LOCALAPPDATA%\SPECTRA\models\` (Windows) or `~/.local/share/spectra/models/` (Linux) with live download speed (`MB/s`), percentage, and ETA.
+   - **`Step 3/3: Starting Local AI Engine (127.0.0.1:11435)`**: Starts `llama-server` cleanly on loopback inside SPECTRA's process group (no stray console windows, terminates automatically when SPECTRA exits).
 4. Select your preferred **Default Model** in the dropdown and keep **`Auto-unload model weights from RAM immediately after each task finishes`** checked on laptops with `<= 12 GB` RAM.
 
 ### Step 3: Turn AI ON & Run Bench Triage / Customer Summary
@@ -218,10 +222,10 @@ Click **`APPLY LOCALLY NOW`** (or **`🔧 FIX LOCALLY NOW`** in Export):
 
 ### Step 5: Manage Models in `Machine Library` & `Overrides & Calibration`
 Open **`CONFIG`**:
-- **`Machine Library (172)`**:
-  - Search all **172+ indexed machines** by EF code (e.g. `EF518`, `EF634`), model family (`IMPRESSA XJ5`, `ENA 7`, `WE8`, `Z10`), or Jura article number.
+- **`Machine Library (234)`**:
+  - Search all **234 cataloged machines** (174 Jura, 38 Nivona, 13 Kalerm, 9 Jetinno) by EF code (e.g. `EF518`, `EF634`), model family (`IMPRESSA XJ5`, `ENA 7`, `WE8`, `Z10`, `NICR 790`), or Jura article number.
   - Connected machines automatically highlight at the top (`CONNECTED MACHINE MATCH` / `ACTIVE` badge).
-  - Shows active precedence source (`Local Override` &gt; `Verified Model Spec` &gt; `Built-in Profile`).
+  - Shows active precedence source (`Local Override` &gt; `Verified Model Spec` &gt; `Signed Offset DB` &gt; `Built-in Profile`).
   - Expand any verified or overridden machine to inspect hex register addresses, click **`Export JSON`** to save a portable `.spectra-offset.json` (`spectra.offset_patch.v1` schema) patch file, or click **`Import Patch (.json)`** to load a patch shared by another technician.
 - **`Overrides & Calibration`**:
   - Lists every saved local override with **`Revert`** buttons to restore built-in factory profiles anytime.
@@ -296,8 +300,11 @@ For technicians auditing coffee machine display/UI firmware:
 | Window Geometry State | `%APPDATA%\SPECTRA\window_state.json` | `~/.config/spectra/window_state.json` *(or `$XDG_CONFIG_HOME/spectra/`)* |
 | GitHub Auth Token / Config | `%APPDATA%\SPECTRA\github_auth.json` (+ OS Keyring) | `~/.config/spectra/github_auth.json` (+ OS Keyring) |
 | Local EEPROM Offset Overrides | `~/.config/spectra/eeprom_overrides.json` *(user profile `.config`)* | `~/.config/spectra/eeprom_overrides.json` |
-| Portable Local AI Engine | `%LOCALAPPDATA%\SPECTRA\ollama\` | `~/.local/share/spectra/ollama/` |
-| Windows Runtime Log *(if needed)* | `%TEMP%\spectra_app.log` | Terminal stdout / Debug Console (`Bug` icon in top bar) |
+| Portable Local AI Engine (`llama.cpp`) | `%LOCALAPPDATA%\SPECTRA\llama-cpp\` | `~/.local/share/spectra/llama-cpp/` |
+| Local AI GGUF Models | `%LOCALAPPDATA%\SPECTRA\models\` | `~/.local/share/spectra/models/` |
+| Report Archive (SQLite WAL + FTS5) | `%APPDATA%\SPECTRA\reports.db` | `~/.local/share/spectra/reports.db` |
+| Signed Offset DB Cache | `%APPDATA%\SPECTRA\offset_db\` | `~/.config/spectra/offset_db/` |
+| Windows Runtime Log *(if needed)* | `%TEMP%\spectra_app.log` | Terminal stdout / Debug Console (`DBG` icon in top bar) |
 
 ### Common Quick Fixes
 - **Top-right Bug Icon (`Debug Console`)**: Opens an in-app live log viewer backed by the Rust HTTP gateway (`/api/debug/logs`), helpful for diagnosing serial port timeouts or Local AI pull steps.
