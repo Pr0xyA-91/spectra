@@ -146,12 +146,17 @@ def verify_calibration_patch(
             return False, f"Product '{p.get('name')}' at 0x{addr_i:04X} lacks positive integer raw EEPROM proof", None
         if eeprom_int[addr_i] != joe_cnt:
             return False, f"Product '{p.get('name')}' at 0x{addr_i:04X} mismatches raw EEPROM ({eeprom_int[addr_i]} != {joe_cnt})", None
-        checked_prods.append({
+        prod_entry: Dict[str, Any] = {
             "name": str(p.get("name") or f"0x{addr_i:04X}").strip(),
             "addr": addr_i,
             "addr_hex": f"0x{addr_i:04X}",
             "is_double": bool(p.get("is_double", False)),
-        })
+        }
+        dbl_i = _parse_addr_int(p.get("double_addr") if "double_addr" in p else p.get("double_addr_hex"))
+        if dbl_i is not None and dbl_i in eeprom_int:
+            prod_entry["double_addr"] = dbl_i
+            prod_entry["double_addr_hex"] = f"0x{dbl_i:04X}"
+        checked_prods.append(prod_entry)
 
     checked_maint: List[Dict[str, Any]] = []
     for m in maintenance:
@@ -180,6 +185,8 @@ def verify_calibration_patch(
         "products": checked_prods,
         "maintenance": checked_maint,
         "maintenance_pct": maintenance_pct,
+        "match_machine_display": bool(ov.get("match_machine_display", False)),
+        "preparations_coffee_only": bool(ov.get("preparations_coffee_only", False)),
         "notes": str(ov.get("notes") or "").strip(),
         "source": str(ov.get("source") or "community_calibration").strip(),
     }
@@ -263,11 +270,19 @@ def build_or_merge_model_spec(
         spec["custom_registers"] = dict(sorted(custom_regs.items()))
 
     if verified.get("products") or verified.get("maintenance") or verified.get("maintenance_pct"):
-        spec["verified_offsets"] = {
+        prev_vo = spec.get("verified_offsets") if isinstance(spec.get("verified_offsets"), dict) else {}
+        new_vo: Dict[str, Any] = {
             "products": verified.get("products", []),
             "maintenance": verified.get("maintenance", []),
             "maintenance_pct": verified.get("maintenance_pct", []),
         }
+        if prev_vo.get("source"):
+            new_vo["source"] = prev_vo["source"]
+        if verified.get("match_machine_display") or prev_vo.get("match_machine_display"):
+            new_vo["match_machine_display"] = True
+        elif verified.get("preparations_coffee_only") or prev_vo.get("preparations_coffee_only"):
+            new_vo["preparations_coffee_only"] = True
+        spec["verified_offsets"] = new_vo
 
     return spec
 

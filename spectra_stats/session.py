@@ -123,6 +123,7 @@ class JuraStatsSession:
                         "maintenance": list(sv.get("maintenance") or []),
                         "maintenance_pct": list(sv.get("maintenance_pct") or []),
                         "match_machine_display": bool(sv.get("match_machine_display", False)),
+                        "preparations_coffee_only": bool(sv.get("preparations_coffee_only", False)),
                     }
                     cur_fam = str(self.model_family or "").strip().lower()
                     if not cur_fam or cur_fam in ("unknown", "unknown jura", "unknown jura machine") or "generic" in cur_fam:
@@ -152,6 +153,7 @@ class JuraStatsSession:
                     "maintenance": list(verified.get("maintenance") or []),
                     "maintenance_pct": list(verified.get("maintenance_pct") or []),
                     "match_machine_display": bool(verified.get("match_machine_display", False)),
+                    "preparations_coffee_only": bool(verified.get("preparations_coffee_only", False)),
                 }
                 cur_fam = str(self.model_family or "").strip().lower()
                 if not cur_fam or cur_fam in ("unknown", "unknown jura", "unknown jura machine") or "generic" in cur_fam:
@@ -248,6 +250,8 @@ class JuraStatsSession:
             double_preps = 0
             coffee_cups = 0
             match_display = bool(ov.get("match_machine_display", False))
+            coffee_only_preps = bool(ov.get("preparations_coffee_only", False))
+            coffee_preps = 0
             for idx, item in enumerate(ov_prods, start=1):
                 if not isinstance(item, dict):
                     continue
@@ -269,6 +273,7 @@ class JuraStatsSession:
 
                 val = _read_word(item)
                 raw_val = val
+                dbl_val = 0
                 is_dbl = bool(item.get("is_double", False))
                 # Display-style drink: single counter + 2x its double-cup counter,
                 # exactly as the machine's own statistics screen shows it.
@@ -287,6 +292,7 @@ class JuraStatsSession:
                 # product, hot water and milk included; match that when the spec says so.
                 if match_display or not is_non_coffee_product(item_name, code):
                     coffee_cups += (val * 2) if is_dbl else val
+                    coffee_preps += raw_val + (dbl_val if (dbl_addr is not None and not is_dbl) else 0)
                 prod_def: Dict[str, Any] = {
                     "code": code,
                     "name": item_name,
@@ -305,8 +311,12 @@ class JuraStatsSession:
                 self.total_cups = coffee_cups
                 if match_display:
                     # The machine calls its total "total preparations" and counts a
-                    # double as two; use that so SPECTRA shows the same number.
+                    # double as two (all products included); match that when requested.
                     self.total_preparations = coffee_cups
+                elif coffee_only_preps:
+                    # Some models (e.g. J9.2 One Touch) show a total of coffee
+                    # preparations only: a double counts once, hot water and milk not at all.
+                    self.total_preparations = coffee_preps
                 self.telemetry["total_preparations"] = self.total_preparations
                 self.telemetry["total_cups"] = self.total_cups
                 if self.telemetry.get("cups_since_intervention") == prev_total_cups:
@@ -531,6 +541,30 @@ class JuraStatsSession:
                     blocks.extend([0x70, 0xE0, 0x160, 0x170, 0x180, 0x1E0])
                 elif is_ena7:
                     blocks.extend([0x50, 0x60, 0x70, 0xD0])
+
+                # Ensure every 16-word block referenced by verified_offsets (including double_addr) is swept
+                verified_cfg = self.profile.get("verified_offsets") if isinstance(self.profile, dict) else None
+                if isinstance(verified_cfg, dict):
+                    for bucket in ("products", "maintenance", "maintenance_pct"):
+                        for item in verified_cfg.get(bucket) or []:
+                            if not isinstance(item, dict):
+                                continue
+                            for addr_key, hex_key in (("addr", "addr_hex"), ("double_addr", "double_addr_hex")):
+                                raw_a = item.get(addr_key, item.get(hex_key))
+                                addr_i: Optional[int] = None
+                                if isinstance(raw_a, int) and not isinstance(raw_a, bool):
+                                    addr_i = raw_a
+                                elif isinstance(raw_a, str) and raw_a.strip():
+                                    try:
+                                        s_a = raw_a.strip().lower()
+                                        addr_i = int(s_a, 16) if (s_a.startswith("0x") or any(c in "abcdef" for c in s_a)) else int(s_a, 10)
+                                    except ValueError:
+                                        addr_i = None
+                                if addr_i is not None and 0 <= addr_i <= 0xFFFF:
+                                    blk_aligned = addr_i & ~0x0F
+                                    if blk_aligned not in blocks and (address_width == 4 or blk_aligned <= 0xF0):
+                                        blocks.append(blk_aligned)
+                blocks = sorted(set(blocks))
 
                 update_prog(0.30, f"Reading EEPROM diagnostic blocks ({'2-digit' if address_width == 2 else '4-digit'} addressing)...")
                 eeprom: Dict[int, int] = {}
