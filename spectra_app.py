@@ -1101,6 +1101,11 @@ def main():
         return
 
     # 4. Standalone Desktop App Mode
+    # On Linux, honor xdg-desktop-portal so file pickers open the user's configured default
+    # file manager/chooser (e.g. Folio, Dolphin, Nautilus) instead of GTK's built-in dialog.
+    if sys.platform.startswith("linux"):
+        os.environ.setdefault("GTK_USE_PORTAL", "1")
+
     # Prefer native Rust WebView shell (spectra-shell) when available,
     # unless explicitly overridden or already running inside spectra-shell.
     if (

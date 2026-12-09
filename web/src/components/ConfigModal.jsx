@@ -117,7 +117,8 @@ function ConfigModal({
       const qs = new URLSearchParams();
       if (statsData?.ef_code) qs.set('ef', statsData.ef_code);
       if (statsData?.article_number) qs.set('art', String(statsData.article_number));
-      if (statsData?.model_name || statsData?.model_family) qs.set('model', statsData.model_name || statsData.model_family);
+      const modelStr = statsData?.machine_model || statsData?.model_name || statsData?.model_family;
+      if (modelStr) qs.set('model', modelStr);
       const res = await fetch(`/api/machines?${qs.toString()}`);
       if (res.ok) {
         const data = await res.json();
@@ -135,7 +136,7 @@ function ConfigModal({
     finally {
       setIsLoadingLibrary(false);
     }
-  }, [statsData?.ef_code, statsData?.article_number, statsData?.model_name, statsData?.model_family]);
+  }, [statsData?.ef_code, statsData?.article_number, statsData?.machine_model, statsData?.model_name, statsData?.model_family]);
 
   useEffect(() => {
     if (!isOpen) return;

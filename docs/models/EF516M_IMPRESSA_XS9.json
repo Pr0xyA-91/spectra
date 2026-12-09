@@ -1,0 +1,479 @@
+{
+  "model_family": "IMPRESSA XS9 Classic",
+  "ef_code": "EF516M",
+  "display_ef": "EF516D",
+  "series": "IMPRESSA Professional X-Line",
+  "article_number": "13725",
+  "article_numbers": [
+    "13725"
+  ],
+  "appliance_type": "13725 IMPRESSA XS9 Professional OT LOW Aroma+ Sysko Classic EU 230V/50Hz",
+  "software_version_display": "EF516D V01.07",
+  "address_width": 4,
+  "max_words": 512,
+  "notes": "Verified against hardware EEPROM dump and official service telemetry for EF516M (IMPRESSA XS9 Classic, art. 13725). Singles at 0x0000-0x0006, 0x0013 (Milk), 0x0014 (Hot Water), doubles at 0x00E0/0x00E2 (mirrored at 0x0180-0x018E). Filter Change is at 0x0022 (0x0014 is Hot Water).",
+  "verified_offsets": {
+    "source": "hardware_verified_ef516m",
+    "products": [
+      {
+        "code": 1,
+        "name": "1 Espresso",
+        "addr": 0,
+        "addr_hex": "0x0000",
+        "is_double": false
+      },
+      {
+        "code": 2,
+        "name": "2 Espressi",
+        "addr": 224,
+        "addr_hex": "0x00E0",
+        "is_double": true
+      },
+      {
+        "code": 3,
+        "name": "1 Coffee",
+        "addr": 2,
+        "addr_hex": "0x0002",
+        "is_double": false
+      },
+      {
+        "code": 4,
+        "name": "2 Coffees",
+        "addr": 226,
+        "addr_hex": "0x00E2",
+        "is_double": true
+      },
+      {
+        "code": 5,
+        "name": "1 Coffee à la Carte",
+        "addr": 1,
+        "addr_hex": "0x0001",
+        "is_double": false
+      },
+      {
+        "code": 6,
+        "name": "1 Cappuccino",
+        "addr": 4,
+        "addr_hex": "0x0004",
+        "is_double": false
+      },
+      {
+        "code": 7,
+        "name": "1 Latte Macchiato",
+        "addr": 5,
+        "addr_hex": "0x0005",
+        "is_double": false
+      },
+      {
+        "code": 8,
+        "name": "Ground Coffee",
+        "addr": 6,
+        "addr_hex": "0x0006",
+        "is_double": false
+      },
+      {
+        "code": 10,
+        "name": "Milk / Frothed Milk",
+        "addr": 19,
+        "addr_hex": "0x0013",
+        "is_double": false
+      },
+      {
+        "code": 13,
+        "name": "Hot Water",
+        "addr": 20,
+        "addr_hex": "0x0014",
+        "is_double": false
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Cleaning",
+        "addr": 8,
+        "addr_hex": "0x0008"
+      },
+      {
+        "name": "Descaling",
+        "addr": 9,
+        "addr_hex": "0x0009"
+      },
+      {
+        "name": "Coffee System Rinsing",
+        "addr": 7,
+        "addr_hex": "0x0007"
+      },
+      {
+        "name": "Filter Change",
+        "addr": 34,
+        "addr_hex": "0x0022"
+      },
+      {
+        "name": "Milk System Rinsing",
+        "addr": 32,
+        "addr_hex": "0x0020"
+      },
+      {
+        "name": "Milk System Cleaning",
+        "addr": 33,
+        "addr_hex": "0x0021"
+      }
+    ]
+  },
+  "products": [
+    {
+      "code": 1,
+      "name": "1 Espresso",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 2,
+      "name": "2 Espressi",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 3,
+      "name": "1 Coffee",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 4,
+      "name": "2 Coffees",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 5,
+      "name": "1 Coffee à la Carte",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 6,
+      "name": "1 Cappuccino",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 7,
+      "name": "1 Latte Macchiato",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 8,
+      "name": "Ground Coffee",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 10,
+      "name": "Milk / Frothed Milk",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 13,
+      "name": "Hot Water",
+      "is_double": false,
+      "active": true
+    }
+  ],
+  "maintenance_counters": [
+    "Cleaning",
+    "Descaling",
+    "Coffee System Rinsing",
+    "Filter Change",
+    "Milk System Rinsing",
+    "Milk System Cleaning"
+  ],
+  "maintenance_percentages": [
+    "Cleaning",
+    "FilterChange",
+    "Decalc"
+  ],
+  "alerts": [
+    {
+      "bit": 0,
+      "blocking": true,
+      "name": "Tray Missing / Full"
+    },
+    {
+      "bit": 1,
+      "blocking": true,
+      "name": "Fill Water Tank"
+    },
+    {
+      "bit": 2,
+      "blocking": true,
+      "name": "Empty Coffee Grounds"
+    },
+    {
+      "bit": 10,
+      "blocking": false,
+      "name": "Fill Bean Container"
+    },
+    {
+      "bit": 13,
+      "blocking": false,
+      "name": "Machine Ready"
+    }
+  ],
+  "hardware": {
+    "thermoblocks": 2,
+    "has_steam_heater": true,
+    "has_optical_hopper": true,
+    "has_sub_bus": true,
+    "has_external_plumbing": false,
+    "has_milk_system": true,
+    "bu_calibration": {
+      "upper_limit_ticks": 1281,
+      "mill_target_ticks": 230,
+      "prebrew_travel_ticks": 266,
+      "compression_ticks": 520,
+      "registers": {
+        "upper_limit": "0047",
+        "mill_target": "0041",
+        "prebrew_1": "0042",
+        "compression": "0043",
+        "prebrew_2": "0044"
+      }
+    }
+  },
+  "custom_registers": {
+    "0000": {
+      "name": "Espresso_Single",
+      "description": "Product 1 Cup Espresso preparation count (mirrored at 0x0180)"
+    },
+    "0001": {
+      "name": "Coffee_a_la_Carte_Single",
+      "description": "Product 1 Cup Coffee a la Carte preparation count (mirrored at 0x0181)"
+    },
+    "0002": {
+      "name": "Coffee_Single",
+      "description": "Product 1 Cup Coffee preparation count (mirrored at 0x0182)"
+    },
+    "0004": {
+      "name": "Cappuccino_Single",
+      "description": "Product 1 Cup Cappuccino preparation count (mirrored at 0x0184)"
+    },
+    "0005": {
+      "name": "Latte_Macchiato_Single",
+      "description": "Product 1 Cup Latte Macchiato preparation count (mirrored at 0x0185)"
+    },
+    "0006": {
+      "name": "Ground_Coffee_Single",
+      "description": "Product Ground Coffee preparation count (mirrored at 0x018E)"
+    },
+    "0007": {
+      "name": "Coffee_System_Rinsing",
+      "description": "Total coffee system rinsing operations"
+    },
+    "0008": {
+      "name": "Total_Cleaning",
+      "description": "Total cleaning cycles executed"
+    },
+    "0009": {
+      "name": "Total_Descaling",
+      "description": "Total descaling operations executed"
+    },
+    "000A": {
+      "name": "Grinder_Seconds",
+      "description": "Lifetime grinder operating duration in seconds"
+    },
+    "000D": {
+      "name": "Coffee_Water_Since_Descaling",
+      "description": "Coffee water dispensed since last descaling (dl)"
+    },
+    "000F": {
+      "name": "Preps_Since_Cleaning",
+      "description": "Total preparations since last cleaning"
+    },
+    "0010": {
+      "name": "Water_Volume_Total",
+      "description": "Total coffee water incl. rinses (dl)"
+    },
+    "0011": {
+      "name": "Rinses_Since_Cleaning",
+      "description": "Total rinses since last cleaning"
+    },
+    "0012": {
+      "name": "Descaling_Agent_Volume",
+      "description": "Total descaling agent used (dl)"
+    },
+    "0013": {
+      "name": "Milk_Frothed_Total",
+      "description": "Total preparations Milk / Frothed milk (mirrored at 0x018C)"
+    },
+    "0014": {
+      "name": "Hot_Water_Total",
+      "description": "Total preparations Hot water (mirrored at 0x018D)"
+    },
+    "0015": {
+      "name": "Service_Counter",
+      "description": "Number of preparations since last intervention"
+    },
+    "0016": {
+      "name": "Preps_After_Cleaning_Alarm",
+      "description": "Total preparations since cleaning alarm"
+    },
+    "0017": {
+      "name": "Coffee_Water_After_Descaling_Alarm",
+      "description": "Coffee water after descaling alarm (dl)"
+    },
+    "001A": {
+      "name": "Filter_Water_After_Alarm",
+      "description": "Amount taken after filter alarm (dl)"
+    },
+    "001B": {
+      "name": "Total_Steam_Minutes",
+      "description": "Total steam dispensing duration (min)"
+    },
+    "001C": {
+      "name": "Total_Hotwater_Minutes",
+      "description": "Total hot water dispensing duration (min)"
+    },
+    "001F": {
+      "name": "Coffee_Water_Until_Prev_Descaling",
+      "description": "Coffee water until previous descaling (dl)"
+    },
+    "0020": {
+      "name": "Milk_System_Rinsing",
+      "description": "Total Cappuccino / milk system rinses"
+    },
+    "0021": {
+      "name": "Milk_System_Cleaning",
+      "description": "Total Cappuccino / milk system cleanings"
+    },
+    "0022": {
+      "name": "Filter_Change",
+      "description": "Total CLARIS filter changes"
+    },
+    "0023": {
+      "name": "Filter_Switch_On_Rinses",
+      "description": "Filter switch-on rinses"
+    },
+    "0028": {
+      "name": "History_Fault_Bitmask",
+      "description": "Non-volatile hardware fault latch bitmask"
+    },
+    "0030": {
+      "name": "Appliance_Number",
+      "description": "Factory appliance number"
+    },
+    "0031": {
+      "name": "Serial_Word",
+      "description": "Internal factory serial word"
+    },
+    "0032": {
+      "name": "Production_Date",
+      "description": "Bitfield production date (Day: 0..4, Month: 5..8, Year: 1990 + 9..15)"
+    },
+    "0036": {
+      "name": "Water_Through_Filter",
+      "description": "Amount through CLARIS filter (dl)"
+    },
+    "0056": {
+      "name": "BU_Initialization_Count",
+      "description": "Total machine brew unit initializations"
+    },
+    "0065": {
+      "name": "Service_Date",
+      "description": "Latest service stamp date bitfield"
+    },
+    "0066": {
+      "name": "Service_Animation_ID",
+      "description": "Service diagnostic animation ID"
+    },
+    "0067": {
+      "name": "Service_Invoicing_Code",
+      "description": "Service invoicing code"
+    },
+    "0068": {
+      "name": "Service_Stamp_Number",
+      "description": "Sequential service stamp number"
+    },
+    "007D": {
+      "name": "Total_Machine_Switch_On",
+      "description": "Total machine power switch-on cycles"
+    },
+    "007E": {
+      "name": "Article_Number_High",
+      "description": "Hardware article number high byte (0x35 -> 13725)"
+    },
+    "007F": {
+      "name": "Article_Number_Low",
+      "description": "Hardware article number low byte (0x9D -> 13725)"
+    },
+    "00C3": {
+      "name": "Water_Hardness",
+      "description": "Water hardness configuration (high byte in dH)"
+    },
+    "00E0": {
+      "name": "Espresso_Double_Legacy",
+      "description": "Product 2 Cups Espressi preparation count (mirrored at 0x0186)"
+    },
+    "00E2": {
+      "name": "Coffee_Double_Legacy",
+      "description": "Product 2 Cups Coffees preparation count (mirrored at 0x0188)"
+    },
+    "0180": {
+      "name": "Total_Espresso",
+      "description": "Product 1 Cup Espresso preparation count"
+    },
+    "0181": {
+      "name": "Total_Coffee_a_la_Carte",
+      "description": "1 Cup Coffee a la Carte preparation count"
+    },
+    "0182": {
+      "name": "Total_Coffee",
+      "description": "Product 1 Cup Coffee preparation count"
+    },
+    "0184": {
+      "name": "Total_Cappuccino",
+      "description": "Product 1 Cup Cappuccino preparation count"
+    },
+    "0185": {
+      "name": "Total_Latte_Macchiato",
+      "description": "1 Cup Latte Macchiato preparation count"
+    },
+    "0186": {
+      "name": "Total_2x_Espresso",
+      "description": "Product 2 Cups Espressi preparation count"
+    },
+    "0188": {
+      "name": "Total_2x_Coffee",
+      "description": "Product 2 Cups Coffees preparation count"
+    },
+    "018C": {
+      "name": "Total_Milk_Frothed",
+      "description": "Total preparations Milk / Frothed milk"
+    },
+    "018D": {
+      "name": "Total_Hot_Water",
+      "description": "Total preparations Hot water"
+    },
+    "018E": {
+      "name": "Total_Ground_Coffee",
+      "description": "Product Ground coffee preparation count"
+    },
+    "01B0": {
+      "name": "Error_Encoder_Cable",
+      "description": "Error 0 counter (Check encoder/cable)"
+    },
+    "01B1": {
+      "name": "Error_BU_Init_HighByte",
+      "description": "High byte: Error 7/8 (BU initialization/position not possible)"
+    },
+    "01B2": {
+      "name": "Error_Descaling_Interrupted_HighByte",
+      "description": "High byte: Descaling process interrupted counter"
+    },
+    "01B4": {
+      "name": "Error_Flowmeter_Timeouts",
+      "description": "High byte: Flowmeter Rinse timeout; Low byte: Flowmeter Coffee timeout"
+    }
+  }
+}

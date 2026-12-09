@@ -63,6 +63,8 @@ DEFAULT_PROFILE = {
 
 _PROFILES_CACHE = None
 _MODEL_SPECS_CACHE = None
+_MODEL_SPECS_BY_EF_LIST = None
+_MODEL_SPECS_BY_EF_ART = None
 _PROFILE_LOOKUP_CACHE = {}
 _MODEL_SPEC_LOOKUP_CACHE = {}
 _CACHE_LOCK = threading.RLock()
@@ -70,9 +72,11 @@ _CACHE_LOCK = threading.RLock()
 
 def invalidate_model_specs_cache() -> None:
     """Thread-safe invalidation of model specs and profile lookup caches."""
-    global _MODEL_SPECS_CACHE, _OVERRIDES_CACHE, _OVERRIDES_CACHE_MTIME, _OVERRIDES_CACHE_PATH
+    global _MODEL_SPECS_CACHE, _MODEL_SPECS_BY_EF_LIST, _MODEL_SPECS_BY_EF_ART, _OVERRIDES_CACHE, _OVERRIDES_CACHE_MTIME, _OVERRIDES_CACHE_PATH
     with _CACHE_LOCK:
         _MODEL_SPECS_CACHE = None
+        _MODEL_SPECS_BY_EF_LIST = None
+        _MODEL_SPECS_BY_EF_ART = None
         _MODEL_SPEC_LOOKUP_CACHE.clear()
         _PROFILE_LOOKUP_CACHE.clear()
     with _OVERRIDES_LOCK:
@@ -95,12 +99,14 @@ def load_profiles() -> dict:
 
 def load_model_specs() -> dict:
     """Load all structured model specification overrides from docs/models/*.json."""
-    global _MODEL_SPECS_CACHE
+    global _MODEL_SPECS_CACHE, _MODEL_SPECS_BY_EF_LIST, _MODEL_SPECS_BY_EF_ART
     with _CACHE_LOCK:
         if _MODEL_SPECS_CACHE is not None:
             return _MODEL_SPECS_CACHE
 
         specs = {}
+        by_ef_list: Dict[str, List[Dict[str, Any]]] = {}
+        by_ef_art: Dict[tuple, Dict[str, Any]] = {}
         candidates = [
             DOCS_MODELS_DIR,
             os.path.join(os.path.dirname(__file__), "..", "docs", "models"),
@@ -114,26 +120,78 @@ def load_model_specs() -> dict:
                         with open(fpath, "r", encoding="utf-8") as f:
                             data = json.load(f)
                         ef = data.get("ef_code")
+                        base_ef = ""
                         if ef:
                             ef_up = ef.upper()
                             specs[ef_up] = data
                             m = re.search(r'(EF\w+)', ef_up)
                             if m:
-                                specs.setdefault(m.group(1), data)
+                                base_ef = m.group(1)
+                                specs.setdefault(base_ef, data)
+                                by_ef_list.setdefault(base_ef, []).append(data)
+                        art_single = str(data.get("article_number") or "").strip()
+                        if art_single and art_single.lower() not in ("unknown", "n/a"):
+                            specs[art_single] = data
+                            if base_ef:
+                                by_ef_art[(base_ef, art_single)] = data
                         for art in data.get("article_numbers", []):
-                            specs[str(art)] = data
+                            art_s = str(art).strip()
+                            if art_s and art_s.lower() not in ("unknown", "n/a"):
+                                specs[art_s] = data
+                                if base_ef:
+                                    by_ef_art[(base_ef, art_s)] = data
                     except Exception:
                         pass
                 break
         _MODEL_SPECS_CACHE = specs
+        _MODEL_SPECS_BY_EF_LIST = by_ef_list
+        _MODEL_SPECS_BY_EF_ART = by_ef_art
         return _MODEL_SPECS_CACHE
 
 
-def get_model_spec(ef_code_or_art: str) -> Optional[dict]:
-    """Retrieve detailed model specification if available in docs/models/."""
-    if not ef_code_or_art:
+def list_model_candidates_for_ef(ef_code: str) -> List[Dict[str, Any]]:
+    """Return distinct known model specs sharing the same base EF token (for ambiguity reporting)."""
+    if not ef_code:
+        return []
+    m = re.search(r'(EF\w+)', str(ef_code).strip().upper())
+    if not m:
+        return []
+    base_ef = m.group(1)
+    with _CACHE_LOCK:
+        load_model_specs()
+        items = (_MODEL_SPECS_BY_EF_LIST or {}).get(base_ef, [])
+        seen = set()
+        out: List[Dict[str, Any]] = []
+        for spec in items:
+            fam = str(spec.get("model_family") or "").strip()
+            art = str(spec.get("article_number") or "").strip()
+            ef = str(spec.get("ef_code") or "").strip()
+            key = (fam.upper(), art)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                "model_family": fam,
+                "article_number": art,
+                "ef_code": ef,
+            })
+        return out
+
+
+def _clean_article_number(article_number: Optional[str]) -> str:
+    art = str(article_number or "").strip()
+    if not art or art.lower() in ("unknown", "n/a", "none"):
+        return ""
+    return art
+
+
+def get_model_spec(ef_code_or_art: str, article_number: Optional[str] = None) -> Optional[dict]:
+    """Retrieve detailed model specification if available in docs/models/ (article-first disambiguation)."""
+    art_clean = _clean_article_number(article_number)
+    if not ef_code_or_art and not art_clean:
         return None
-    cache_key = str(ef_code_or_art).strip().upper()
+    raw_up = str(ef_code_or_art or "").strip().upper()
+    cache_key = f"{raw_up}|ART:{art_clean}" if art_clean else raw_up
     with _CACHE_LOCK:
         if cache_key in _MODEL_SPEC_LOOKUP_CACHE:
             cached = _MODEL_SPEC_LOOKUP_CACHE[cache_key]
@@ -144,27 +202,34 @@ def get_model_spec(ef_code_or_art: str) -> Optional[dict]:
             _MODEL_SPEC_LOOKUP_CACHE[cache_key] = None
             return None
 
-        raw = cache_key
         spec = None
-        if raw in specs:
-            spec = specs[raw]
-        else:
-            m = re.search(r'(EF\w+)', raw)
-            if m and m.group(1) in specs:
-                spec = specs[m.group(1)]
-            else:
-                simplified = re.sub(r'V\d+$', '', raw)
-                if simplified in specs:
-                    spec = specs[simplified]
-                elif len(raw) >= 4:
-                    best_k = None
-                    best_len = 0
-                    for k, v in specs.items():
-                        if len(k) >= 4 and (k in raw or raw in k):
-                            if len(k) > best_len:
-                                best_k = k
-                                best_len = len(k)
-                                spec = v
+        # 1. EF-scoped hardware article match FIRST (handles cross-EF article reuse like 13636 on EF509M vs EF518M)
+        if art_clean and raw_up:
+            m_ef = re.search(r'(EF\w+)', raw_up)
+            if m_ef and _MODEL_SPECS_BY_EF_ART:
+                spec = _MODEL_SPECS_BY_EF_ART.get((m_ef.group(1), art_clean))
+
+        # 2. Global hardware article number match (disambiguates shared EF chips like EF532M E6/E60/WE6)
+        if spec is None and art_clean and art_clean in specs:
+            spec = specs[art_clean]
+
+        # 3. Exact EF+version or article key match (skip bare-EF fallback when an explicit article_number on a shared multi-model EF did not match)
+        if spec is None and raw_up:
+            m_shared = re.search(r'(EF\w+)', raw_up) if art_clean else None
+            is_unmatched_shared_ef = bool(
+                m_shared and _MODEL_SPECS_BY_EF_LIST and len(_MODEL_SPECS_BY_EF_LIST.get(m_shared.group(1), [])) > 1
+            )
+            if not is_unmatched_shared_ef:
+                if raw_up in specs:
+                    spec = specs[raw_up]
+                else:
+                    m = re.search(r'(EF\w+)', raw_up)
+                    if m and m.group(1) in specs:
+                        spec = specs[m.group(1)]
+                    else:
+                        simplified = re.sub(r'V\d+$', '', raw_up)
+                        if simplified in specs:
+                            spec = specs[simplified]
 
         if len(_MODEL_SPEC_LOOKUP_CACHE) >= 512:
             _MODEL_SPEC_LOOKUP_CACHE.pop(next(iter(_MODEL_SPEC_LOOKUP_CACHE)), None)
@@ -172,13 +237,24 @@ def get_model_spec(ef_code_or_art: str) -> Optional[dict]:
         return copy.deepcopy(spec) if spec is not None else None
 
 
-def find_profile(raw_model_or_ef: str) -> dict:
+def _is_generic_placeholder_products(products: Any) -> bool:
+    """Detect the 6-item generic placeholder product list present on *M/*D stub entries in profiles_data.json."""
+    if not isinstance(products, list) or len(products) != 6:
+        return False
+    names = {str(p.get("name") or "").strip().lower() for p in products if isinstance(p, dict)}
+    return "1 special coffee / ristretto" in names or "2 special coffees" in names
+
+
+def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> dict:
     """
     Match an EF code (e.g. 'EF536M V02.01', '3C16EF536M V02.01', 'EF1092', 'EF545')
-    to the best matching machine profile. Longest matching prefix wins.
+    and optional hardware article number (e.g. '15058') to the best matching machine profile.
+    Article number takes precedence when disambiguating shared EF chips.
     Automatically enriches matched profile with model specification from docs/models/ if present.
     """
-    cache_key = str(raw_model_or_ef).strip().upper()
+    raw_up = str(raw_model_or_ef or "").strip().upper()
+    art_clean = _clean_article_number(article_number)
+    cache_key = f"{raw_up}|ART:{art_clean}" if art_clean else raw_up
     with _CACHE_LOCK:
         if cache_key in _PROFILE_LOOKUP_CACHE:
             return copy.deepcopy(_PROFILE_LOOKUP_CACHE[cache_key])
@@ -189,12 +265,21 @@ def find_profile(raw_model_or_ef: str) -> dict:
         # 1. Resolve base profile from profiles_data.json FIRST so base fields (alerts, products, etc.) are preserved
         if profiles:
             # Extract EF code from string if prefixed
-            m = re.search(r'(EF\w+)', cache_key)
-            target = m.group(1) if m else cache_key
+            m = re.search(r'(EF\w+)', raw_up)
+            target = m.group(1) if m else raw_up
 
             # Exact match first
             if target in profiles:
                 matched_profile = copy.deepcopy(profiles[target])
+                # Enrich *M / *D placeholder stubs with richer base profile products/alerts when available
+                if re.match(r'^EF\d+[MD]$', target):
+                    base_no_suffix = target[:-1]
+                    base_prof = profiles.get(base_no_suffix)
+                    if isinstance(base_prof, dict):
+                        if _is_generic_placeholder_products(matched_profile.get("products")) and base_prof.get("products"):
+                            matched_profile["products"] = copy.deepcopy(base_prof["products"])
+                        if len(base_prof.get("alerts") or []) > len(matched_profile.get("alerts") or []):
+                            matched_profile["alerts"] = copy.deepcopy(base_prof["alerts"])
 
             # Try removing suffixes like V2, _C, PP, etc.
             if matched_profile is None:
@@ -216,7 +301,7 @@ def find_profile(raw_model_or_ef: str) -> dict:
                     matched_profile = copy.deepcopy(profiles[best_key])
 
             # Check model family match (exact match first, then word-boundary match)
-            if matched_profile is None:
+            if matched_profile is None and target:
                 for key, p in profiles.items():
                     fam = p.get("model_family", "")
                     if fam and fam.upper() == target:
@@ -229,8 +314,8 @@ def find_profile(raw_model_or_ef: str) -> dict:
                             matched_profile = copy.deepcopy(p)
                             break
 
-        # 2. Load model specification from docs/models/*.json
-        spec = get_model_spec(raw_model_or_ef)
+        # 2. Load model specification from docs/models/*.json (article-first disambiguation)
+        spec = get_model_spec(raw_model_or_ef, article_number=art_clean or None)
 
         if matched_profile is None:
             if spec:
@@ -416,15 +501,27 @@ def save_eeprom_offset_override(
         raise ValueError("override_payload must be a dictionary")
 
     ef_raw = str(override_payload.get("ef_code") or "").strip()
-    art_raw = str(override_payload.get("article_number") or "").strip()
+    art_raw = _clean_article_number(override_payload.get("article_number"))
     mod_raw = str(override_payload.get("model_name") or "").strip()
-    key = (
-        _normalize_override_key(model_key)
-        or _normalize_override_key(ef_raw)
-        or (art_raw.upper() if art_raw and art_raw.lower() != "unknown" else "")
-        or _normalize_override_key(mod_raw)
-        or "CUSTOM_MACHINE"
+    has_offsets = bool(
+        override_payload.get("products")
+        or override_payload.get("maintenance")
+        or override_payload.get("maintenance_pct")
     )
+    explicit_key = _normalize_override_key(model_key) if model_key else ""
+    ef_norm = _normalize_override_key(ef_raw)
+    if explicit_key:
+        key = explicit_key
+    elif ef_norm and art_raw and has_offsets and len(list_model_candidates_for_ef(ef_raw)) > 1:
+        # Shared-EF chip (e.g. EF532M E6/E60/WE6): scope key by EF+article so models never overwrite each other
+        key = f"{ef_norm}:{art_raw.upper()}"
+    else:
+        key = (
+            ef_norm
+            or (art_raw.upper() if art_raw else "")
+            or _normalize_override_key(mod_raw)
+            or "CUSTOM_MACHINE"
+        )
 
     entry = dict(override_payload)
     entry["override_key"] = key
@@ -443,40 +540,92 @@ def get_eeprom_offset_override(
     article_number: Optional[str] = None,
     model_name: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Find the best matching local EEPROM offset override by EF code, article number, or model name."""
+    """
+    Find the best matching local EEPROM offset override.
+    Resolution order:
+      1. Exact hardware article number (key or stored article_number) — prevents shared-EF collisions.
+      2. Exact EF code / normalized EF token (only if stored article_number does not contradict article_number).
+      3. Exact model name (only if stored article_number does not contradict article_number).
+    """
     with _OVERRIDES_LOCK:
         all_ov = _read_eeprom_overrides_locked()
     if not all_ov:
         return None
 
-    candidates: List[str] = []
-    for raw in (raw_model_or_ef, article_number, model_name):
-        if raw:
-            up = str(raw).strip().upper()
-            candidates.append(up)
+    art_clean = _clean_article_number(article_number).upper()
+
+    def _article_compatible(entry: Dict[str, Any]) -> bool:
+        if not art_clean:
+            return True
+        stored_art = _clean_article_number(entry.get("article_number")).upper()
+        has_offsets = bool(entry.get("products") or entry.get("maintenance") or entry.get("maintenance_pct"))
+        if stored_art:
+            if stored_art == art_clean:
+                return True
+            # Allow identity-only overrides (no product/maintenance offsets) to correct an inaccurate article number,
+            # while blocking offset maps for one article (e.g. 15417 WE6) from hijacking another (e.g. 15058 E6).
+            return not has_offsets
+        # Un-articled legacy bare-EF offset map on a shared multi-model EF must not silently hijack an articled machine
+        if has_offsets and raw_model_or_ef and len(list_model_candidates_for_ef(str(raw_model_or_ef))) > 1:
+            return False
+        return True
+
+    # 1. Article-first lookup (authoritative for shared-EF models like EF532M E6/E60/WE6)
+    if art_clean:
+        ef_norm_q = _normalize_override_key(raw_model_or_ef) if raw_model_or_ef else ""
+        if ef_norm_q:
+            scoped_k = f"{ef_norm_q}:{art_clean}"
+            if scoped_k in all_ov and isinstance(all_ov[scoped_k], dict):
+                return dict(all_ov[scoped_k])
+        if art_clean in all_ov and isinstance(all_ov[art_clean], dict):
+            return dict(all_ov[art_clean])
+        for entry in all_ov.values():
+            if not isinstance(entry, dict):
+                continue
+            stored_art = _clean_article_number(entry.get("article_number")).upper()
+            if stored_art and stored_art == art_clean:
+                return dict(entry)
+
+    # 2. EF code lookup (exact key, normalized EF token, or stored metadata — respecting article compatibility)
+    ef_candidates: List[str] = []
+    if raw_model_or_ef:
+        up = str(raw_model_or_ef).strip().upper()
+        if up:
+            ef_candidates.append(up)
             norm = _normalize_override_key(up)
-            if norm and norm not in candidates:
-                candidates.append(norm)
+            if norm and norm not in ef_candidates:
+                ef_candidates.append(norm)
 
-    # 1. Exact key match
-    for cand in candidates:
-        if cand in all_ov:
-            return dict(all_ov[cand])
+    for cand in ef_candidates:
+        entry = all_ov.get(cand)
+        if isinstance(entry, dict) and _article_compatible(entry):
+            return dict(entry)
 
-    # 2. Match stored metadata (article_number, ef_code, model_name)
-    for k, entry in all_ov.items():
-        if not isinstance(entry, dict):
+    for entry in all_ov.values():
+        if not isinstance(entry, dict) or not _article_compatible(entry):
             continue
-        stored_art = str(entry.get("article_number") or "").strip().upper()
-        stored_ef = _normalize_override_key(entry.get("ef_code"))
-        stored_mod = _normalize_override_key(entry.get("model_name"))
-        for cand in candidates:
-            if stored_art and cand == stored_art:
+        stored_ef_raw = str(entry.get("ef_code") or "").strip().upper()
+        stored_ef_norm = _normalize_override_key(stored_ef_raw)
+        for cand in ef_candidates:
+            if stored_ef_raw and cand == stored_ef_raw:
                 return dict(entry)
-            if stored_ef and (cand == stored_ef or stored_ef in cand or cand in stored_ef):
+            if stored_ef_norm and cand == stored_ef_norm:
                 return dict(entry)
-            if stored_mod and cand == stored_mod:
+
+    # 3. Model name lookup (exact normalized model name — respecting article compatibility)
+    if model_name:
+        mod_up = str(model_name).strip().upper()
+        mod_norm = _normalize_override_key(mod_up)
+        for cand in (mod_up, mod_norm):
+            if cand and isinstance(all_ov.get(cand), dict) and _article_compatible(all_ov[cand]):
+                return dict(all_ov[cand])
+        for entry in all_ov.values():
+            if not isinstance(entry, dict) or not _article_compatible(entry):
+                continue
+            stored_mod = _normalize_override_key(entry.get("model_name"))
+            if stored_mod and mod_norm and stored_mod == mod_norm:
                 return dict(entry)
+
     return None
 
 

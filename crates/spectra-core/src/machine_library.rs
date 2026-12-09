@@ -6,8 +6,51 @@ pub fn normalize_ef_code(code: &str) -> String {
     code.trim().to_uppercase()
 }
 
+/// Extracts the base EF token (e.g. "EF532M" from "EF532M V01.31") in uppercase.
+fn base_ef_token(code: &str) -> String {
+    let up = normalize_ef_code(code);
+    if let Some(pos) = up.find("EF") {
+        let tail = &up[pos..];
+        let tok: String = tail
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if tok.len() >= 3 {
+            return tok;
+        }
+    }
+    up
+}
+
+/// Checks whether `needle` appears inside `haystack` on ASCII alphanumeric boundaries.
+fn contains_whole_token(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() || haystack.is_empty() {
+        return false;
+    }
+    if haystack == needle {
+        return true;
+    }
+    let h_bytes = haystack.as_bytes();
+    let n_len = needle.len();
+    let mut start = 0;
+    while let Some(idx) = haystack[start..].find(needle) {
+        let abs = start + idx;
+        let left_ok = abs == 0 || !h_bytes[abs - 1].is_ascii_alphanumeric();
+        let right_idx = abs + n_len;
+        let right_ok = right_idx >= h_bytes.len() || !h_bytes[right_idx].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+        if start >= haystack.len() {
+            break;
+        }
+    }
+    false
+}
+
 /// Checks whether a catalog machine entry matches the active connected hardware identity
-/// via EF firmware family code, commercial/domestic article number, or fuzzy model substring.
+/// via article number (authoritative when present), EF firmware family code, or token-bounded model name.
 pub fn matches_connected_machine(
     ef_code: &str,
     article_numbers: &[String],
@@ -16,19 +59,33 @@ pub fn matches_connected_machine(
     detected_art: &str,
     detected_model: &str,
 ) -> bool {
-    let det_ef = normalize_ef_code(detected_ef);
-    let det_art = detected_art.trim();
-    let det_model = detected_model.trim().to_lowercase();
+    let det_art_raw = detected_art.trim();
+    let det_art = if det_art_raw.eq_ignore_ascii_case("unknown")
+        || det_art_raw.eq_ignore_ascii_case("n/a")
+        || det_art_raw.eq_ignore_ascii_case("none")
+    {
+        ""
+    } else {
+        det_art_raw
+    };
 
-    if !det_ef.is_empty() && normalize_ef_code(ef_code) == det_ef {
-        return true;
+    let has_entry_arts = article_numbers.iter().any(|a| !a.trim().is_empty());
+    if !det_art.is_empty() && has_entry_arts {
+        return article_numbers.iter().any(|a| a.trim() == det_art);
     }
-    if !det_art.is_empty() && article_numbers.iter().any(|a| a.trim() == det_art) {
-        return true;
+
+    let det_ef = normalize_ef_code(detected_ef);
+    let entry_ef = normalize_ef_code(ef_code);
+    if !det_ef.is_empty() && !entry_ef.is_empty() {
+        if entry_ef == det_ef || base_ef_token(&entry_ef) == base_ef_token(&det_ef) {
+            return true;
+        }
     }
-    if !det_model.is_empty() && !model_family.trim().is_empty() {
-        let mf = model_family.trim().to_lowercase();
-        if mf == det_model || mf.contains(&det_model) || det_model.contains(&mf) {
+
+    let det_model = detected_model.trim().to_lowercase();
+    let mf = model_family.trim().to_lowercase();
+    if !det_model.is_empty() && !mf.is_empty() {
+        if contains_whole_token(&det_model, &mf) || contains_whole_token(&mf, &det_model) {
             return true;
         }
     }
@@ -74,5 +131,25 @@ mod tests {
             "15084",
             "Impressa XJ5"
         ));
+        // Shared EF code disambiguated by article number (E6 15058 vs E60 15082)
+        assert!(!matches_connected_machine(
+            "EF532M",
+            &vec!["15082".to_string()],
+            "E60",
+            "EF532M V01.31",
+            "15058",
+            "E6"
+        ));
+        assert!(matches_connected_machine(
+            "EF532M",
+            &vec!["15058".to_string()],
+            "E6",
+            "EF532M V01.31",
+            "15058",
+            "E6"
+        ));
+        // Token-bounded model matching: E6 must not match E60 or WE6
+        assert!(!matches_connected_machine("EF532M", &vec![], "E60", "", "", "E6"));
+        assert!(!matches_connected_machine("EF532M", &vec![], "WE6 (EA)", "", "", "E6"));
     }
 }

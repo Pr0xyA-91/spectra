@@ -135,15 +135,15 @@ def query_live_sensors(
                 is_ascii = True
             else:
                 ty_resp = conn.query_ascii("TY:")
-                is_ascii = (ty_resp is not None and ty_resp.startswith("ty:"))
+                is_ascii = (ty_resp is not None and ty_resp.lower().startswith("ty:"))
                 if not is_ascii and conn.is_demo:
                     is_ascii = "SMART CONNECT" not in conn.port_name.upper()
                 elif not is_ascii and ("tty" in port_name.lower() or "com" in port_name.lower()):
                     hz_check = conn.query_ascii("HZ:")
-                    if hz_check and hz_check.startswith("hz:"):
+                    if hz_check and hz_check.lower().startswith("hz:"):
                         is_ascii = True
                 detected_ef = ""
-                if ty_resp and ty_resp.startswith("ty:"):
+                if ty_resp and ty_resp.lower().startswith("ty:"):
                     toks = ty_resp[3:].strip().split()
                     if toks:
                         detected_ef = toks[0].upper()
@@ -964,15 +964,19 @@ def query_live_sensors(
             results["protocol"] = "Encrypted Smart Connect (@-Protocol)"
             if hasattr(conn, "query_encrypted"):
                 tf_resp = conn.query_encrypted("@TF:\r\n", key=0x42, timeout=1.0)
+                if not jp.is_valid_smart_connect_reply("@TF:", tf_resp):
+                    tf_resp = None
                 if not tf_resp and not getattr(conn, "_is_smart_connect", False):
                     t0_r = conn.query_encrypted("@T0\r\n", key=0x20, timeout=1.0)
-                    if t0_r:
+                    if jp.is_valid_smart_connect_reply("@T0", t0_r):
                         conn.query_encrypted("@T1\r\n", key=0x21, timeout=0.8)
                         conn.query_encrypted("@t2:818000\r\n", key=0x22, timeout=0.8)
                         conn.query_encrypted("@t3\r\n", key=0x23, timeout=0.6)
                         setattr(conn, "_is_smart_connect", True)
                         setattr(conn, "wire_mode", "smart_connect")
                         tf_resp = conn.query_encrypted("@TF:\r\n", key=0x42, timeout=1.0)
+                        if not jp.is_valid_smart_connect_reply("@TF:", tf_resp):
+                            tf_resp = None
                 elif tf_resp:
                     setattr(conn, "_is_smart_connect", True)
                     setattr(conn, "wire_mode", "smart_connect")

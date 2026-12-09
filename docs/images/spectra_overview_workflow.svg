@@ -1,178 +1,194 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" font-family="'JetBrains Mono', 'Fira Code', 'Consolas', monospace">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" font-family="'JetBrains Mono', 'Fira Code', 'Consolas', monospace">
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#07090F"/>
-      <stop offset="100%" stop-color="#0E1320"/>
+      <stop offset="0%" stop-color="#070709"/>
+      <stop offset="100%" stop-color="#0C0C12"/>
     </linearGradient>
-    <linearGradient id="cyanBar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#06B6D4"/>
-      <stop offset="100%" stop-color="#3B82F6"/>
-    </linearGradient>
-    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="2.5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="0" x2="4" y2="0" stroke="#FFFFFF" stroke-opacity="0.02" stroke-width="1"/>
+    </pattern>
   </defs>
 
-  <!-- Canvas -->
-  <rect width="1200" height="700" fill="url(#bgGrad)"/>
-  <rect x="16" y="16" width="1168" height="668" rx="10" fill="#0B0F19" stroke="#1E293B" stroke-width="1.5"/>
+  <!-- Canvas (#070709 Cyberpunk Obsidian) -->
+  <rect width="1200" height="720" fill="url(#bgGrad)"/>
+  <rect width="1200" height="720" fill="url(#scan)"/>
+  <polygon points="28,14 1186,14 1186,692 1172,706 14,706 14,28" fill="#0B0B10" stroke="#FCEE09" stroke-opacity="0.3" stroke-width="1.2"/>
 
   <!-- Header Title -->
-  <text x="40" y="52" fill="#06B6D4" font-size="18" font-weight="bold" letter-spacing="1.5">SPECTRA WORKSTATION OVERVIEW &amp; HARDWARE WORKFLOW</text>
-  <text x="40" y="72" fill="#94A3B8" font-size="11.5">Universal Hardware Telemetry, Logic Board Diagnostics &amp; Real-Time Workbench (Build 20261114.0020)</text>
-  <rect x="975" y="34" width="185" height="28" rx="5" fill="#0F172A" stroke="#06B6D4" stroke-width="1"/>
-  <text x="1067" y="52" fill="#67E8F9" font-size="11" font-weight="bold" text-anchor="middle">NATIVE SHELL / WEB UI</text>
+  <text x="38" y="48" fill="#FCEE09" font-size="17" font-weight="bold" letter-spacing="1.8">⚡ SPECTRA WORKSTATION OVERVIEW &amp; HARDWARE WORKFLOW</text>
+  <text x="38" y="68" fill="#A1A1AA" font-size="11">Universal Hardware Telemetry, Logic Board Diagnostics &amp; Real-Time Workbench — Build 20261209.0955 (EN / CS)</text>
+  <rect x="974" y="28" width="188" height="28" rx="3" fill="#121218" stroke="#00F0FF" stroke-opacity="0.7" stroke-width="1"/>
+  <text x="1068" y="46" fill="#00F0FF" font-size="10.5" font-weight="bold" text-anchor="middle">NATIVE SHELL / WEB UI</text>
 
-  <!-- Step 1: Hardware Connection Panel (Top) -->
-  <rect x="40" y="92" width="1120" height="122" rx="8" fill="#0F172A" stroke="#334155" stroke-width="1.2"/>
-  <text x="56" y="114" fill="#FCEE09" font-size="12" font-weight="bold">STEP 1 — HARDWARE LINK &amp; GALVANIC ISOLATION</text>
+  <!-- Step 1: Hardware Connection Panel -->
+  <rect x="38" y="86" width="1124" height="118" rx="4" fill="#0E0E12" stroke="#27272A" stroke-width="1.2"/>
+  <text x="54" y="108" fill="#FCEE09" font-size="11.5" font-weight="bold" letter-spacing="1">STEP 1 // HARDWARE LINK &amp; GALVANIC ISOLATION</text>
 
   <!-- Option A -->
-  <rect x="56" y="124" width="335" height="76" rx="6" fill="#090D16" stroke="#06B6D4" stroke-width="1"/>
-  <text x="70" y="144" fill="#67E8F9" font-size="11.5" font-weight="bold">Option A: JURA USB Scanner (N 010)</text>
-  <text x="70" y="162" fill="#CBD5E1" font-size="10.5">Linux: /dev/ttyUSB0  •  Windows: COMx</text>
-  <text x="70" y="178" fill="#94A3B8" font-size="10">Optical loopback echo auto-stripped (9600 8N1)</text>
+  <rect x="54" y="118" width="340" height="74" rx="3" fill="#070709" stroke="#00F0FF" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="68" y="138" fill="#00F0FF" font-size="11" font-weight="bold">Option A: JURA USB Scanner (N 010)</text>
+  <text x="68" y="156" fill="#E4E4E7" font-size="10">Linux: /dev/ttyUSB0  •  Windows: COMx</text>
+  <text x="68" y="172" fill="#A1A1AA" font-size="9.5">Auto 4:1 carrier (0x5B/0xDB) &amp; echo strip</text>
 
   <!-- Option B -->
-  <rect x="408" y="124" width="365" height="76" rx="6" fill="#090D16" stroke="#3B82F6" stroke-width="1"/>
-  <text x="422" y="144" fill="#93C5FD" font-size="11.5" font-weight="bold">Option B: 5V TTL UART (4-Pin Service Port)</text>
-  <text x="422" y="162" fill="#CBD5E1" font-size="10.5">Pin 1: GND -&gt; GND   |   Pin 2: TX -&gt; Adapter RX</text>
-  <text x="422" y="178" fill="#FCA5A5" font-size="10">Pin 3: RX -&gt; TX     |   Pin 4: +5V DO NOT CONNECT</text>
+  <rect x="408" y="118" width="374" height="74" rx="3" fill="#070709" stroke="#FCEE09" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="422" y="138" fill="#FCEE09" font-size="11" font-weight="bold">Option B: 5V TTL UART / Bus Pirate v3.6</text>
+  <text x="422" y="156" fill="#E4E4E7" font-size="10">Pin 1: GND -&gt; GND   |   Pin 2: TX -&gt; Adapter RX</text>
+  <text x="422" y="172" fill="#FDA4AF" font-size="9.5">Pin 3: RX -&gt; TX     |   Pin 4: +5V DO NOT CONNECT</text>
 
   <!-- Safety Warning -->
-  <rect x="790" y="124" width="354" height="76" rx="6" fill="#2A0F14" stroke="#F43F5E" stroke-width="1.2"/>
-  <text x="804" y="144" fill="#FDA4AF" font-size="11.5" font-weight="bold">SAFETY: USE USB GALVANIC ISOLATION</text>
-  <text x="804" y="162" fill="#FECDD3" font-size="10">Legacy coffee logic boards often use non-isolated</text>
-  <text x="804" y="178" fill="#FECDD3" font-size="10">AC dropper supplies. Use ADuM3160 / ADuM4160!</text>
+  <rect x="796" y="118" width="350" height="74" rx="3" fill="#1F0910" stroke="#FF003C" stroke-width="1.2"/>
+  <text x="810" y="138" fill="#FF003C" font-size="11" font-weight="bold">CAUTION: GALVANIC ISOLATION REQUIRED</text>
+  <text x="810" y="156" fill="#FECDD3" font-size="9.8">Legacy logic boards often run non-isolated AC</text>
+  <text x="810" y="172" fill="#FECDD3" font-size="9.8">dropper PSUs. Use ADuM3160 / ADuM4160 isolator!</text>
 
-  <!-- Simulated Top Bar -->
-  <rect x="40" y="230" width="1120" height="70" rx="8" fill="#111827" stroke="#06B6D4" stroke-width="1.2"/>
-  <text x="56" y="248" fill="#94A3B8" font-size="10" font-weight="bold">STEP 2 — TOP CONTROL BAR (PORT, LIVE POLLING, FULL EEPROM READ &amp; CONFIGURATION)</text>
+  <!-- Step 2: Simulated Top Control Bar (Matches Live UI Chrome) -->
+  <rect x="38" y="218" width="1124" height="84" rx="4" fill="#121218" stroke="#FCEE09" stroke-opacity="0.35" stroke-width="1.2"/>
+  <text x="54" y="236" fill="#A1A1AA" font-size="9.5" font-weight="bold" letter-spacing="0.8">STEP 2 // TOP CONTROL BAR (LIVE ACTIVITY PILL, SELF-UPDATER, 1.1s POLLING, LOCAL AI, DEBUG &amp; ISSUE REPORTER)</text>
 
-  <!-- Controls -->
-  <rect x="56" y="258" width="165" height="30" rx="4" fill="#090D16" stroke="#334155"/>
-  <circle cx="70" cy="273" r="4" fill="#10B981"/>
-  <text x="82" y="277" fill="#E2E8F0" font-size="10.5">COM3 / DEMO (S8)</text>
+  <!-- Row A: Brand + Status + Update -->
+  <text x="54" y="256" fill="#FCEE09" font-size="11" font-weight="bold">⚡ SPECTRA</text>
+  <rect x="134" y="244" width="132" height="18" rx="2" fill="#070709" stroke="#3F3F46"/>
+  <text x="200" y="256" fill="#E4E4E7" font-size="9" font-weight="bold" text-anchor="middle">BUILD 20261209.0955</text>
+  <rect x="274" y="244" width="96" height="18" rx="2" fill="#052E16" stroke="#00FF66" stroke-opacity="0.6"/>
+  <circle cx="286" cy="253" r="3" fill="#00FF66"/>
+  <text x="295" y="256" fill="#86EFAC" font-size="8.8" font-weight="bold">MONITORING</text>
+  <rect x="378" y="244" width="76" height="18" rx="2" fill="#083344" stroke="#00F0FF" stroke-opacity="0.6"/>
+  <text x="416" y="256" fill="#67E8F9" font-size="8.8" font-weight="bold" text-anchor="middle">UPDATE</text>
+  <rect x="462" y="244" width="128" height="18" rx="2" fill="#2E1065" stroke="#A855F7" stroke-opacity="0.6"/>
+  <text x="526" y="256" fill="#E9D5FF" font-size="8.5" font-weight="bold" text-anchor="middle">OFFSET DB: SYNCED</text>
 
-  <rect x="229" y="258" width="84" height="30" rx="4" fill="#0C4A6E" stroke="#0284C7"/>
-  <text x="271" y="277" fill="#7DD3FC" font-size="10.5" font-weight="bold" text-anchor="middle">REFRESH</text>
+  <!-- Row B: Action Buttons -->
+  <rect x="54" y="268" width="134" height="26" rx="3" fill="#070709" stroke="#3F3F46"/>
+  <circle cx="66" cy="281" r="3.5" fill="#00FF66"/>
+  <text x="76" y="285" fill="#E4E4E7" font-size="9.5">COM3 / DEMO</text>
 
-  <rect x="321" y="258" width="90" height="30" rx="4" fill="#064E3B" stroke="#10B981"/>
-  <text x="366" y="277" fill="#6EE7B7" font-size="10.5" font-weight="bold" text-anchor="middle">POLLING</text>
+  <rect x="194" y="268" width="70" height="26" rx="3" fill="#082F49" stroke="#00F0FF" stroke-opacity="0.7"/>
+  <text x="229" y="285" fill="#67E8F9" font-size="9.5" font-weight="bold" text-anchor="middle">REFRESH</text>
 
-  <rect x="419" y="258" width="128" height="30" rx="4" fill="#4C1D95" stroke="#A855F7"/>
-  <text x="483" y="277" fill="#F3E8FF" font-size="10.5" font-weight="bold" text-anchor="middle">INTERROGATE</text>
+  <rect x="270" y="268" width="72" height="26" rx="3" fill="#052E16" stroke="#00FF66" stroke-opacity="0.8"/>
+  <text x="306" y="285" fill="#86EFAC" font-size="9.5" font-weight="bold" text-anchor="middle">POLLING</text>
 
-  <rect x="555" y="258" width="82" height="30" rx="4" fill="#1E293B" stroke="#475569"/>
-  <text x="596" y="277" fill="#E2E8F0" font-size="10.5" font-weight="bold" text-anchor="middle">REPORT</text>
+  <rect x="348" y="268" width="106" height="26" rx="3" fill="#3B0764" stroke="#A855F7"/>
+  <text x="401" y="285" fill="#F3E8FF" font-size="9.5" font-weight="bold" text-anchor="middle">INTERROGATE</text>
 
-  <rect x="645" y="258" width="82" height="30" rx="4" fill="#1E293B" stroke="#475569"/>
-  <text x="686" y="277" fill="#E2E8F0" font-size="10.5" font-weight="bold" text-anchor="middle">EXPORT</text>
+  <rect x="460" y="268" width="64" height="26" rx="3" fill="#18181B" stroke="#3F3F46"/>
+  <text x="492" y="285" fill="#D4D4D8" font-size="9.5" font-weight="bold" text-anchor="middle">REPORT</text>
 
-  <rect x="735" y="258" width="160" height="30" rx="4" fill="#083344" stroke="#06B6D4"/>
-  <text x="815" y="277" fill="#67E8F9" font-size="10" font-weight="bold" text-anchor="middle">FIRMWARE INSPECTOR</text>
+  <rect x="530" y="268" width="64" height="26" rx="3" fill="#18181B" stroke="#3F3F46"/>
+  <text x="562" y="285" fill="#D4D4D8" font-size="9.5" font-weight="bold" text-anchor="middle">EXPORT</text>
 
-  <rect x="903" y="258" width="76" height="30" rx="4" fill="#18181B" stroke="#52525B"/>
-  <text x="941" y="277" fill="#A1A1AA" font-size="10.5" font-weight="bold" text-anchor="middle">AI: OFF</text>
+  <rect x="600" y="268" width="136" height="26" rx="3" fill="#083344" stroke="#00F0FF" stroke-opacity="0.8"/>
+  <text x="668" y="285" fill="#67E8F9" font-size="9" font-weight="bold" text-anchor="middle">FIRMWARE INSPECTOR</text>
 
-  <rect x="987" y="258" width="80" height="30" rx="4" fill="#18181B" stroke="#FCEE09"/>
-  <text x="1027" y="277" fill="#FCEE09" font-size="10.5" font-weight="bold" text-anchor="middle">CONFIG</text>
+  <rect x="742" y="268" width="66" height="26" rx="3" fill="#18181B" stroke="#52525B"/>
+  <text x="775" y="285" fill="#A1A1AA" font-size="9.5" font-weight="bold" text-anchor="middle">AI: OFF</text>
 
-  <rect x="1075" y="258" width="72" height="30" rx="4" fill="#18181B" stroke="#64748B"/>
-  <text x="1111" y="277" fill="#CBD5E1" font-size="10" font-weight="bold" text-anchor="middle">AUTO</text>
+  <rect x="814" y="268" width="66" height="26" rx="3" fill="#18181B" stroke="#FCEE09"/>
+  <text x="847" y="285" fill="#FCEE09" font-size="9.5" font-weight="bold" text-anchor="middle">CONFIG</text>
+
+  <rect x="886" y="268" width="56" height="26" rx="3" fill="#172554" stroke="#3B82F6"/>
+  <text x="914" y="285" fill="#93C5FD" font-size="9.5" font-weight="bold" text-anchor="middle">HELP</text>
+
+  <rect x="948" y="268" width="66" height="26" rx="3" fill="#18181B" stroke="#52525B"/>
+  <text x="981" y="285" fill="#D4D4D8" font-size="9" font-weight="bold" text-anchor="middle">AUTO 100%</text>
+
+  <rect x="1020" y="268" width="46" height="26" rx="3" fill="#18181B" stroke="#52525B"/>
+  <text x="1043" y="285" fill="#E4E4E7" font-size="9.5" font-weight="bold" text-anchor="middle">DBG</text>
+
+  <rect x="1072" y="268" width="74" height="26" rx="3" fill="#2A0B14" stroke="#FF003C" stroke-opacity="0.8"/>
+  <text x="1109" y="285" fill="#FDA4AF" font-size="9.5" font-weight="bold" text-anchor="middle">ISSUE</text>
 
   <!-- 9 KPI Cards -->
-  <text x="40" y="324" fill="#94A3B8" font-size="10" font-weight="bold">LIVE TELEMETRY STRIP (2s POLLING UPDATES HZ: SENSORS &amp; SWITCHES WITHOUT STALLING EEPROM)</text>
-  <g font-size="9.5">
-    <rect x="40" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="50" y="351" fill="#94A3B8">TOTAL PREPS</text>
-    <text x="50" y="373" fill="#38BDF8" font-size="14" font-weight="bold">5,232</text>
+  <text x="38" y="324" fill="#A1A1AA" font-size="9.5" font-weight="bold" letter-spacing="0.8">LIVE TELEMETRY RIBBON (1.1s POLLING UPDATES HZ: SENSORS &amp; SWITCHES WITHOUT STALLING EEPROM)</text>
+  <g font-size="9">
+    <rect x="38" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="48" y="351" fill="#A1A1AA">TOTAL PREPS</text>
+    <text x="48" y="373" fill="#00F0FF" font-size="14" font-weight="bold">5,232</text>
 
-    <rect x="165" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="175" y="351" fill="#94A3B8">TB1 HEATER</text>
-    <text x="175" y="373" fill="#FBBF24" font-size="14" font-weight="bold">92.4 °C</text>
+    <rect x="163" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="173" y="351" fill="#A1A1AA">TB1 HEATER</text>
+    <text x="173" y="373" fill="#FCEE09" font-size="14" font-weight="bold">92.4 °C</text>
 
-    <rect x="290" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="300" y="351" fill="#94A3B8">BU ENCODER</text>
-    <text x="300" y="373" fill="#A855F7" font-size="13" font-weight="bold">226 / 638</text>
+    <rect x="288" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="298" y="351" fill="#A1A1AA">BU ENCODER</text>
+    <text x="298" y="373" fill="#C084FC" font-size="13" font-weight="bold">226 / 638</text>
 
-    <rect x="415" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="425" y="351" fill="#94A3B8">WATER FLOW</text>
-    <text x="425" y="373" fill="#06B6D4" font-size="13" font-weight="bold">0.0 ml/s</text>
+    <rect x="413" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="423" y="351" fill="#A1A1AA">WATER FLOW</text>
+    <text x="423" y="373" fill="#00F0FF" font-size="13" font-weight="bold">0.0 ml/s</text>
 
-    <rect x="540" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="550" y="351" fill="#94A3B8">WATER TANK</text>
-    <text x="550" y="373" fill="#10B981" font-size="12" font-weight="bold">WATER OK</text>
+    <rect x="538" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="548" y="351" fill="#A1A1AA">WATER TANK</text>
+    <text x="548" y="373" fill="#00FF66" font-size="12" font-weight="bold">WATER OK</text>
 
-    <rect x="665" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="675" y="351" fill="#94A3B8">DRIP TRAY</text>
-    <text x="675" y="373" fill="#10B981" font-size="12" font-weight="bold">INSERTED</text>
+    <rect x="663" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="673" y="351" fill="#A1A1AA">DRIP TRAY</text>
+    <text x="673" y="373" fill="#00FF66" font-size="12" font-weight="bold">INSERTED</text>
 
-    <rect x="790" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="800" y="351" fill="#94A3B8">BEAN HOPPER</text>
-    <text x="800" y="373" fill="#10B981" font-size="11" font-weight="bold">LOCAL/OK</text>
+    <rect x="788" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="798" y="351" fill="#A1A1AA">BEAN HOPPER</text>
+    <text x="798" y="373" fill="#00FF66" font-size="11.5" font-weight="bold">BEANS OK</text>
 
-    <rect x="915" y="334" width="118" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="925" y="351" fill="#94A3B8">CLEANINGS</text>
-    <text x="925" y="373" fill="#F472B6" font-size="14" font-weight="bold">84</text>
+    <rect x="913" y="334" width="118" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="923" y="351" fill="#A1A1AA">CLEANINGS</text>
+    <text x="923" y="373" fill="#F472B6" font-size="14" font-weight="bold">84</text>
 
-    <rect x="1040" y="334" width="120" height="58" rx="5" fill="#0F172A" stroke="#334155"/>
-    <text x="1050" y="351" fill="#94A3B8">DECALCS</text>
-    <text x="1050" y="373" fill="#34D399" font-size="14" font-weight="bold">21</text>
+    <rect x="1038" y="334" width="124" height="58" rx="3" fill="#0E0E12" stroke="#27272A"/>
+    <text x="1048" y="351" fill="#A1A1AA">DECALCS</text>
+    <text x="1048" y="373" fill="#00FF66" font-size="14" font-weight="bold">21</text>
   </g>
 
   <!-- Step 3: 9 Diagnostic Tabs Grid -->
-  <text x="40" y="420" fill="#FCEE09" font-size="12" font-weight="bold">STEP 3 — 9 DIAGNOSTIC WORKSPACE TABS</text>
+  <text x="38" y="420" fill="#FCEE09" font-size="11.5" font-weight="bold" letter-spacing="1">STEP 3 // 9 DIAGNOSTIC WORKSPACE TABS</text>
 
   <!-- Row 1 -->
-  <rect x="40" y="434" width="360" height="72" rx="6" fill="#131B2E" stroke="#FCEE09" stroke-width="1.5"/>
-  <text x="56" y="456" fill="#FCEE09" font-size="12" font-weight="bold">01 // OVERVIEW</text>
-  <text x="56" y="474" fill="#CBD5E1" font-size="10.5">Health Scorecard, Beverage Analytics, AI Triage,</text>
-  <text x="56" y="490" fill="#94A3B8" font-size="10">Customer Summary &amp; CSV/Image Offset Calibrator</text>
+  <rect x="38" y="434" width="362" height="78" rx="3" fill="#121218" stroke="#FCEE09" stroke-width="1.5"/>
+  <text x="54" y="456" fill="#FCEE09" font-size="11.5" font-weight="bold">01 // OVERVIEW</text>
+  <text x="54" y="475" fill="#E4E4E7" font-size="10">Health Scorecard, Service Certificate, AI Bench</text>
+  <text x="54" y="492" fill="#A1A1AA" font-size="9.5">Triage, Visual Photo Triage &amp; Offset Calibrator</text>
 
-  <rect x="420" y="434" width="360" height="72" rx="6" fill="#111827" stroke="#06B6D4" stroke-width="1.2"/>
-  <text x="436" y="456" fill="#67E8F9" font-size="12" font-weight="bold">02 // SENSORS &amp; OSCILLOSCOPE</text>
-  <text x="436" y="474" fill="#CBD5E1" font-size="10.5">Live P&amp;ID Digital Twin Schematic, TB1/TB2 Temp</text>
-  <text x="436" y="490" fill="#94A3B8" font-size="10">Strip Charts, Flow Meter &amp; NTC Shunt Self-Test</text>
+  <rect x="419" y="434" width="362" height="78" rx="3" fill="#0E0E12" stroke="#00F0FF" stroke-opacity="0.7" stroke-width="1.2"/>
+  <text x="435" y="456" fill="#00F0FF" font-size="11.5" font-weight="bold">02 // SENSORS &amp; OSCILLOSCOPE</text>
+  <text x="435" y="475" fill="#E4E4E7" font-size="10">6-Topology Digital Twin, TB1/TB2 Canvas Scope,</text>
+  <text x="435" y="492" fill="#A1A1AA" font-size="9.5">AI Curve Anomaly, AS: Shunt &amp; Raw Frame Inspector</text>
 
-  <rect x="800" y="434" width="360" height="72" rx="6" fill="#111827" stroke="#334155" stroke-width="1"/>
-  <text x="816" y="456" fill="#38BDF8" font-size="12" font-weight="bold">03 // BEVERAGES</text>
-  <text x="816" y="474" fill="#CBD5E1" font-size="10.5">Complete Decoded Specialty Counter Table,</text>
-  <text x="816" y="490" fill="#94A3B8" font-size="10">Double-Cup Flags &amp; Percentage Share Bars</text>
+  <rect x="800" y="434" width="362" height="78" rx="3" fill="#0E0E12" stroke="#27272A" stroke-width="1"/>
+  <text x="816" y="456" fill="#38BDF8" font-size="11.5" font-weight="bold">03 // BEVERAGES</text>
+  <text x="816" y="475" fill="#E4E4E7" font-size="10">Searchable Decoded Specialty Counter Table,</text>
+  <text x="816" y="492" fill="#A1A1AA" font-size="9.5">Single/Double/Milk/Water Pills &amp; % Share Bars</text>
 
   <!-- Row 2 -->
-  <rect x="40" y="518" width="360" height="72" rx="6" fill="#111827" stroke="#334155" stroke-width="1"/>
-  <text x="56" y="540" fill="#34D399" font-size="12" font-weight="bold">04 // MAINTENANCE</text>
-  <text x="56" y="558" fill="#CBD5E1" font-size="10.5">Cleanings, Descalings, Filter Changes, Grinder</text>
-  <text x="56" y="574" fill="#94A3B8" font-size="10">Life &amp; Remaining Capacity Progress Gauges</text>
+  <rect x="38" y="524" width="362" height="78" rx="3" fill="#0E0E12" stroke="#27272A" stroke-width="1"/>
+  <text x="54" y="546" fill="#00FF66" font-size="11.5" font-weight="bold">04 // MAINTENANCE</text>
+  <text x="54" y="565" fill="#E4E4E7" font-size="10">Cleanings, Descalings, CLARIS Filter Status,</text>
+  <text x="54" y="582" fill="#A1A1AA" font-size="9.5">Grinder Cycles &amp; Remaining Wear Gauges</text>
 
-  <rect x="420" y="518" width="360" height="72" rx="6" fill="#111827" stroke="#334155" stroke-width="1"/>
-  <text x="436" y="540" fill="#FB7185" font-size="12" font-weight="bold">05 // ALERTS</text>
-  <text x="436" y="558" fill="#CBD5E1" font-size="10.5">Live Hydraulic Lockouts vs Historical EEPROM</text>
-  <text x="436" y="574" fill="#94A3B8" font-size="10">Fault Latch (RE:0028) &amp; Filling Loop Detection</text>
+  <rect x="419" y="524" width="362" height="78" rx="3" fill="#0E0E12" stroke="#27272A" stroke-width="1"/>
+  <text x="435" y="546" fill="#FF003C" font-size="11.5" font-weight="bold">05 // ALERTS</text>
+  <text x="435" y="565" fill="#E4E4E7" font-size="10">Live Hydraulic Lockouts vs Historical EEPROM</text>
+  <text x="435" y="582" fill="#A1A1AA" font-size="9.5">Fault Latch (RE:0028) &amp; Filling Loop Detection</text>
 
-  <rect x="800" y="518" width="360" height="72" rx="6" fill="#111827" stroke="#334155" stroke-width="1"/>
-  <text x="816" y="540" fill="#A78BFA" font-size="12" font-weight="bold">06 // IDENTITY</text>
-  <text x="816" y="558" fill="#CBD5E1" font-size="10.5">14-Digit Serial Number, Article No, EF Code,</text>
-  <text x="816" y="574" fill="#94A3B8" font-size="10">Production Date, Sub-MCU Type &amp; Water Hardness</text>
+  <rect x="800" y="524" width="362" height="78" rx="3" fill="#0E0E12" stroke="#27272A" stroke-width="1"/>
+  <text x="816" y="546" fill="#C084FC" font-size="11.5" font-weight="bold">06 // IDENTITY</text>
+  <text x="816" y="565" fill="#E4E4E7" font-size="10">14-Digit GS1 Serial, Article No, EF Code,</text>
+  <text x="816" y="582" fill="#A1A1AA" font-size="9.5">Production Date, Sub-MCU &amp; Raw HZ: Frame</text>
 
   <!-- Row 3 -->
-  <rect x="40" y="602" width="360" height="72" rx="6" fill="#111827" stroke="#334155" stroke-width="1"/>
-  <text x="56" y="624" fill="#F59E0B" font-size="12" font-weight="bold">07 // COMMAND INJECTOR</text>
-  <text x="56" y="642" fill="#CBD5E1" font-size="10.5">Serialized Read-Safe UART Command Console</text>
-  <text x="56" y="658" fill="#94A3B8" font-size="10">(TY:, HZ:, RT:, RE:, $: Display Sub-Bus Probe)</text>
+  <rect x="38" y="614" width="362" height="78" rx="3" fill="#0E0E12" stroke="#27272A" stroke-width="1"/>
+  <text x="54" y="636" fill="#FBBF24" font-size="11.5" font-weight="bold">07 // COMMAND INJECTOR</text>
+  <text x="54" y="655" fill="#E4E4E7" font-size="10">Serialized Read-Safe UART Command Console</text>
+  <text x="54" y="672" fill="#A1A1AA" font-size="9.5">(TY:, HZ:, RT:, RE:, $: Display Sub-Bus Probe)</text>
 
-  <rect x="420" y="602" width="360" height="72" rx="6" fill="#111827" stroke="#F43F5E" stroke-width="1"/>
-  <text x="436" y="624" fill="#FDA4AF" font-size="12" font-weight="bold">08 // MEM MAPPER</text>
-  <text x="436" y="642" fill="#CBD5E1" font-size="10.5">512-Word Differential EEPROM Matrix, Snapshot</text>
-  <text x="436" y="658" fill="#94A3B8" font-size="10">Diff Heatmap &amp; Raw Bitfield Comparator</text>
+  <rect x="419" y="614" width="362" height="78" rx="3" fill="#0E0E12" stroke="#FF003C" stroke-opacity="0.7" stroke-width="1.2"/>
+  <text x="435" y="636" fill="#FDA4AF" font-size="11.5" font-weight="bold">08 // MEM MAPPER</text>
+  <rect x="572" y="623" width="34" height="16" rx="2" fill="#450A0A" stroke="#FF003C" stroke-width="1"/>
+  <text x="589" y="634" fill="#FCA5A5" font-size="9" font-weight="bold" text-anchor="middle">DEV</text>
+  <text x="435" y="655" fill="#E4E4E7" font-size="10">512-Word Differential EEPROM Matrix, Heatmap,</text>
+  <text x="435" y="672" fill="#A1A1AA" font-size="9.5">AI Explain Diff &amp; Raw Sensor Bitfield Comparator</text>
 
-  <rect x="800" y="602" width="360" height="72" rx="6" fill="#111827" stroke="#06B6D4" stroke-width="1.2"/>
-  <text x="816" y="624" fill="#67E8F9" font-size="12" font-weight="bold">09 // FIRMWARE INSPECTOR</text>
-  <text x="816" y="642" fill="#CBD5E1" font-size="10.5">ELF32, APK &amp; MCU Firmware Inspector, 3-Tier</text>
-  <text x="816" y="658" fill="#94A3B8" font-size="10">Localization Auditor &amp; Non-Destructive Patcher</text>
+  <rect x="800" y="614" width="362" height="78" rx="3" fill="#0E0E12" stroke="#00F0FF" stroke-opacity="0.7" stroke-width="1.2"/>
+  <text x="816" y="636" fill="#00F0FF" font-size="11.5" font-weight="bold">09 // FIRMWARE INSPECTOR</text>
+  <text x="816" y="655" fill="#E4E4E7" font-size="10">ELF32, APK &amp; MCU Firmware Inspector, 3-Tier</text>
+  <text x="816" y="672" fill="#A1A1AA" font-size="9.5">Semantic Localization Auditor &amp; Lab Patcher</text>
 </svg>

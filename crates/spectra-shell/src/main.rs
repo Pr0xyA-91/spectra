@@ -1036,6 +1036,15 @@ fn capture_window_state(window: &tao::window::Window, state: &mut WindowState) {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        // Route GTK/WebKitGTK file pickers through xdg-desktop-portal so the user's
+        // configured default file chooser (e.g. Folio, Dolphin, Nautilus) is honored.
+        if env::var_os("GTK_USE_PORTAL").is_none() {
+            env::set_var("GTK_USE_PORTAL", "1");
+        }
+    }
+
     #[cfg(target_os = "windows")]
     {
         harden_windows_dll_search_path();

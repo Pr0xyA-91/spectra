@@ -44,7 +44,7 @@ class JuraDriver(BaseApplianceDriver):
             # 1. Plain ASCII optical probe (skip if connection is already known Smart Connect)
             if not getattr(conn, "_is_smart_connect", False):
                 ty_resp = conn.query_ascii("TY:", timeout=1.0)
-                if ty_resp and ty_resp.startswith("ty:"):
+                if ty_resp and ty_resp.lower().startswith("ty:"):
                     raw_ident = ty_resp[3:].strip()
                     profile = profiles_db.find_profile(raw_ident)
                     model_name = profile.get("model_family", f"Jura ({raw_ident})")
