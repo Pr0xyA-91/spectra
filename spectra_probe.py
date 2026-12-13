@@ -1224,6 +1224,16 @@ def capture_machine_bundle(
     except Exception:
         offset_db_ver = f"bundled-{BUILD_NUMBER}"
 
+    effective_sensor_map: Dict[str, Any] = {}
+    try:
+        effective_sensor_map = profiles_db.get_effective_sensor_map(
+            ef_code=identity.get("ef_code") or identity.get("ty_raw") or "",
+            article_number=identity.get("article_number"),
+            model_name=identity.get("model_name"),
+        )
+    except Exception:
+        effective_sensor_map = {}
+
     return {
         "metadata": {
             "timestamp": datetime.datetime.now().isoformat(),
@@ -1236,6 +1246,7 @@ def capture_machine_bundle(
         "gateways": gateways,
         "joe_ground_truth": joe_data or {},
         "correlations": correlations,
+        "sensor_map": effective_sensor_map,
         "mock_python_snippet": mock_code,
         "eeprom_words": {f"0x{addr:04X}": val for addr, val in sorted(eeprom.items())}
     }

@@ -441,5 +441,33 @@
         "addr_hex": "0x01B2"
       }
     ]
+  },
+  "sensor_map": {
+    "drip_tray": {
+      "label": "Drip Tray",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "HZ:",
+      "field": "HZ_10",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-11T16:00:18Z",
+      "bit": 4,
+      "present_value": 0,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_10",
+          "bit": 8,
+          "present_value": 1
+        }
+      ]
+    }
+  },
+  "capabilities": {
+    "has_drip_tray_sensor": true
   }
 }

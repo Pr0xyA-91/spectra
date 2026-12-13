@@ -1,7 +1,22 @@
 # SPECTRA Diagnostics Suite — Seznam změn (od Build 20261102.1738)
 
-Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261116.1639`**.
+Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261213.1413`**.
 V souladu s pravidly projektu jsou verze označovány výhradně **číslem sestavení** (`Build YYYYMMDD.HHMM`).
+
+---
+
+## [Build 20261213.1413] — 2026-12-13
+
+### 🧭 Průvodce mapováním hardwarových senzorů (`08 // MEM MAPPER`), opravy Smart Connect a výběr CSV na Linuxu
+
+1. **Průvodce hardwarovou sondou (`03 // GUIDED HARDWARE PROBE` v záložce `08 // MEM MAPPER`)**:
+   - Přidán interaktivní průvodce (`spectra_mapper/guided_probe.py`, `GuidedProbeView.jsx`), který technika provede fyzickým ovládáním komponent stroje (odkapávací miska, nádržka na vodu, kryty, volitelné EEPROM západky), ověří konzistentní změny bitů/slov přes více cyklů a umožní okamžitý **živý test**.
+   - Podporuje přeskočení (`Skip`), označení nesledovaných komponent (`Not Tracked`), volitelnou syntézu přes lokální AI a ukládání/sdílení výsledků (`sensor_map` a `capabilities`) do modelových specifikací (včetně ověřené mapy odkapávací misky pro Jura X8 `EF560M`).
+2. **Opravy čtení moderních strojů Jura Smart Connect (`@`-protokol, např. X4 `EF1105M`)**:
+   - Zpřesněna validace rámců Smart Connect proti nevyžádaným zprávám `@T2:`/`@t0`, doplněno dekódování 4znakého čísla artiklu z `@T3:` a zachycení živých spínačů `@TF:` z odpovědi na `@t3`.
+   - Rozšířeno čtení počitadel nápojů na **16 bank** (kódy `0..63`) s delším timeoutem (`1,2 s`) a automatickým obnovením relace `@T0/@T1`, opraveno mapování kanonických slotů údržby `@TG:43`, dekódování `0xFF` v `@TG:C0` jako `0 %` (vyžaduje údržbu) a přidány kódy dvojitých nápojů pro Jura X4 (`EF1105`).
+3. **Oprava zobrazení `.csv` souborů v Linux XDG Portal dialogu (Folio / Soubory)**:
+   - Do nahrávání souborů v `ExportCaptureModal.jsx` a `DiagnosticAdvisorTab.jsx` byly doplněny explicitní MIME typy (`text/csv`, `text/plain`, `application/vnd.ms-excel`), aby nativní portálové dialogy pod WebKitGTK spolehlivě zobrazovaly `.csv` a `.txt` exporty.
 
 ---
 

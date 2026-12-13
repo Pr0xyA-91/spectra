@@ -1,6 +1,6 @@
 # SPECTRA — Jednoduchá uživatelská příručka (Čeština)
 
-> **Platí pro:** SPECTRA Build `20261209.0955` (Windows & Linux)
+> **Platí pro:** SPECTRA Build `20261213.1413` (Windows & Linux)
 > **Pro koho je tento návod:** Pro servisní techniky i běžné uživatele kávovarů, kteří nechtějí řešit složité programátorské detaily. Návod vás krok za krokem provede základním používáním programu, zapnutím místní AI a opravou špatných počitadel nápojů.
 > **Podporované kávovary (234 modelů):** Jura (174 profilů), Nivona CafeRomatica (38), Kalerm / Lamanti-KL (13) a Jetinno / Lamanti-JN (9).
 

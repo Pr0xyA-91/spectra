@@ -359,6 +359,59 @@ class PostCloudAiRoutesMixin:
                 self._send_json({"success": False, "error": str(e), "suggestions": []})
             return True
 
+        elif url.path == "/api/mapper/probe/ai_plan":
+            try:
+                import spectra_ai
+                from spectra_mapper.guided_probe import DEFAULT_PROBE_COMPONENTS
+                if not spectra_ai.is_ai_enabled():
+                    self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
+                    return True
+                machine_model = str(data.get("machine_model") or "").strip() or "Coffee Machine"
+                ef_code = str(data.get("ef_code") or "").strip()
+                existing_map = data.get("sensor_map") if isinstance(data.get("sensor_map"), dict) else {}
+                components = data.get("components") if isinstance(data.get("components"), list) else DEFAULT_PROBE_COMPONENTS
+                model = data.get("model")
+                lang = str(data.get("lang") or "en").strip().lower()
+                res = spectra_ai.plan_guided_probe(
+                    machine_model=machine_model,
+                    ef_code=ef_code,
+                    existing_sensor_map=existing_map,
+                    available_components=components,
+                    model=model,
+                    lang=lang,
+                )
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)})
+            return True
+
+        elif url.path == "/api/mapper/probe/ai_analyze":
+            try:
+                import spectra_ai
+                if not spectra_ai.is_ai_enabled():
+                    self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
+                    return True
+                component_id = str(data.get("component_id") or "").strip()
+                component_label = str(data.get("component_label") or component_id or "Component").strip()
+                candidates = data.get("candidates") if isinstance(data.get("candidates"), list) else []
+                machine_model = str(data.get("machine_model") or "").strip() or "Coffee Machine"
+                ef_code = str(data.get("ef_code") or "").strip()
+                model = data.get("model")
+                lang = str(data.get("lang") or "en").strip().lower()
+                res = spectra_ai.analyze_probe_candidates(
+                    component_id=component_id,
+                    component_label=component_label,
+                    candidates=candidates,
+                    machine_model=machine_model,
+                    ef_code=ef_code,
+                    model=model,
+                    lang=lang,
+                )
+                self._send_json(res)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)})
+            return True
+
         elif url.path == "/api/advisor/ai_triage":
             try:
                 import spectra_ai

@@ -2723,3 +2723,174 @@ def search_machines_natural_language(
     finally:
         _maybe_auto_unload(active_model)
         update_task_progress(active=False)
+
+
+def plan_guided_probe(
+    machine_model: str = "Coffee Machine",
+    ef_code: str = "",
+    existing_sensor_map: Optional[Dict[str, Any]] = None,
+    available_components: Optional[List[Dict[str, Any]]] = None,
+    model: Optional[str] = None,
+    lang: str = "en",
+) -> Dict[str, Any]:
+    """
+    Optional local AI co-pilot: prioritize and tailor the Guided Hardware Probe
+    component checklist for the connected coffee machine.
+    """
+    ok, active_model, err = _resolve_active_model(model)
+    if not ok:
+        return {"success": False, "error": err, "recommended_order": [], "hints": {}}
+
+    comp_ids = [str(c.get("id") or "") for c in (available_components or []) if c.get("id")]
+    already_mapped = sorted((existing_sensor_map or {}).keys())
+    lang_hint = "Write bench_hints in Czech (cs)." if str(lang).lower().startswith("cs") else "Write bench_hints in English."
+
+    update_task_progress(
+        active=True,
+        task_id="guided_probe_plan",
+        task_label="Guided Probe AI Planner",
+        step="PLANNING",
+        detail=f"Tailoring probe checklist for {machine_model or ef_code}...",
+        current=1,
+        total=2,
+        percent=35,
+        eta_seconds=4,
+        model=active_model,
+        error="",
+    )
+
+    try:
+        prompt = (
+            f"You are a Jura espresso machine bench diagnostics engineer.\n"
+            f"Connected machine: {machine_model or 'Unknown'} (EF: {ef_code or 'unknown'}).\n"
+            f"Available component IDs to probe: {comp_ids}.\n"
+            f"Already mapped/verified component IDs: {already_mapped}.\n"
+            f"{lang_hint}\n"
+            "Return JSON ONLY with keys:\n"
+            "- \"recommended_order\": array of component IDs (from the available list) ordered by diagnostic priority (unmapped high-value sensors first).\n"
+            "- \"likely_not_tracked\": array of component IDs this machine likely does NOT track electronically.\n"
+            "- \"bench_hints\": object mapping component_id -> concise 1-sentence physical bench tip.\n"
+            "- \"summary\": 1 short sentence explaining the plan."
+        )
+        parsed, q_err = _query_llama_json(prompt, active_model)
+        if not parsed:
+            return {"success": False, "error": q_err or "AI returned empty probe plan.", "recommended_order": [], "hints": {}}
+
+        valid_set = set(comp_ids)
+        rec_order = [str(x) for x in (parsed.get("recommended_order") or []) if str(x) in valid_set]
+        for cid in comp_ids:
+            if cid not in rec_order:
+                rec_order.append(cid)
+        likely_nt = [str(x) for x in (parsed.get("likely_not_tracked") or []) if str(x) in valid_set]
+        raw_hints = parsed.get("bench_hints") if isinstance(parsed.get("bench_hints"), dict) else {}
+        hints = {str(k): str(v)[:180] for k, v in raw_hints.items() if str(k) in valid_set and v}
+
+        update_task_progress(active=False, step="COMPLETED", detail="Probe checklist tailored.", current=2, total=2, percent=100, eta_seconds=0)
+        return {
+            "success": True,
+            "model": active_model,
+            "recommended_order": rec_order,
+            "likely_not_tracked": likely_nt,
+            "hints": hints,
+            "summary": str(parsed.get("summary") or "")[:240],
+        }
+    finally:
+        _maybe_auto_unload(active_model)
+        update_task_progress(active=False)
+
+
+def analyze_probe_candidates(
+    component_id: str,
+    component_label: str,
+    candidates: List[Dict[str, Any]],
+    machine_model: str = "Coffee Machine",
+    ef_code: str = "",
+    model: Optional[str] = None,
+    lang: str = "en",
+) -> Dict[str, Any]:
+    """
+    Optional local AI co-pilot: interpret deterministic multi-cycle probe candidates,
+    distinguish primary raw switch inputs (IC:) from debounced state/fault flags (HZ:/CS:/RE:0028),
+    and flag possible polarity inversion or coupled switches.
+    """
+    ok, active_model, err = _resolve_active_model(model)
+    if not ok:
+        return {"success": False, "error": err}
+
+    cands = list((candidates or [])[:8])
+    if not cands:
+        return {"success": False, "error": "No probe candidates supplied for AI analysis."}
+
+    lines = []
+    for idx, c in enumerate(cands):
+        if c.get("kind") == "analog_threshold":
+            lines.append(
+                f"[{idx}] ANALOG {c.get('field')} ({c.get('command')}): rest_mean={c.get('rest_mean')} -> "
+                f"actuated_mean={c.get('actuated_mean')}, thresh={c.get('threshold')} ({c.get('direction')}), "
+                f"consistency={c.get('consistency')}"
+            )
+        else:
+            lines.append(
+                f"[{idx}] DIGITAL {c.get('field')}.b{c.get('bit')} ({c.get('command')}, source={c.get('source')}): "
+                f"rest={c.get('present_value')} -> actuated={c.get('actuated_value')}, "
+                f"consistency={c.get('consistency')} ({c.get('matched_cycles')}/{c.get('total_cycles')} cycles)"
+            )
+
+    lang_hint = "Write explanation and coupling_warning in Czech (cs)." if str(lang).lower().startswith("cs") else "Write explanation and coupling_warning in English."
+
+    update_task_progress(
+        active=True,
+        task_id="guided_probe_analyze",
+        task_label="Guided Probe AI Signal Analysis",
+        step="ANALYZING",
+        detail=f"Disambiguating {len(cands)} signal candidate(s) for {component_label}...",
+        current=1,
+        total=2,
+        percent=40,
+        eta_seconds=4,
+        model=active_model,
+        error="",
+    )
+
+    try:
+        prompt = (
+            f"You are analyzing deterministic multi-cycle hardware switch probe results on a {machine_model} (EF: {ef_code or 'unknown'}).\n"
+            f"Component physically actuated: {component_label} ({component_id}).\n"
+            f"Locked signal candidates:\n" + "\n".join(lines) + "\n\n"
+            "Protocol context: IC: = raw MCU digital input lines; HZ: = firmware operational state/debounced switches; "
+            "CS: = component/actuator status; RE:0028 = hardware fault latch; AS: = optical IR ADC; EE_* = EEPROM latch word.\n"
+            f"{lang_hint}\n"
+            "Respond in JSON ONLY with keys:\n"
+            "- \"primary_index\": integer index (0..N-1) of the best primary sensor signal to save.\n"
+            "- \"likely_inverted\": boolean (true if the polarity looks inverted/active-low worth double-checking).\n"
+            "- \"coupling_warning\": short string warning if this switch is likely shared/coupled with another component (or empty string).\n"
+            "- \"confidence\": \"low\" | \"medium\" | \"high\".\n"
+            "- \"explanation\": 2 concise sentences explaining primary vs secondary signals."
+        )
+        parsed, q_err = _query_llama_json(prompt, active_model)
+        if not parsed:
+            return {"success": False, "error": q_err or "AI returned empty signal analysis."}
+
+        try:
+            p_idx = int(parsed.get("primary_index", 0))
+        except (ValueError, TypeError):
+            p_idx = 0
+        p_idx = max(0, min(p_idx, len(cands) - 1))
+
+        conf = str(parsed.get("confidence") or "medium").strip().lower()
+        if conf not in ("low", "medium", "high"):
+            conf = "medium"
+
+        update_task_progress(active=False, step="COMPLETED", detail="Signal analysis complete.", current=2, total=2, percent=100, eta_seconds=0)
+        return {
+            "success": True,
+            "model": active_model,
+            "primary_index": p_idx,
+            "likely_inverted": bool(parsed.get("likely_inverted", False)),
+            "coupling_warning": str(parsed.get("coupling_warning") or "")[:220],
+            "confidence": conf,
+            "explanation": str(parsed.get("explanation") or "")[:500],
+        }
+    finally:
+        _maybe_auto_unload(active_model)
+        update_task_progress(active=False)

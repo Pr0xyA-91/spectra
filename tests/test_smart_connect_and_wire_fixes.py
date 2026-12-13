@@ -614,6 +614,57 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
         self.assertIn('"contrib/restore_eeprom.py"', text)
         self.assertIn("contrib/restore_eeprom", text.split("Security Verification", 1)[1])
 
+    def test_smart_connect_reply_validation_and_parsers(self):
+        """Reject unsolicited @T2:/@t0 frames, parse @T3 article prefix, and map 0xFF in @TG:C0 to 0%."""
+        # Prefix-strict matching rejects unsolicited @T2: challenge or @t0 disconnect
+        self.assertFalse(jp.is_valid_smart_connect_reply("@TR:32,03", "@T2:01C041B628"))
+        self.assertFalse(jp.is_valid_smart_connect_reply("@TR:32,03", "@t0"))
+        self.assertFalse(jp.is_valid_smart_connect_reply("@TR:32,03", "@tr:32,00,0001000200030004"))
+        self.assertTrue(jp.is_valid_smart_connect_reply("@TR:32,03", "@tr:32,03,FFFF004EFFFFFFFF"))
+        self.assertFalse(jp.is_valid_smart_connect_reply("@TG:43", "@T2:01C041B628"))
+        self.assertTrue(jp.is_valid_smart_connect_reply("@TG:43", "@tg:43000D000100040000112E0000"))
+        self.assertFalse(jp.is_valid_smart_connect_reply("@TG:C0", "@t0"))
+        self.assertTrue(jp.is_valid_smart_connect_reply("@TG:C0", "@tg:C032FF64"))
+        self.assertFalse(jp.is_valid_smart_connect_reply("@t2:818000", "@T2:01C041B628"))
+        self.assertTrue(jp.is_valid_smart_connect_reply("@t2:818000", "@T3:3CB8EF1105M V01.02"))
+        self.assertTrue(jp.is_valid_smart_connect_reply("@t3", "@TF:0024000040000000"))
+
+        # @T3 article number + EF extraction
+        self.assertEqual(jp.parse_t3_identity("@T3:3CB8EF1105M V01.02"), ("EF1105M V01.02", "15544"))
+        self.assertEqual(jp.parse_t3_identity("@T3:EF536M V02.01"), ("EF536M V02.01", None))
+
+        # @TG:C0: 0xFF means Action Required (0%), not 100%
+        self.assertEqual(jp.parse_tgc0("@tg:C032FF64"), [50, 0, 100])
+
+    def test_smart_connect_canonical_tg43_slots_and_bank12_to_15(self):
+        """Coffee-only profiles (e.g. X4/EF1105) map CoffeeRinse to @TG:43 word 4 and read product codes 48..63."""
+        import profiles_db
+        sess = sc.JuraStatsSession("DEMO / SIMULATION (Jura S8)")
+        sess.is_legacy_cleartext = False
+        sess.profile = profiles_db.find_profile("EF1105M V01.02")
+        sess.ef_code = "EF1105M V01.02"
+        sess.raw_model_str = "EF1105M V01.02"
+        sess.model_family = sess.profile.get("model_family", "X4")
+        sess.maint_counts = [10, 2, 3, 0, 1234, 0]
+        sess.maint_pcts = [50, 0, 100]
+        sess.counters = {0: 500, 2: 100, 48: 50, 49: 25, 54: 100}
+        summary = sess.get_structured_summary()
+        maint_by_label = {m["label"]: m for m in summary["maintenance"]}
+        self.assertEqual(maint_by_label["Cleaning"]["count"], 10)
+        self.assertEqual(maint_by_label["Cleaning"]["percentage"], 50)
+        self.assertEqual(maint_by_label["FilterChange"]["count"], 2)
+        self.assertEqual(maint_by_label["FilterChange"]["percentage"], 0)
+        self.assertEqual(maint_by_label["Decalc"]["count"], 3)
+        self.assertEqual(maint_by_label["Decalc"]["percentage"], 100)
+        self.assertEqual(maint_by_label["CoffeeRinse"]["count"], 1234)
+        self.assertIsNone(maint_by_label["CoffeeRinse"]["percentage"])
+        bev_by_code = {b["code"]: b for b in summary["beverages"]}
+        self.assertEqual(bev_by_code[48]["count"], 50)
+        self.assertEqual(bev_by_code[49]["count"], 25)
+        self.assertTrue(bev_by_code[49]["is_double"])
+        self.assertEqual(bev_by_code[54]["count"], 100)
+        self.assertTrue(bev_by_code[54]["is_double"])
+
 
 if __name__ == "__main__":
     unittest.main()

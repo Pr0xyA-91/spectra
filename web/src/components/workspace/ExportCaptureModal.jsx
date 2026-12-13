@@ -214,7 +214,7 @@ export default function ExportCaptureModal({
                     </label>
                     <input
                       type="file"
-                      accept=".csv,.txt"
+                      accept=".csv,.txt,text/csv,text/plain,application/vnd.ms-excel"
                       onChange={onJoeFileUpload}
                       className="w-full text-[11px] text-gray-400 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[11px] file:font-medium file:bg-purple-900/50 file:text-purple-300 hover:file:bg-purple-800/60 cursor-pointer"
                     />

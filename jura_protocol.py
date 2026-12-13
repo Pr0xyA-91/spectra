@@ -269,10 +269,46 @@ def is_valid_smart_connect_reply(cmd_sent: str, resp: Optional[str]) -> bool:
     if sent_low.startswith("@t1"):
         return low.startswith("@t2:") or low.startswith("@t1")
     if sent_low.startswith("@t2"):
-        return low.startswith("@t3:") or low.startswith("@t2")
+        # Reject unsolicited machine challenge '@T2:...' so we wait for '@T3:...'
+        return low.startswith("@t3:") or s.startswith("@t2")
     if sent_low.startswith("@t3"):
-        return low.startswith("@t3") or low.startswith("@ok")
+        return low.startswith("@t3") or low.startswith("@ok") or low.startswith("@tf:")
+    if sent_low.startswith("@tr:"):
+        # Require matching @tr:32,<bank>, prefix so unsolicited @T2: / @t0 frames are ignored
+        return low.startswith(sent_low + ",") or low.startswith(sent_low)
+    if sent_low.startswith("@tg:"):
+        return low.startswith(sent_low)
+    if sent_low.startswith("@tf:"):
+        return low.startswith("@tf:")
+    if sent_low.startswith("@an:"):
+        return low.startswith("@an:")
     return True
+
+
+def parse_t3_identity(t3_resp: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Parse Smart Connect '@T3:<payload>' into (ef_string, article_number).
+
+    Modern Jura boards prefix the EF string with a 4-hex-digit article number,
+    e.g. '@T3:3CB8EF1105M V01.02' -> ('EF1105M V01.02', '15544').
+    Older boards send '@T3:EF536M V02.01' -> ('EF536M V02.01', None).
+    """
+    if not t3_resp or not isinstance(t3_resp, str):
+        return None, None
+    idx = t3_resp.find("@T3:")
+    if idx == -1:
+        idx = t3_resp.lower().find("@t3:")
+    if idx == -1:
+        return None, None
+    payload = t3_resp[idx + 4:].strip()
+    if not payload:
+        return None, None
+    m = re.match(r"^([0-9A-Fa-f]{4})(EF.+)$", payload)
+    if m:
+        art_int = int(m.group(1), 16)
+        art_str = str(art_int) if art_int > 0 else None
+        return m.group(2).strip(), art_str
+    return payload, None
 
 # ============================================================================
 # 3. Protocol Parser Helpers
@@ -331,7 +367,8 @@ def parse_tgc0(plain: str) -> Optional[List[int]]:
         chunk = hex_str[i:i+2]
         if len(chunk) == 2:
             val = int(chunk, 16)
-            bytes_list.append(min(val, 100))
+            # 0xFF (255) in Jura @TG:C0 denotes "Action required" (0% life remaining), not 100%.
+            bytes_list.append(0 if val >= 0xFE else min(val, 100))
     return bytes_list
 
 def parse_tf(plain: str) -> Optional[bytes]:

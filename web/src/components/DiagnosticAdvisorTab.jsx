@@ -875,7 +875,7 @@ function DiagnosticAdvisorTab({
                     <input
                       type="file"
                       multiple
-                      accept=".csv,.txt,.png,.jpg,.jpeg,.webp,image/*"
+                      accept=".csv,.txt,text/csv,text/plain,application/vnd.ms-excel,.png,.jpg,.jpeg,.webp,image/*"
                       onChange={handleReferenceUpload}
                       className="hidden"
                     />

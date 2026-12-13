@@ -532,6 +532,100 @@ class GetRoutesMixin:
                     self._send_json({"error": str(e), "frames": {}, "fields": []})
             return True
 
+        # 10a. API: Guided Hardware Probe Status & Component Catalog
+        elif url.path == "/api/mapper/probe/status":
+            port = params.get("port", [""])[0].strip()
+            with _session_lock:
+                try:
+                    from spectra_mapper.guided_probe import DEFAULT_PROBE_COMPONENTS
+                    import profiles_db
+
+                    ef_code = ""
+                    model_name = ""
+                    article_number = None
+                    if port:
+                        mapper, err = _get_or_create_mapper(port)
+                        if mapper is not None:
+                            if not getattr(mapper, "ef_code", "") or mapper.ef_code == "UNKNOWN":
+                                try:
+                                    mapper.refresh_identity()
+                                except Exception:
+                                    pass
+                            ef_code = str(getattr(mapper, "ef_code", "") or "")
+                            model_name = str(getattr(mapper, "model_name", "") or "")
+                            article_number = (mapper.model_spec or {}).get("article_number")
+                    sensor_map = profiles_db.get_effective_sensor_map(
+                        ef_code=ef_code,
+                        article_number=article_number,
+                        model_name=model_name,
+                    )
+                    sess = _wstate._guided_probe_session
+                    self._send_json({
+                        "success": True,
+                        "ef_code": ef_code,
+                        "model_name": model_name,
+                        "components": DEFAULT_PROBE_COMPONENTS,
+                        "sensor_map": sensor_map,
+                        "session": sess.to_status_dict() if sess is not None else None,
+                    })
+                except Exception as e:
+                    self._send_json({"success": False, "error": str(e), "components": [], "sensor_map": {}})
+            return True
+
+        # 10b. API: Guided Hardware Probe Live Test Poll
+        elif url.path == "/api/mapper/probe/live_test":
+            port = params.get("port", [""])[0].strip()
+            invert = (params.get("invert", ["0"])[0] or "0").lower() in ("1", "true", "yes")
+            try:
+                cand_idx = int(params.get("candidate_index", ["0"])[0])
+            except ValueError:
+                cand_idx = 0
+            with _session_lock:
+                try:
+                    from spectra_mapper.guided_probe import extract_probe_signals, evaluate_sensor_rule
+
+                    mapper, err = _get_or_create_mapper(port)
+                    if mapper is None:
+                        self._send_json({"success": False, "error": err})
+                        return True
+                    sess = _wstate._guided_probe_session
+                    if sess is None or not sess.candidates:
+                        self._send_json({"success": False, "error": "No active probe candidate for live test."})
+                        return True
+                    idx = max(0, min(cand_idx, len(sess.candidates) - 1))
+                    primary = sess.candidates[idx]
+                    snap = extract_probe_signals(
+                        mapper,
+                        include_eeprom_latch=sess.include_eeprom_latch,
+                        eeprom_addrs=sess.eeprom_addrs,
+                    )
+                    primary_eval = evaluate_sensor_rule(snap, primary, invert_polarity=invert)
+                    secondary_evals = []
+                    for s_idx, sec in enumerate(sess.candidates):
+                        if s_idx == idx:
+                            continue
+                        ev = evaluate_sensor_rule(snap, sec, invert_polarity=invert)
+                        secondary_evals.append({
+                            "signal_label": sec.get("signal_label"),
+                            "field": sec.get("field"),
+                            "bit": sec.get("bit"),
+                            **ev,
+                        })
+                    self._send_json({
+                        "success": True,
+                        "component_id": sess.component_id,
+                        "label": sess.label,
+                        "present_label": sess.meta.get("present_label", "PRESENT"),
+                        "actuated_label": sess.meta.get("actuated_label", "ACTUATED"),
+                        "primary": primary,
+                        "evaluation": primary_eval,
+                        "secondary_evaluations": secondary_evals,
+                        "timestamp": time.strftime("%H:%M:%S"),
+                    })
+                except Exception as e:
+                    self._send_json({"success": False, "error": str(e)})
+            return True
+
         return False
 
     def _get_hmi(self, url, params) -> bool:

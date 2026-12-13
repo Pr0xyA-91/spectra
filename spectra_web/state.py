@@ -58,6 +58,7 @@ _active_session: Optional[sc.JuraStatsSession] = None
 _current_port: str = ""
 _last_stats_cache: Optional[Dict[str, Any]] = None
 _mapper_engine: Optional[memory_mapper.MemoryMapperEngine] = None
+_guided_probe_session: Optional[Any] = None
 _consecutive_sensor_errors: int = 0
 _last_sensor_payload: Optional[Dict[str, Any]] = None
 _last_heartbeat_time: float = time.time()
@@ -107,6 +108,7 @@ def cleanup_resources():
                 pass
             _active_session = None
         _mapper_engine = None
+        _guided_probe_session = None
         _current_port = ""
 
     try:

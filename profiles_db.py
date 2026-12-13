@@ -17,10 +17,14 @@ from typing import Optional, Dict, Any, List
 DATA_FILE = os.path.join(os.path.dirname(__file__), "profiles_data.json")
 DOCS_MODELS_DIR = os.path.join(os.path.dirname(__file__), "docs", "models")
 EEPROM_OVERRIDES_FILE = os.path.join(os.path.expanduser("~/.config/spectra"), "eeprom_overrides.json")
+SENSOR_OVERRIDES_FILE = os.path.join(os.path.expanduser("~/.config/spectra"), "sensor_overrides.json")
 _OVERRIDES_LOCK = threading.Lock()
 _OVERRIDES_CACHE: Optional[Dict[str, Any]] = None
 _OVERRIDES_CACHE_MTIME: float = -1.0
 _OVERRIDES_CACHE_PATH: str = ""
+_SENSOR_OV_CACHE: Optional[Dict[str, Any]] = None
+_SENSOR_OV_CACHE_MTIME: float = -1.0
+_SENSOR_OV_CACHE_PATH: str = ""
 
 # Default fallback profile if machine model is unknown
 DEFAULT_PROFILE = {
@@ -72,7 +76,7 @@ _CACHE_LOCK = threading.RLock()
 
 def invalidate_model_specs_cache() -> None:
     """Thread-safe invalidation of model specs and profile lookup caches."""
-    global _MODEL_SPECS_CACHE, _MODEL_SPECS_BY_EF_LIST, _MODEL_SPECS_BY_EF_ART, _OVERRIDES_CACHE, _OVERRIDES_CACHE_MTIME, _OVERRIDES_CACHE_PATH
+    global _MODEL_SPECS_CACHE, _MODEL_SPECS_BY_EF_LIST, _MODEL_SPECS_BY_EF_ART, _OVERRIDES_CACHE, _OVERRIDES_CACHE_MTIME, _OVERRIDES_CACHE_PATH, _SENSOR_OV_CACHE, _SENSOR_OV_CACHE_MTIME, _SENSOR_OV_CACHE_PATH
     with _CACHE_LOCK:
         _MODEL_SPECS_CACHE = None
         _MODEL_SPECS_BY_EF_LIST = None
@@ -83,6 +87,9 @@ def invalidate_model_specs_cache() -> None:
         _OVERRIDES_CACHE = None
         _OVERRIDES_CACHE_MTIME = -1.0
         _OVERRIDES_CACHE_PATH = ""
+        _SENSOR_OV_CACHE = None
+        _SENSOR_OV_CACHE_MTIME = -1.0
+        _SENSOR_OV_CACHE_PATH = ""
 
 
 def load_profiles() -> dict:
@@ -643,3 +650,152 @@ def delete_eeprom_offset_override(model_key: str) -> bool:
         if removed:
             _write_eeprom_overrides_locked(all_ov)
         return removed
+
+
+def _read_sensor_overrides_locked() -> Dict[str, Any]:
+    global _SENSOR_OV_CACHE, _SENSOR_OV_CACHE_MTIME, _SENSOR_OV_CACHE_PATH
+    path = SENSOR_OVERRIDES_FILE
+    if not os.path.exists(path):
+        _SENSOR_OV_CACHE = {}
+        _SENSOR_OV_CACHE_MTIME = -1.0
+        _SENSOR_OV_CACHE_PATH = path
+        return {}
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = -1.0
+    if _SENSOR_OV_CACHE is not None and _SENSOR_OV_CACHE_PATH == path and _SENSOR_OV_CACHE_MTIME == mtime:
+        return copy.deepcopy(_SENSOR_OV_CACHE)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+    _SENSOR_OV_CACHE = copy.deepcopy(data)
+    _SENSOR_OV_CACHE_MTIME = mtime
+    _SENSOR_OV_CACHE_PATH = path
+    return data
+
+
+def _write_sensor_overrides_locked(data: Dict[str, Any]) -> None:
+    global _SENSOR_OV_CACHE, _SENSOR_OV_CACHE_MTIME, _SENSOR_OV_CACHE_PATH
+    path = SENSOR_OVERRIDES_FILE
+    parent = os.path.dirname(path)
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".sensor_ov_", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = -1.0
+    _SENSOR_OV_CACHE = copy.deepcopy(data)
+    _SENSOR_OV_CACHE_MTIME = mtime
+    _SENSOR_OV_CACHE_PATH = path
+
+
+def save_sensor_map_override(
+    ef_code: str,
+    component_id: str,
+    entry: Dict[str, Any],
+    article_number: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Persist a verified (or not_tracked) sensor_map entry into ~/.config/spectra/sensor_overrides.json.
+    """
+    ef_norm = _normalize_override_key(ef_code)
+    art_clean = _clean_article_number(article_number).upper()
+    if ef_norm and art_clean and len(list_model_candidates_for_ef(ef_code)) > 1:
+        key = f"{ef_norm}:{art_clean}"
+    else:
+        key = ef_norm or art_clean or _normalize_override_key(model_name) or "CUSTOM_MACHINE"
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with _OVERRIDES_LOCK:
+        all_ov = _read_sensor_overrides_locked()
+        bucket = all_ov.get(key)
+        if not isinstance(bucket, dict):
+            bucket = {
+                "ef_code": str(ef_code or "").strip(),
+                "article_number": art_clean,
+                "model_name": str(model_name or "").strip(),
+                "sensor_map": {},
+            }
+        smap = bucket.get("sensor_map")
+        if not isinstance(smap, dict):
+            smap = {}
+        smap[component_id] = dict(entry)
+        bucket["sensor_map"] = smap
+        bucket["updated_at"] = now_iso
+        if ef_code:
+            bucket["ef_code"] = str(ef_code).strip()
+        if art_clean:
+            bucket["article_number"] = art_clean
+        if model_name:
+            bucket["model_name"] = str(model_name).strip()
+        all_ov[key] = bucket
+        _write_sensor_overrides_locked(all_ov)
+        return copy.deepcopy(bucket)
+
+
+def get_sensor_map_override(
+    ef_code: Optional[str] = None,
+    article_number: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return local sensor_map overrides for the given machine identity (or {})."""
+    with _OVERRIDES_LOCK:
+        all_ov = _read_sensor_overrides_locked()
+    if not all_ov:
+        return {}
+
+    art_clean = _clean_article_number(article_number).upper()
+    ef_norm = _normalize_override_key(ef_code) if ef_code else ""
+    mod_norm = _normalize_override_key(model_name) if model_name else ""
+
+    candidates: List[str] = []
+    if ef_norm and art_clean:
+        candidates.append(f"{ef_norm}:{art_clean}")
+    if art_clean:
+        candidates.append(art_clean)
+    if ef_norm:
+        candidates.append(ef_norm)
+    if mod_norm:
+        candidates.append(mod_norm)
+
+    for cand in candidates:
+        bucket = all_ov.get(cand)
+        if isinstance(bucket, dict) and isinstance(bucket.get("sensor_map"), dict):
+            return copy.deepcopy(bucket["sensor_map"])
+    return {}
+
+
+def get_effective_sensor_map(
+    ef_code: Optional[str] = None,
+    article_number: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Merge declarative sensor_map from docs/models/<EF>_*.json with local user overrides.
+    Precedence: local sensor_overrides.json > docs/models/<EF>_*.json.
+    """
+    merged: Dict[str, Any] = {}
+    spec = get_model_spec(ef_code or "", article_number=article_number)
+    if isinstance(spec, dict) and isinstance(spec.get("sensor_map"), dict):
+        merged.update(copy.deepcopy(spec["sensor_map"]))
+    local_ov = get_sensor_map_override(ef_code=ef_code, article_number=article_number, model_name=model_name)
+    if local_ov:
+        merged.update(local_ov)
+    return merged

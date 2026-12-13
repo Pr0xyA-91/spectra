@@ -5521,6 +5521,36 @@
         "name": "Espresso Doppio",
         "is_double": false,
         "active": true
+      },
+      {
+        "code": 49,
+        "name": "2x Espresso",
+        "is_double": true,
+        "active": true
+      },
+      {
+        "code": 54,
+        "name": "2x Coffee",
+        "is_double": true,
+        "active": true
+      },
+      {
+        "code": 56,
+        "name": "2x Americano",
+        "is_double": true,
+        "active": true
+      },
+      {
+        "code": 57,
+        "name": "2x Lungo Barista",
+        "is_double": true,
+        "active": true
+      },
+      {
+        "code": 63,
+        "name": "2x Special Coffee",
+        "is_double": true,
+        "active": true
       }
     ],
     "maintenance_counters": [
