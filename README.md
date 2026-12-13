@@ -4,7 +4,7 @@
   <img src="docs/brand/spectra_banner.svg" alt="SPECTRA Diagnostic Suite" width="100%">
 </p>
 
-[![Build: 20261209.0955](https://img.shields.io/badge/build-20261209.0955-FCEE09?style=flat&labelColor=0E0E12)](https://github.com/Pr0xyA-91/spectra)
+[![Build: 20261213.1413](https://img.shields.io/badge/build-20261213.1413-FCEE09?style=flat&labelColor=0E0E12)](https://github.com/Pr0xyA-91/spectra)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-00F0FF?style=flat&labelColor=0E0E12)](https://www.python.org/downloads/)
 [![Rust: 1.80+](https://img.shields.io/badge/rust-1.80+-FF6B00?style=flat&labelColor=0E0E12)](https://www.rust-lang.org/)
 [![GUI: Native Shell | Web | CLI](https://img.shields.io/badge/GUI-Native%20Shell%20%7C%20Web%20%7C%20CLI-00FF66?style=flat&labelColor=0E0E12)](crates/spectra-shell)
@@ -13,7 +13,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-FCEE09?style=flat&labelColor=0E0E12)](LICENSE)
 
 > [!NOTE]
-> **Project Status: Build 20261209.0955 (Phase 3 Rust Hybrid Gateway & Multi-Manufacturer Suite)** — Unified Diagnostic Platform.
+> **Project Status: Build 20261213.1413 (Phase 3 Rust Hybrid Gateway & Multi-Manufacturer Suite)** — Unified Diagnostic Platform.
 > **SPECTRA** is a read-only-safe appliance hardware telemetry and logic board diagnostic suite supporting **Jura** (174 profiles + 10 verified specs), **Nivona** (38 models), **Lamanti-KL / Kalerm** (13 models), and **Lamanti-JN / Jetinno** (9 models). It combines a single-window native Rust desktop shell (`spectra-shell`), an embedded Rust HTTP/1.1 gateway (`spectra-agent`), deterministic Rust protocol/math codecs (`spectra-core` + `spectra-hal` + `spectra-py`), a 9-tab bilingual (**EN / CS**) Cyberpunk workstation, an opt-in default-OFF **Direct `llama.cpp` Local AI** engine with **Google Gemma 3 & Gemma 4** GGUF models, **Ed25519-signed Offset DB Sync**, a **SQLite WAL + FTS5 Report Archive**, a **Cross-Platform Self-Updater**, and an **ELF/APK/MCU Firmware Inspector**.
 
 ---
@@ -70,7 +70,7 @@ Legacy coffee service tools were built around 32-bit Windows, lacked support for
   - `05 // ALERTS`: Active physical/hydraulic lockouts separated from historical EEPROM fault latches (`RE:0028`, `0x01B0`–`0x01B6`).
   - `06 // IDENTITY`: 14-digit GS1 factory serial/barcode, production date, article number, EF code, electrical specs, raw `HZ:` frame, and Display Sub-MCU (`EF518D` / `FlashDisplayZeta`) detection.
   - `07 // COMMAND INJECTOR`: Serialized read-safe UART command terminal (`TY:`, `HZ:`, `RT:`, `RE:`, `$:`) with anchored read-only grammar enforcement.
-  - `08 // MEM MAPPER` `DEV`: Read-only 512-word EEPROM register matrix, differential snapshot heatmap, **AI Explain Diff**, raw sensor bitfield comparator, and inline model spec mapper.
+  - `08 // MEM MAPPER` `DEV`: Read-only 512-word EEPROM register matrix, differential snapshot heatmap, **AI Explain Diff**, raw sensor bitfield comparator, **`03 // GUIDED HARDWARE PROBE`** (multi-cycle interactive sensor discovery, live test, optional latch probe, Local AI synthesis & shareable `sensor_map` export), and inline model spec mapper.
   - `09 // FIRMWARE INSPECTOR`: Multi-format `ELF32`, `APK`, and `MCU .bin` analyzer (ARM32 `MOVW`/`MOVT` pointer codec), 3-tier offline semantic localization auditor, Phrase Explorer, and non-destructive lab patcher.
 - **Default-OFF Direct `llama.cpp` Local AI (`CONFIG -> Local AI`)**:
   - Starts strictly **OFF** (`0 MB RAM` / `0% CPU`) on every launch and tears down cleanly on disable or app exit.

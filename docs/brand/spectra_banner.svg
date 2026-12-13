@@ -335,7 +335,7 @@
 
     <!-- Build Badge (Matches Top Header BUILD Pill) -->
     <rect x="304" y="72" width="186" height="24" rx="3" fill="#121218" stroke="#FCEE09" stroke-opacity="0.6" stroke-width="1" />
-    <text x="397" y="88" font-size="11" font-weight="bold" fill="#FCEE09" text-anchor="middle" letter-spacing="1">BUILD 20261209.0955</text>
+    <text x="397" y="88" font-size="11" font-weight="bold" fill="#FCEE09" text-anchor="middle" letter-spacing="1">BUILD 20261213.1413</text>
 
     <!-- Main Title -->
     <text x="0" y="168" font-family="'JetBrains Mono', 'Fira Code', monospace" font-size="74" font-weight="900" fill="url(#titleGrad)" letter-spacing="6" filter="url(#bannerGlow)">SPECTRA</text>

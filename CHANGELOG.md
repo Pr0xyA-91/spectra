@@ -7,14 +7,36 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
 
 ## 📦 Public Release Delta Summary (Since Last Public Sync)
 
-> Comparing **`Build 20261116.1639`** against the previous public snapshots:
-> - **Linux (`public/main`)**: Last synced at **`Build 20261114.0020`**
-> - **Windows (`public/windows`)**: Last synced at **`Build 20261114.0020`**
+> Comparing **`Build 20261213.1413`** against the previous public snapshots:
+> - **Linux (`public/main`)**: Last synced at **`Build 20261209.0955`**
+> - **Windows (`public/windows`)**: Last synced at **`Build 20261209.0955`**
 >
-> **Summary of Major Capabilities Added Since Public Sync**:
-> 1. **Czech UI Localization (`web/src/i18n/translations.js`, `ConfigModal.jsx`, `gui_widgets.py`, `spectra_ai.py`)**: Full Czech secondary language translation across the entire SPECTRA workstation (keeping developer-oriented `08 // MEM MAPPER` in English), instant `Language / Jazyk` toggle inside `CONFIG`, Czech service inspection certificate HTML, and Czech Local AI bench triage / customer summary prompts.
-> 2. **Interactive First-Run & Refresher Guide (`InteractiveGuideModal.jsx`)**: 7-step bilingual walkthrough popping up on first launch with an inline language quick-picker, live interactive actions (`DEMO` port switch, `⚡ INTERROGATE`, tab peeks, AI setup jump, Offset Calibrator jump), and a `CONFIG` reminder + startup toggle to relaunch anytime.
-> 3. **Simple Czech Operator Guide (`docs/USER_GUIDE_CS.md`)**: Beginner-friendly Czech manual focused on basic operation, connecting Local AI, and fixing wrong drink counters via CSV/screenshot offset calibration.
+> **Summary of Major Capabilities & Fixes in Build 20261213.1413**:
+> 1. **Guided Hardware Probe (`08 // MEM MAPPER` → `03 // GUIDED HARDWARE PROBE`)**: Interactive multi-cycle sensor discovery wizard (`spectra_mapper/guided_probe.py`, `GuidedProbeView.jsx`) that prompts technicians to physically actuate machine components (drip tray, water tank, covers, optional EEPROM latches), validates consistent bit/word transitions over 3+ cycles, runs a live confirmation test, supports `Skip` and `Not Tracked` tagging, integrates optional Local AI synthesis, and saves/exports shareable `sensor_map` & `capabilities` profiles (including a hardware-verified Jura X8 `EF560M` drip-tray sensor map).
+> 2. **Modern Smart Connect (`@`-Protocol) Interrogation Fixes (`jura_protocol.py`, `spectra_stats/session.py`, `spectra_stats/live_sensors.py`, `profiles_data.json`)**: Enforced command-prefix reply validation against unsolicited `@T2:`/`@t0` frames, decoded 4-hex article numbers from `@T3:`, captured `@TF:` live switches pushed in reply to `@t3`, expanded product counter sweeps to 16 banks (`0..63`) with `1.2 s` timeouts and bounded `@T0/@T1` session auto-rewake, aligned `@TG:43` to canonical 6-word maintenance slots, decoded `@TG:C0` `0xFF` as `0%` (Action required), and added Jura X4 (`EF1105`) double-cup product codes.
+> 3. **Linux XDG Portal File Picker Fix (`ExportCaptureModal.jsx`, `DiagnosticAdvisorTab.jsx`)**: Added explicit CSV/text MIME types (`text/csv`, `text/plain`, `application/vnd.ms-excel`) alongside file extensions on `<input type="file" accept="...">` so Linux WebKitGTK XDG Desktop Portal choosers (Folio, GNOME Files) display `.csv` and `.txt` files reliably.
+
+---
+
+## [Build 20261213.1413] — 2026-12-13
+
+### 🧭 Guided Hardware Probe (`08 // MEM MAPPER`)
+- **Interactive Multi-Cycle Sensor Discovery (`spectra_mapper/guided_probe.py`, `GuidedProbeView.jsx`, `spectra_web/routes_post_hw.py`, `spectra_web/routes_get.py`)**:
+  - Added the **`03 // GUIDED HARDWARE PROBE`** sub-tab inside `08 // MEM MAPPER` to discover live hardware sensors (`HZ:`, `@TF:`, and optional EEPROM latch probes) without manual hex diffing.
+  - Guides the technician through repeated physical actuations (e.g., remove/insert drip tray, water tank, bean/service covers), intersects consistent bit/word transitions across cycles, and runs a real-time **Live Test** to verify the discovered signal.
+  - Supports **Skip**, **Not Tracked by Machine**, optional **Local AI Synthesis** (auto-triggered when Local AI is enabled, manual trigger otherwise), persistent `sensor_map` / `capabilities` saves into `docs/models/<EF>_*.json`, and community-shareable JSON export.
+  - Included hardware-verified drip-tray sensor mapping (`HZ_10` bit 4 + secondary bit 8) in `docs/models/EF560M_V01_02_X8.json` and 6 new unit tests in `tests/test_guided_probe.py`.
+
+### 🔌 Modern Smart Connect (`@`-Protocol) Read Fixes
+- **Strict Framing & 16-Bank Counter Coverage (`jura_protocol.py`, `spectra_stats/session.py`, `spectra_stats/live_sensors.py`, `profiles_data.json`)**:
+  - Enforced command-prefix validation in `is_valid_smart_connect_reply()` (`@tr:32,<nn>,`, `@tg:`, `@tf:`, `@an:`, rejecting unsolicited `@T2:` challenges during `@t2:818000`) so asynchronous machine pings cannot hijack interrogation replies.
+  - Added `parse_t3_identity()` to extract the 4-hex-digit article number + clean EF string from `@T3:` replies and captured `@TF:` live switch frames pushed directly by `@t3`.
+  - Expanded Smart Connect product bank sweeps from 12 to **16 banks** (`0x00..0x0F`, product codes `0..63`) with `1.2 s` timeouts and bounded `@T0/@T1` session auto-rewake (`rewake_budget=4`).
+  - Mapped `@TG:43` words via canonical 6-word maintenance slots (`Cleaning`, `FilterChange`, `Decalc`, `CappuRinse`, `CoffeeRinse`, `CappuClean`) on coffee-only profiles, decoded `@TG:C0` `0xFF` as `0%` (Action required) instead of `100%`, and added Jura X4 (`EF1105`) double-cup product codes (`49`, `54`, `56`, `57`, `63`).
+
+### 🖥️ Linux WebKitGTK / XDG Portal `.csv` File Picker Fix
+- **Explicit MIME Types on File Inputs (`ExportCaptureModal.jsx`, `DiagnosticAdvisorTab.jsx`)**:
+  - Added `text/csv,text/plain,application/vnd.ms-excel` alongside `.csv,.txt` in `<input type="file" accept="...">` so Linux XDG Desktop Portal file choosers (Folio, GNOME Files) display `.csv` and `.txt` exports (including colon-prefixed J.O.E. CSV files sniffed as `text/plain`).
 
 ---
 

@@ -10,6 +10,7 @@ import {
 import EepromMatrixView from './mem_mapper/EepromMatrixView';
 import RegisterInspectorPanel from './mem_mapper/RegisterInspectorPanel';
 import RawSensorTelemetryView from './mem_mapper/RawSensorTelemetryView';
+import GuidedProbeView from './mem_mapper/GuidedProbeView';
 import { copyTextSafe } from '../utils/fetchSafe';
 
 function MemMapperTab({
@@ -748,6 +749,16 @@ function MemMapperTab({
           >
             02 // RAW SENSOR WIRE TELEMETRY & MAPPER
           </button>
+          <button
+            onClick={() => setSubTab('guided_probe')}
+            className={`px-3 py-1 text-xs font-mono font-bold transition-all ${
+              subTab === 'guided_probe'
+                ? 'bg-[#FCEE09] text-black shadow-[0_0_10px_rgba(252,238,9,0.45)]'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            03 // GUIDED HARDWARE PROBE
+          </button>
         </div>
       </div>
 
@@ -882,6 +893,29 @@ function MemMapperTab({
           isSavingSensorMap={isSavingSensorMap}
           onSaveSensorMapping={handleSaveSensorMapping}
           onResetSensorMappings={handleResetSensorMappings}
+        />
+      )}
+
+      {/* ==================================================================== */}
+      {/* SUB-VIEW 3: GUIDED HARDWARE PROBE (INTERACTIVE SENSOR/SWITCH WIZARD) */}
+      {/* ==================================================================== */}
+      {subTab === 'guided_probe' && (
+        <GuidedProbeView
+          theme={theme}
+          lang={lang}
+          selectedPort={selectedPort}
+          machineModel={machineModel || mapperInfo?.model_name || ''}
+          efCode={mapperInfo?.ef_code || ''}
+          aiEnabled={aiEnabled}
+          aiModel={aiModel}
+          onToggleAi={onToggleAi}
+          beginAiWork={beginAiWork}
+          endAiWork={endAiWork}
+          onHardwareBusyChange={onSweepStateChange}
+          onStatusMessage={(msg, type = 'info') => {
+            setStatusMessage(msg);
+            setStatusType(type);
+          }}
         />
       )}
     </div>

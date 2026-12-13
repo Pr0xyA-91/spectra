@@ -1204,16 +1204,25 @@ class JuraStatsSession:
                 challenge_payload = t1_resp[4:].strip()
 
             update_prog(0.35, "Answering machine challenge (@t2)...")
-            t3_resp = self._send_encrypted_cmd("@t2:818000\r\n", key=0x22, timeout=1.2)
+            t3_resp = self._send_encrypted_cmd("@t2:818000\r\n", key=0x22, timeout=1.5)
+            t3_article_num = ""
+            initial_tf_resp: Optional[str] = None
 
-            if t3_resp and "@T3:" in t3_resp:
-                idx = t3_resp.find("@T3:")
-                self.raw_model_str = t3_resp[idx + 4:].strip()
-                self._send_encrypted_cmd("@t3\r\n", key=0x23, timeout=0.6)
+            t3_ef, t3_art = jp.parse_t3_identity(t3_resp)
+            if t3_ef:
+                self.raw_model_str = t3_ef
+                if t3_art:
+                    t3_article_num = t3_art
+                t3_ack_resp = self._send_encrypted_cmd("@t3\r\n", key=0x23, timeout=1.0)
+                if t3_ack_resp and jp.is_valid_smart_connect_reply("@TF:", t3_ack_resp):
+                    initial_tf_resp = t3_ack_resp
                 self.detection_source = "smart_connect"
-                self.detection_confidence = "medium"
+                self.detection_confidence = "high" if t3_art else "medium"
             elif ascii_model_hint:
                 self.raw_model_str = ascii_model_hint
+                t3_ack_resp = self._send_encrypted_cmd("@t3\r\n", key=0x23, timeout=1.0)
+                if t3_ack_resp and jp.is_valid_smart_connect_reply("@TF:", t3_ack_resp):
+                    initial_tf_resp = t3_ack_resp
                 self.detection_source = "base_ef"
                 self.detection_confidence = "medium"
             else:
@@ -1228,30 +1237,46 @@ class JuraStatsSession:
             self.ef_code = self.raw_model_str
             self.log(f"Smart Connect machine identified: {self.model_family} ({self.raw_model_str})")
 
+            # Helper to re-wake Smart Connect session if the board drops idle/challenge links mid-sweep
+            rewake_budget = [4]
+
+            def _rewake_smart_connect() -> bool:
+                if rewake_budget[0] <= 0:
+                    return False
+                rewake_budget[0] -= 1
+                self.log("Smart Connect session dropped mid-read; re-waking (@T0/@T1)...")
+                r0 = self._send_encrypted_cmd("@T0\r\n", key=0x20, timeout=1.0)
+                if not jp.is_valid_smart_connect_reply("@T0", r0):
+                    return False
+                r1 = self._send_encrypted_cmd("@T1\r\n", key=0x21, timeout=1.0)
+                return bool(r1)
+
             # Beverage Counters & EEPROM Banks (@TR:32,00 .. 1F)
+            # Modern Jura machines map product codes up to 63 (banks 0x00..0x0F).
             update_prog(0.45, "Reading beverage counters & Smart Connect memory banks...")
             sc_eeprom: Dict[int, int] = {}
             consecutive_tr_empty = 0
             for bank in range(32):
-                if bank >= 12 and consecutive_tr_empty >= 2:
+                if bank >= 16 and consecutive_tr_empty >= 2:
                     break
-                update_prog(0.45 + (min(bank, 12) / 12.0) * 0.35, f"Reading beverage counters (Bank {bank})...")
+                update_prog(0.45 + (min(bank, 16) / 16.0) * 0.35, f"Reading beverage counters (Bank {bank})...")
                 cmd = f"@TR:32,{bank:02X}\r\n"
-                resp = self._send_encrypted_cmd(cmd, key=(0x30 + bank) & 0xFF, timeout=0.8)
-                if resp:
-                    parsed = jp.parse_tr32(resp)
-                    if parsed:
-                        consecutive_tr_empty = 0
-                        _, words = parsed
-                        base_addr = bank * 4
-                        for w_idx, count_val in enumerate(words):
-                            sc_eeprom[base_addr + w_idx] = count_val
-                            if bank < 12:
-                                code = bank * 4 + w_idx
-                                if count_val != 0xFFFF:
-                                    self.counters[code] = count_val
-                    else:
-                        consecutive_tr_empty += 1
+                bank_key = (0x30 + bank) & 0xFF
+                resp = self._send_encrypted_cmd(cmd, key=bank_key, timeout=1.2)
+                parsed = jp.parse_tr32(resp) if resp else None
+                if not parsed and bank < 16 and _rewake_smart_connect():
+                    resp = self._send_encrypted_cmd(cmd, key=bank_key, timeout=1.2)
+                    parsed = jp.parse_tr32(resp) if resp else None
+                if parsed:
+                    consecutive_tr_empty = 0
+                    _, words = parsed
+                    base_addr = bank * 4
+                    for w_idx, count_val in enumerate(words):
+                        sc_eeprom[base_addr + w_idx] = count_val
+                        if bank < 16:
+                            code = bank * 4 + w_idx
+                            if count_val != 0xFFFF:
+                                self.counters[code] = count_val
                 else:
                     consecutive_tr_empty += 1
                     if bank == 1 and consecutive_tr_empty >= 2:
@@ -1282,31 +1307,37 @@ class JuraStatsSession:
 
             # Maintenance Counters (@TG:43)
             update_prog(0.82, "Reading maintenance counters (@TG:43)...")
-            tg43_resp = self._send_encrypted_cmd("@TG:43\r\n", key=0x40, timeout=1.0)
-            if tg43_resp:
-                mc = jp.parse_tg43(tg43_resp)
-                if mc:
-                    self.maint_counts = mc
-                    self.log(f"Parsed Maintenance Counts: {self.maint_counts}")
+            tg43_resp = self._send_encrypted_cmd("@TG:43\r\n", key=0x40, timeout=1.2)
+            mc = jp.parse_tg43(tg43_resp) if tg43_resp else None
+            if not mc and _rewake_smart_connect():
+                tg43_resp = self._send_encrypted_cmd("@TG:43\r\n", key=0x40, timeout=1.2)
+                mc = jp.parse_tg43(tg43_resp) if tg43_resp else None
+            if mc:
+                self.maint_counts = mc
+                self.log(f"Parsed Maintenance Counts: {self.maint_counts}")
 
             # Maintenance Percentages (@TG:C0)
             update_prog(0.88, "Reading maintenance life percentages (@TG:C0)...")
-            tgc0_resp = self._send_encrypted_cmd("@TG:C0\r\n", key=0x41, timeout=1.0)
-            if tgc0_resp:
-                mp = jp.parse_tgc0(tgc0_resp)
-                if mp:
-                    self.maint_pcts = mp
-                    self.log(f"Parsed Maintenance Percentages: {self.maint_pcts}")
+            tgc0_resp = self._send_encrypted_cmd("@TG:C0\r\n", key=0x41, timeout=1.2)
+            mp = jp.parse_tgc0(tgc0_resp) if tgc0_resp else None
+            if not mp and _rewake_smart_connect():
+                tgc0_resp = self._send_encrypted_cmd("@TG:C0\r\n", key=0x41, timeout=1.2)
+                mp = jp.parse_tgc0(tgc0_resp) if tgc0_resp else None
+            if mp:
+                self.maint_pcts = mp
+                self.log(f"Parsed Maintenance Percentages: {self.maint_pcts}")
 
             # Alerts & Telemetry (@TF:)
             update_prog(0.94, "Reading active alerts and system status (@TF:)...")
             tf_resp = self._send_encrypted_cmd("@TF:\r\n", key=0x42, timeout=1.0)
+            if not (tf_resp and jp.parse_tf(tf_resp)) and initial_tf_resp:
+                tf_resp = initial_tf_resp
             if tf_resp:
                 raw_tf = jp.parse_tf(tf_resp)
                 if raw_tf:
                     self.active_alerts = profiles_db.get_active_alerts(self.profile, raw_tf)
 
-            sc_article_num = str(self.profile.get("article_number") or "")
+            sc_article_num = t3_article_num or str(self.profile.get("article_number") or "")
             if not self.telemetry:
                 self.telemetry = {
                     "total_cups": self.total_cups,
@@ -1397,9 +1428,43 @@ class JuraStatsSession:
             ])
 
         maint_data = []
+        # In Smart Connect @TG:43, the 6 16-bit words always sit at canonical hardware slots
+        # (0: Cleaning, 1: FilterChange, 2: Decalc, 3: CappuRinse, 4: CoffeeRinse, 5: CappuClean),
+        # even on coffee-only profiles whose maintenance_counters list omits CappuRinse/CappuClean.
+        _SC_TG43_SLOTS = {
+            "cleaning": 0,
+            "filterchange": 1,
+            "filter change": 1,
+            "filter": 1,
+            "decalc": 2,
+            "descaling": 2,
+            "cappurinse": 3,
+            "milk system rinsing": 3,
+            "coffeerinse": 4,
+            "coffee system rinsing": 4,
+            "rinsing": 4,
+            "cappuclean": 5,
+            "milk system cleaning": 5,
+        }
+        use_sc_canonical_slots = (
+            not self.is_legacy_cleartext
+            and not self.override_maint_labels
+            and len(self.maint_counts) >= 5
+        )
+        mp_labels = self.profile.get("maintenance_percentages") or ["Cleaning", "FilterChange", "Decalc"]
+        mp_slot_by_norm = {str(lbl).strip().lower(): idx for idx, lbl in enumerate(mp_labels)}
         for i, label in enumerate(mc_labels):
-            cnt = self.maint_counts[i] if i < len(self.maint_counts) else 0
-            pct = self.maint_pcts[i] if i < len(self.maint_pcts) else None
+            norm_lbl = str(label).strip().lower()
+            if use_sc_canonical_slots and norm_lbl in _SC_TG43_SLOTS:
+                cnt_idx = _SC_TG43_SLOTS[norm_lbl]
+            else:
+                cnt_idx = i
+            cnt = self.maint_counts[cnt_idx] if cnt_idx < len(self.maint_counts) else 0
+            if not self.is_legacy_cleartext and not self.override_maint_labels:
+                pct_idx = mp_slot_by_norm.get(norm_lbl)
+                pct = self.maint_pcts[pct_idx] if (pct_idx is not None and pct_idx < len(self.maint_pcts)) else None
+            else:
+                pct = self.maint_pcts[i] if i < len(self.maint_pcts) else None
             maint_data.append({
                 "index": i,
                 "label": label,

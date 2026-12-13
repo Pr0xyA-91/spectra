@@ -1,6 +1,6 @@
 # SPECTRA Operator & Field Technician Guide
 
-> **Applies to**: SPECTRA Build `20261209.0955` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
+> **Applies to**: SPECTRA Build `20261213.1413` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
 > **Supported Platforms**: Jura (174 profiles — Plain-ASCII Optical & Encrypted `@` Smart Connect), Nivona CafeRomatica (38), Lamanti-KL / Kalerm (13), Lamanti-JN / Jetinno (9) — **234 cataloged models**
 > **Česká verze / Czech Guide**: [Jednoduchá uživatelská příručka v češtině](USER_GUIDE_CS.md)
 
@@ -147,7 +147,7 @@ Select **`DEMO / SIMULATION`** in the top-left port selector to explore all tabs
 5. **`05 // ALERTS`**: Separates **active physical lockouts** (tray missing, tank empty, grounds full, active filling loop) from **historical EEPROM fault latches** (`RE:0028`, `0x01B0`–`0x01B6` trip counters). Notice: historical faults never wrongly mark a healthy warm machine as blocked!
 6. **`06 // IDENTITY`**: 14-digit Jura factory barcode / serial number, production date, article number, country code, firmware version (`TY:`), and Display Sub-MCU identification (`EF518D` / `FlashDisplayZeta`).
 7. **`07 // COMMAND INJECTOR`**: Safe, serialized UART console for manual commands (`TY:`, `HZ:`, `RT:0000`, `$:` sub-bus probes) with echo stripping and wire pacing enforced.
-8. **`08 // MEM MAPPER`**: Read-only 256/512/1024-word EEPROM hex matrix, traffic-light register classifier (`Mapped`, `Theoretical`, `Unknown`, `Blank`), live before/after snapshot **differential scope**, raw `HZ:`/`AS:` sensor mapper, and one-click model JSON persistence (see [JURA_MEMORY_MAP.md](JURA_MEMORY_MAP.md)).
+8. **`08 // MEM MAPPER`**: Read-only 256/512/1024-word EEPROM hex matrix, traffic-light register classifier (`Mapped`, `Theoretical`, `Unknown`, `Blank`), live before/after snapshot **differential scope**, raw `HZ:`/`AS:` sensor mapper, interactive **`03 // GUIDED HARDWARE PROBE`** (multi-cycle physical switch verification + live test), and one-click model JSON persistence (see [JURA_MEMORY_MAP.md](JURA_MEMORY_MAP.md)).
 9. **`09 // FIRMWARE INSPECTOR`**: Multi-format `ELF32`, Android `APK`, and `MCU .bin` firmware analyzer, 3-tier localization defect auditor, dynamic string search, and non-destructive lab binary patcher.
 
 ---
@@ -242,6 +242,7 @@ To inspect raw machine memory directly or map brand-new firmware registers inter
 2. Click **`Sweep EEPROM`** in the **`01 // EEPROM REGISTER MATRIX`** sub-tab to read every word across `256` / `512` / `1024`-word architectures, automatically classified as **`Mapped`** (green), **`Theoretical`** (amber), **`Unknown`** (red, non-zero), or **`Blank`** (grey `0x0000`).
 3. Toggle **`Live Differential Scope`** before triggering a brew, rinse, or grinder pulse on the machine to highlight exact word & 16-bit binary bit-flip deltas in real time (filtering thermoblock NTC / heartbeat noise automatically).
 4. Click any unknown word to name and persist it directly into `docs/models/<EF>_*.json`, or switch to **`02 // RAW SENSOR TELEMETRY`** to annotate live `HZ:` / `AS:` frame fields. All write commands (`WE:`, `WT:`, `DA:`) are strictly blocked for physical safety.
+5. Switch to **`03 // GUIDED HARDWARE PROBE`** to map physical switches interactively (drip tray, water tank, covers, and optional EEPROM latches): follow the on-screen prompts over 3+ actuation cycles, run the **Live Test** to confirm the detected bit/word, mark unsupported parts as **Skip** or **Not Tracked**, optionally run **Local AI Synthesis**, and save or export the verified `sensor_map` & `capabilities` for community sharing.
 
 ---
 

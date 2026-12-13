@@ -1,24 +1,24 @@
 {
-  "build": "20261209.0955",
-  "main_build": "20261209.0955",
-  "windows_build": "20261209.0955",
-  "published_at": "2026-12-09T09:14:39Z",
-  "release_notes": "- feat(models,release): integrate EF516M IMPRESSA XS9 Classic spec & bump Build 20261209.0955\n- feat(stats,models,ui): port PR #25 DOOR OPEN, EF631M J9.2 & CLARIS fixes with universal cleanups\n- chore(agents): remove duplicated .agents/skills shadowed over global Cortex skills\n- fix(disconnect): clear UI immediately and avoid _session_lock deadlock on unplugged USB\n- fix(eeprom): add E-LINE 2-digit addressing and universal runtime 2-digit auto-detection\n- feat(session): standby on launch and disconnect prompt (keep vs clear data)",
+  "build": "20261213.1413",
+  "main_build": "20261213.1413",
+  "windows_build": "20261213.1413",
+  "published_at": "2026-12-13T13:24:45Z",
+  "release_notes": "- release(prep): bump Build 20261213.1413, update docs & EN/CS release notes\n- feat(mapper,protocol,ui): add guided hardware probe, fix Smart Connect reads & portal CSV picker\n- feat(models,release): integrate EF516M IMPRESSA XS9 Classic spec & bump Build 20261209.0955\n- feat(stats,models,ui): port PR #25 DOOR OPEN, EF631M J9.2 & CLARIS fixes with universal cleanups\n- chore(agents): remove duplicated .agents/skills shadowed over global Cortex skills\n- fix(disconnect): clear UI immediately and avoid _session_lock deadlock on unplugged USB",
   "assets": {
     "spectra_update.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261209.0955/spectra_update.exe",
-      "sha256": "aa364ae39fcbde48dcf5bcf09bfed9fe4fe82609b0fd2af94de9ba107d5ff4a0",
-      "size": 7147008
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_update.exe",
+      "sha256": "5e303d8c676c60e4342a69b1926c1633dfdef4f92ffe5b21cd4bc3c348116e70",
+      "size": 7171584
     },
     "spectra_setup.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261209.0955/spectra_setup.exe",
-      "sha256": "fa36f9704d7e9f3d249a009fd8c29a8c57f845256f9ef3c87fe2ddd565be231a",
-      "size": 18077184
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_setup.exe",
+      "sha256": "3aa5dde4ea67b22d0777cea5d57f940774d73e7e9db705430cab633bebe21592",
+      "size": 18102272
     },
     "spectra_linux.tar.gz": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261209.0955/spectra_linux.tar.gz",
-      "sha256": "8ff942d9e047a634557b5e0d514ca4efb3e19345c00634384425fec53c5a4ab3",
-      "size": 9974376
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_linux.tar.gz",
+      "sha256": "afe15850506311d0f8d06e24f2a8d0d5a574279174580e957498363044a4a544",
+      "size": 10013294
     }
   }
 }
