@@ -966,17 +966,20 @@ def query_live_sensors(
                 tf_resp = conn.query_encrypted("@TF:\r\n", key=0x42, timeout=1.0)
                 if not jp.is_valid_smart_connect_reply("@TF:", tf_resp):
                     tf_resp = None
-                if not tf_resp and not getattr(conn, "_is_smart_connect", False):
+                if not tf_resp:
                     t0_r = conn.query_encrypted("@T0\r\n", key=0x20, timeout=1.0)
                     if jp.is_valid_smart_connect_reply("@T0", t0_r):
-                        conn.query_encrypted("@T1\r\n", key=0x21, timeout=0.8)
-                        conn.query_encrypted("@t2:818000\r\n", key=0x22, timeout=0.8)
-                        conn.query_encrypted("@t3\r\n", key=0x23, timeout=0.6)
+                        conn.query_encrypted("@T1\r\n", key=0x21, timeout=0.9)
+                        conn.query_encrypted("@t2:818000\r\n", key=0x22, timeout=1.0)
+                        t3_ack_resp = conn.query_encrypted("@t3\r\n", key=0x23, timeout=1.0)
                         setattr(conn, "_is_smart_connect", True)
                         setattr(conn, "wire_mode", "smart_connect")
-                        tf_resp = conn.query_encrypted("@TF:\r\n", key=0x42, timeout=1.0)
-                        if not jp.is_valid_smart_connect_reply("@TF:", tf_resp):
-                            tf_resp = None
+                        if jp.is_valid_smart_connect_reply("@TF:", t3_ack_resp):
+                            tf_resp = t3_ack_resp
+                        else:
+                            tf_resp = conn.query_encrypted("@TF:\r\n", key=0x42, timeout=1.0)
+                            if not jp.is_valid_smart_connect_reply("@TF:", tf_resp):
+                                tf_resp = None
                 elif tf_resp:
                     setattr(conn, "_is_smart_connect", True)
                     setattr(conn, "wire_mode", "smart_connect")
@@ -1118,6 +1121,65 @@ def query_live_sensors(
                 "ic": "",
                 "as": "",
             }
+
+        # Apply declarative verified sensor_map overrides (local sensor_overrides.json > docs/models/*.json)
+        try:
+            eff_ef = (results.get("capabilities") or {}).get("ef_code") or detected_ef or ""
+            eff_art = (results.get("telemetry") or {}).get("article_number")
+            eff_smap = profiles_db.get_effective_sensor_map(ef_code=eff_ef, article_number=eff_art)
+            if eff_smap:
+                from spectra_mapper.guided_probe import parse_live_frames_to_snapshot, evaluate_sensor_rule
+                rf = results.get("raw_frames") or {}
+                snap = parse_live_frames_to_snapshot(
+                    hz_raw=rf.get("primary_raw", "") if rf.get("primary_cmd") == "HZ:" else results.get("raw_hz", ""),
+                    ic_raw=rf.get("ic", "") or results.get("raw_ic", ""),
+                    cs_raw=rf.get("cs", "") or results.get("raw_cs", ""),
+                    as_raw=rf.get("as", "") or results.get("raw_as", ""),
+                    r28_raw=results.get("fault_register_hex", ""),
+                    tf_raw=rf.get("primary_raw", "") if rf.get("primary_cmd") == "@TF:" else "",
+                )
+                caps = results.get("capabilities") if isinstance(results.get("capabilities"), dict) else {}
+                switches = results.get("switches") if isinstance(results.get("switches"), list) else []
+                sw_by_id = {s.get("id"): s for s in switches if isinstance(s, dict) and s.get("id")}
+                cap_key_map = {
+                    "drip_tray": "has_drip_tray_sensor",
+                    "grounds_container": "has_grounds_sensor",
+                    "water_tank": "has_water_tank_sensor",
+                    "water_tank_lid": "has_water_tank_lid_sensor",
+                    "bean_hopper_lid": "has_bean_hopper_lid_sensor",
+                    "bypass_chute_lid": "has_bypass_chute_sensor",
+                    "service_door": "has_door_sensor",
+                    "milk_system": "has_milk_system_sensor",
+                    "bean_sensor_optical": "has_bean_sensor",
+                }
+                for comp_id, rule in eff_smap.items():
+                    if not isinstance(rule, dict):
+                        continue
+                    tracked = bool(rule.get("tracked", False))
+                    if comp_id in cap_key_map:
+                        caps[cap_key_map[comp_id]] = tracked
+                    if not tracked:
+                        continue
+                    ev = evaluate_sensor_rule(snap, rule)
+                    if not ev.get("available"):
+                        continue
+                    is_ok = bool(ev.get("is_present"))
+                    if comp_id in sw_by_id:
+                        sw_by_id[comp_id]["ok"] = is_ok
+                        sw_by_id[comp_id]["badge"] = "NORMAL" if is_ok else "WARNING"
+                        sw_by_id[comp_id]["status"] = f"{rule.get('label', comp_id)}: {'OK' if is_ok else 'OPEN / REMOVED'} (Verified Map)"
+                    else:
+                        switches.append({
+                            "id": comp_id,
+                            "name": rule.get("label") or comp_id.replace("_", " ").title(),
+                            "status": "Present / Closed" if is_ok else "Open / Removed",
+                            "ok": is_ok,
+                            "badge": "NORMAL" if is_ok else "WARNING",
+                            "details": f"Guided Probe verified ({rule.get('field', '')})",
+                        })
+                results["sensor_map"] = eff_smap
+        except Exception:
+            pass
 
     except Exception as e:
         results["error"] = str(e)

@@ -129,6 +129,7 @@ class PostHardwareRoutesMixin:
                     _wstate._active_session = None
                 _wstate._current_port = ""
                 _wstate._mapper_engine = None
+                _wstate._guided_probe_session = None
                 _wstate._consecutive_sensor_errors = 0
                 _wstate._last_sensor_payload = None
                 if clear_cache:
@@ -461,6 +462,245 @@ class PostHardwareRoutesMixin:
                     "mappings": load_custom_sensor_mappings(),
                     "message": "Reset sensor mappings to defaults"
                 })
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
+            return True
+
+        # 8. API: Guided Hardware Probe — Start Session
+        elif url.path == "/api/mapper/probe/start":
+            try:
+                from spectra_mapper.guided_probe import GuidedProbeSession, DEFAULT_LATCH_EEPROM_ADDRS
+                port = str(data.get("port", "") or "").strip()
+                component_id = str(data.get("component_id", "") or "").strip()
+                custom_label = str(data.get("custom_label", "") or "").strip()
+                cycles = int(data.get("cycles", 3))
+                include_eeprom_latch = bool(data.get("include_eeprom_latch", False))
+                raw_block = data.get("eeprom_block")
+                raw_addrs = data.get("eeprom_addrs")
+
+                eeprom_addrs = None
+                if isinstance(raw_addrs, list) and raw_addrs:
+                    eeprom_addrs = [int(a, 16) if isinstance(a, str) else int(a) for a in raw_addrs[:16]]
+                elif raw_block is not None and str(raw_block).strip() != "":
+                    blk = int(raw_block)
+                    if 0 <= blk < 64:
+                        eeprom_addrs = list(range(blk * 16, blk * 16 + 16))
+                elif include_eeprom_latch:
+                    eeprom_addrs = list(DEFAULT_LATCH_EEPROM_ADDRS)
+
+                if not component_id:
+                    self._send_json({"success": False, "error": "component_id is required"}, status=400)
+                    return True
+
+                with _session_lock:
+                    mapper, err = _get_or_create_mapper(port)
+                    if mapper is None:
+                        self._send_json({"success": False, "error": err})
+                        return True
+                    if not getattr(mapper, "ef_code", "") or mapper.ef_code == "UNKNOWN":
+                        try:
+                            mapper.refresh_identity()
+                        except Exception:
+                            pass
+                    sess = GuidedProbeSession(
+                        component_id=component_id,
+                        custom_label=custom_label,
+                        target_cycles=cycles,
+                        include_eeprom_latch=include_eeprom_latch,
+                        eeprom_addrs=eeprom_addrs,
+                    )
+                    _wstate._guided_probe_session = sess
+                    self._send_json({
+                        "success": True,
+                        "session": sess.to_status_dict(),
+                        "ef_code": getattr(mapper, "ef_code", ""),
+                        "model_name": getattr(mapper, "model_name", ""),
+                    })
+            except (ValueError, TypeError) as e:
+                self._send_json({"success": False, "error": f"Invalid probe start payload: {e}"}, status=400)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
+            return True
+
+        # 9. API: Guided Hardware Probe — Idle Noise Floor Calibration
+        elif url.path == "/api/mapper/probe/calibrate_noise":
+            try:
+                from spectra_mapper.guided_probe import extract_probe_signals
+                port = str(data.get("port", "") or "").strip()
+                sample_count = max(2, min(6, int(data.get("samples", 4))))
+                with long_hardware_operation(), _session_lock:
+                    mapper, err = _get_or_create_mapper(port)
+                    if mapper is None:
+                        self._send_json({"success": False, "error": err})
+                        return True
+                    sess = _wstate._guided_probe_session
+                    if sess is None:
+                        self._send_json({"success": False, "error": "No active guided probe session."}, status=400)
+                        return True
+                    samples = []
+                    for i in range(sample_count):
+                        snap = extract_probe_signals(
+                            mapper,
+                            include_eeprom_latch=sess.include_eeprom_latch,
+                            eeprom_addrs=sess.eeprom_addrs,
+                        )
+                        samples.append(snap)
+                        if i < sample_count - 1:
+                            time.sleep(0.18)
+                    cal = sess.calibrate_noise(samples)
+                    self._send_json({
+                        "success": True,
+                        "calibration": cal,
+                        "session": sess.to_status_dict(),
+                    })
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
+            return True
+
+        # 10. API: Guided Hardware Probe — Live Activity Poll
+        elif url.path == "/api/mapper/probe/poll":
+            try:
+                from spectra_mapper.guided_probe import extract_probe_signals
+                port = str(data.get("port", "") or "").strip()
+                with _session_lock:
+                    mapper, err = _get_or_create_mapper(port)
+                    if mapper is None:
+                        self._send_json({"success": False, "error": err})
+                        return True
+                    sess = _wstate._guided_probe_session
+                    if sess is None:
+                        self._send_json({"success": False, "error": "No active guided probe session."}, status=400)
+                        return True
+                    snap = extract_probe_signals(
+                        mapper,
+                        include_eeprom_latch=sess.include_eeprom_latch,
+                        eeprom_addrs=sess.eeprom_addrs,
+                    )
+                    activity = sess.compute_live_activity(snap)
+                    self._send_json({
+                        "success": True,
+                        "activity": activity,
+                        "expected_phase": sess.expected_phase,
+                        "raw_frames": snap.get("raw_frames", {}),
+                    })
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
+            return True
+
+        # 11. API: Guided Hardware Probe — Capture Actuate / Restore State
+        elif url.path == "/api/mapper/probe/capture":
+            try:
+                from spectra_mapper.guided_probe import extract_probe_signals
+                port = str(data.get("port", "") or "").strip()
+                phase = str(data.get("phase", "") or "").strip().lower()
+                with _session_lock:
+                    mapper, err = _get_or_create_mapper(port)
+                    if mapper is None:
+                        self._send_json({"success": False, "error": err})
+                        return True
+                    sess = _wstate._guided_probe_session
+                    if sess is None:
+                        self._send_json({"success": False, "error": "No active guided probe session."}, status=400)
+                        return True
+                    if not phase:
+                        phase = sess.expected_phase
+                    snap = extract_probe_signals(
+                        mapper,
+                        include_eeprom_latch=sess.include_eeprom_latch,
+                        eeprom_addrs=sess.eeprom_addrs,
+                    )
+                    res = sess.record_capture(phase, snap)
+                    self._send_json({
+                        "success": True,
+                        **res,
+                        "session": sess.to_status_dict(),
+                    })
+            except ValueError as e:
+                self._send_json({"success": False, "error": str(e)}, status=400)
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
+            return True
+
+        # 12. API: Guided Hardware Probe — Mark Skipped or Not Tracked
+        elif url.path == "/api/mapper/probe/mark":
+            try:
+                from spectra_mapper.guided_probe import build_not_tracked_entry, sanitize_component_id
+                port = str(data.get("port", "") or "").strip()
+                component_id = sanitize_component_id(data.get("component_id", ""))
+                label = str(data.get("label", "") or "").strip()
+                status = str(data.get("status", "") or "").strip().lower()
+                notes = str(data.get("notes", "") or "").strip()
+
+                if status not in ("skipped", "not_tracked"):
+                    self._send_json({"success": False, "error": "status must be 'skipped' or 'not_tracked'"}, status=400)
+                    return True
+
+                with _session_lock:
+                    if status == "skipped":
+                        if _wstate._guided_probe_session and _wstate._guided_probe_session.component_id == component_id:
+                            _wstate._guided_probe_session = None
+                        self._send_json({"success": True, "status": "skipped", "component_id": component_id})
+                        return True
+
+                    mapper, err = _get_or_create_mapper(port)
+                    if mapper is None:
+                        self._send_json({"success": False, "error": err})
+                        return True
+                    entry = build_not_tracked_entry(component_id, label=label, notes=notes)
+                    ok, msg, eff_map = mapper.save_sensor_map_entry(component_id, entry)
+                    if _wstate._guided_probe_session and _wstate._guided_probe_session.component_id == component_id:
+                        _wstate._guided_probe_session = None
+                    self._send_json({
+                        "success": ok,
+                        "status": "not_tracked",
+                        "component_id": component_id,
+                        "message": msg,
+                        "sensor_map": eff_map,
+                    })
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
+            return True
+
+        # 13. API: Guided Hardware Probe — Save Verified Mapping
+        elif url.path == "/api/mapper/probe/save":
+            try:
+                from spectra_mapper.guided_probe import build_sensor_map_entry
+                port = str(data.get("port", "") or "").strip()
+                cand_idx = int(data.get("candidate_index", 0))
+                invert = bool(data.get("invert_polarity", False))
+                notes = str(data.get("notes", "") or "").strip()
+                live_tested = bool(data.get("live_tested", True))
+
+                with _session_lock:
+                    mapper, err = _get_or_create_mapper(port)
+                    if mapper is None:
+                        self._send_json({"success": False, "error": err})
+                        return True
+                    sess = _wstate._guided_probe_session
+                    if sess is None or not sess.candidates:
+                        self._send_json({"success": False, "error": "No verified probe candidates to save."}, status=400)
+                        return True
+                    idx = max(0, min(cand_idx, len(sess.candidates) - 1))
+                    primary = sess.candidates[idx]
+                    secondaries = [c for i, c in enumerate(sess.candidates) if i != idx][:5]
+                    entry = build_sensor_map_entry(
+                        component_id=sess.component_id,
+                        label=sess.label,
+                        primary_candidate=primary,
+                        secondary_candidates=secondaries,
+                        invert_polarity=invert,
+                        verified_cycles=len(sess.cycles) or sess.target_cycles,
+                        live_tested=live_tested,
+                        notes=notes,
+                    )
+                    ok, msg, eff_map = mapper.save_sensor_map_entry(sess.component_id, entry)
+                    self._send_json({
+                        "success": ok,
+                        "component_id": sess.component_id,
+                        "entry": entry,
+                        "message": msg,
+                        "sensor_map": eff_map,
+                    })
             except Exception as e:
                 self._send_json({"success": False, "error": str(e)}, status=500)
             return True

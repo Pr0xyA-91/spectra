@@ -16,7 +16,7 @@
 
   <!-- Header Title -->
   <text x="38" y="48" fill="#FCEE09" font-size="17" font-weight="bold" letter-spacing="1.8">⚡ SPECTRA WORKSTATION OVERVIEW &amp; HARDWARE WORKFLOW</text>
-  <text x="38" y="68" fill="#A1A1AA" font-size="11">Universal Hardware Telemetry, Logic Board Diagnostics &amp; Real-Time Workbench — Build 20261209.0955 (EN / CS)</text>
+  <text x="38" y="68" fill="#A1A1AA" font-size="11">Universal Hardware Telemetry, Logic Board Diagnostics &amp; Real-Time Workbench — Build 20261213.1413 (EN / CS)</text>
   <rect x="974" y="28" width="188" height="28" rx="3" fill="#121218" stroke="#00F0FF" stroke-opacity="0.7" stroke-width="1"/>
   <text x="1068" y="46" fill="#00F0FF" font-size="10.5" font-weight="bold" text-anchor="middle">NATIVE SHELL / WEB UI</text>
 
@@ -49,7 +49,7 @@
   <!-- Row A: Brand + Status + Update -->
   <text x="54" y="256" fill="#FCEE09" font-size="11" font-weight="bold">⚡ SPECTRA</text>
   <rect x="134" y="244" width="132" height="18" rx="2" fill="#070709" stroke="#3F3F46"/>
-  <text x="200" y="256" fill="#E4E4E7" font-size="9" font-weight="bold" text-anchor="middle">BUILD 20261209.0955</text>
+  <text x="200" y="256" fill="#E4E4E7" font-size="9" font-weight="bold" text-anchor="middle">BUILD 20261213.1413</text>
   <rect x="274" y="244" width="96" height="18" rx="2" fill="#052E16" stroke="#00FF66" stroke-opacity="0.6"/>
   <circle cx="286" cy="253" r="3" fill="#00FF66"/>
   <text x="295" y="256" fill="#86EFAC" font-size="8.8" font-weight="bold">MONITORING</text>

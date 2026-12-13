@@ -715,3 +715,88 @@ class MemoryMapperEngine:
                     pass
             return False, f"Failed to save specification: {e}"
 
+    def save_sensor_map_entry(
+        self,
+        component_id: str,
+        entry: Dict[str, Any],
+        article_number: Optional[str] = None,
+    ) -> Tuple[bool, str, Dict[str, Any]]:
+        """
+        Dual-persist a verified (or not_tracked) sensor_map entry:
+          1. Always save to ~/.config/spectra/sensor_overrides.json via profiles_db.
+          2. Also write into docs/models/<EF>_*.json when the spec directory is writable.
+        Returns (success, message, effective_sensor_map).
+        """
+        comp_id = str(component_id or "").strip()
+        if not comp_id:
+            return False, "Component ID cannot be empty.", {}
+
+        ef_code = str(getattr(self, "ef_code", "") or "").strip() or "UNKNOWN"
+        model_name = str(self.model_spec.get("model_family") or self.model_name or "").strip()
+        art = article_number or str(self.model_spec.get("article_number") or "").strip() or None
+
+        # 1. Always persist local user override
+        profiles_db.save_sensor_map_override(
+            ef_code=ef_code,
+            component_id=comp_id,
+            entry=entry,
+            article_number=art,
+            model_name=model_name,
+        )
+
+        # 2. Also persist into docs/models/<EF>_*.json if writable
+        spec_saved_name = ""
+        try:
+            if not isinstance(self.model_spec.get("sensor_map"), dict):
+                self.model_spec["sensor_map"] = {}
+            self.model_spec["sensor_map"][comp_id] = dict(entry)
+
+            # Keep declarative capabilities aligned when tracked/not_tracked is verified
+            if not isinstance(self.model_spec.get("capabilities"), dict):
+                self.model_spec["capabilities"] = {}
+            cap_key_map = {
+                "drip_tray": "has_drip_tray_sensor",
+                "grounds_container": "has_grounds_sensor",
+                "water_tank": "has_water_tank_sensor",
+                "water_tank_lid": "has_water_tank_lid_sensor",
+                "bean_hopper_lid": "has_bean_hopper_lid_sensor",
+                "bypass_chute_lid": "has_bypass_chute_sensor",
+                "service_door": "has_door_sensor",
+                "milk_system": "has_milk_system_sensor",
+                "bean_sensor_optical": "has_optical_hopper",
+            }
+            if comp_id in cap_key_map:
+                self.model_spec["capabilities"][cap_key_map[comp_id]] = bool(entry.get("tracked", False))
+
+            target_path = self.spec_file_path or os.path.join(self.models_dir, f"{ef_code}_Model.json")
+            if os.path.isdir(os.path.dirname(target_path)):
+                tmp_path = target_path + ".tmp"
+                try:
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        json.dump(self.model_spec, f, indent=2)
+                    os.replace(tmp_path, target_path)
+                    self.spec_file_path = target_path
+                    spec_saved_name = os.path.basename(target_path)
+                    profiles_db.invalidate_model_specs_cache()
+                except OSError:
+                    if os.path.exists(tmp_path):
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+        except Exception:
+            pass
+
+        effective = profiles_db.get_effective_sensor_map(
+            ef_code=ef_code,
+            article_number=art,
+            model_name=model_name,
+        )
+        label = entry.get("label") or comp_id
+        status_txt = "verified" if entry.get("tracked", False) else "not tracked"
+        if spec_saved_name:
+            msg = f"Saved '{label}' ({status_txt}) to local overrides & {spec_saved_name}"
+        else:
+            msg = f"Saved '{label}' ({status_txt}) to local sensor overrides"
+        return True, msg, effective
+
