@@ -25,6 +25,18 @@ from spectra_mapper.cli_runner import (
     run_cli,
     main,
 )
+from spectra_mapper.guided_probe import (
+    DEFAULT_PROBE_COMPONENTS,
+    DEFAULT_LATCH_EEPROM_ADDRS,
+    GuidedProbeSession,
+    parse_live_frames_to_snapshot,
+    extract_probe_signals,
+    evaluate_sensor_rule,
+    build_sensor_map_entry,
+    build_not_tracked_entry,
+    get_component_meta,
+    sanitize_component_id,
+)
 from spectra_mapper.gtk_ui import HAS_GTK
 
 if HAS_GTK:

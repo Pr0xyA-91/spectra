@@ -23,7 +23,7 @@ import {
 } from './workspace/TelemetryTabsView';
 
 export { THEMES };
-export const FALLBACK_BUILD = '20261209.0955';
+export const FALLBACK_BUILD = '20261213.1413';
 
 const SensorsTabView = React.lazy(() => import('./workspace/SensorsTabView'));
 const MemMapperTab = React.lazy(() => import('./MemMapperTab'));

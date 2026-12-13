@@ -51,6 +51,7 @@ a = Analysis(
         'memory_mapper',
         'hmi_inspector',
         'spectra_mapper',
+        'spectra_mapper.guided_probe',
         'spectra_stats',
         'spectra_web',
         'spectra_hmi',
