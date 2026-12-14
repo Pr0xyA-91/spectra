@@ -1,0 +1,142 @@
+{
+  "model_family": "WE6 Aroma G3 RFID Smart Connect",
+  "ef_code": "EF534M",
+  "display_ef": "EF534D V01.03",
+  "series": "Jura Consumer",
+  "address_width": 4,
+  "max_words": 512,
+  "article_number": "15114",
+  "article_numbers": [
+    "15114"
+  ],
+  "hardware": {
+    "thermoblocks": 1,
+    "has_steam_heater": false,
+    "has_optical_hopper": true,
+    "has_sub_bus": true,
+    "has_external_plumbing": false,
+    "flowmeter_pulses_per_ml": 2.366
+  },
+  "custom_registers": {},
+  "verified_offsets": {
+    "products": [
+      { "code": 1, "name": "Ristretto", "addr_hex": "0x0001", "is_double": false },
+      { "code": 2, "name": "Espresso", "addr_hex": "0x0000", "is_double": false },
+      { "code": 3, "name": "Coffee", "addr_hex": "0x0002", "is_double": false },
+      { "code": 4, "name": "2 x Ristretto", "addr_hex": "0x00E1", "is_double": true },
+      { "code": 5, "name": "2 x Espresso", "addr_hex": "0x00E0", "is_double": true },
+      { "code": 6, "name": "Hot water", "addr_hex": "0x0014", "is_double": false },
+      { "code": 7, "name": "2 x Coffee", "addr_hex": "0x00E2", "is_double": true },
+      { "code": 8, "name": "Special coffee", "addr_hex": "0x0003", "is_double": false }
+    ],
+    "maintenance": [
+      { "name": "Cleaning operations", "addr_hex": "0x0008" },
+      { "name": "Filter change", "addr_hex": "0x0022" },
+      { "name": "Descaling operations", "addr_hex": "0x0009" },
+      { "name": "Coffee system rinsing operations", "addr_hex": "0x0007" }
+    ],
+    "maintenance_pct": []
+  },
+  "sensor_map": {
+    "drip_tray": {
+      "label": "Drip Tray",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-14T14:37:31Z",
+      "bit": 12,
+      "present_value": 1,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_8",
+          "bit": 4,
+          "present_value": 0
+        },
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_8",
+          "bit": 8,
+          "present_value": 1
+        }
+      ]
+    },
+    "water_tank": {
+      "label": "Water Tank",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-14T14:39:52Z",
+      "bit": 5,
+      "present_value": 0,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_8",
+          "bit": 16,
+          "present_value": 0
+        }
+      ]
+    },
+    "bypass_chute_lid": {
+      "label": "Ground Coffee Chute Lid",
+      "tracked": false,
+      "verified_at": "2026-12-14T14:40:13Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "service_door": {
+      "label": "Service / Brew Unit Door",
+      "tracked": false,
+      "verified_at": "2026-12-14T14:40:18Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "milk_system": {
+      "label": "Milk Frother / Carafe",
+      "tracked": false,
+      "verified_at": "2026-12-14T14:40:21Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "grounds_container": {
+      "label": "Coffee Grounds Container",
+      "tracked": false,
+      "verified_at": "2026-12-14T14:40:57Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "water_tank_lid": {
+      "label": "Water Tank Lid",
+      "tracked": false,
+      "verified_at": "2026-12-14T14:41:01Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "bean_hopper_lid": {
+      "label": "Bean Hopper Cover",
+      "tracked": false,
+      "verified_at": "2026-12-14T14:41:04Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    }
+  },
+  "capabilities": {
+    "has_drip_tray_sensor": true,
+    "has_water_tank_sensor": true,
+    "has_bypass_chute_sensor": false,
+    "has_door_sensor": false,
+    "has_milk_system_sensor": false,
+    "has_grounds_sensor": false,
+    "has_water_tank_lid_sensor": false,
+    "has_bean_hopper_lid_sensor": false
+  }
+}

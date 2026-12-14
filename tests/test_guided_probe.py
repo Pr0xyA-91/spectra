@@ -244,6 +244,169 @@ class TestGuidedProbeEngine(unittest.TestCase):
             self.assertEqual(analysis["primary_index"], 0)
             self.assertEqual(analysis["confidence"], "high")
 
+    def test_fast_poll_evaluates_verified_ic_sensor_map_and_clears_stale_alerts(self):
+        from unittest import mock
+        import profiles_db
+        from spectra_stats.live_sensors import query_live_sensors
+
+        class _StubConn:
+            def __init__(self, ic_reply):
+                self.is_open = True
+                self.is_demo = False
+                self.demo_vendor = "hardware"
+                self.port_name = "/dev/ttyUSB0"
+                self._cached_ef = "EF534M"
+                self._cached_val_r29 = 0
+                self._cached_val_r28 = 0
+                self._as_supported = False
+                self.ic_reply = ic_reply
+                self.cmds = []
+
+            def query_ascii(self, cmd):
+                self.cmds.append(cmd)
+                if cmd == "HZ:":
+                    # Legacy HZ bits would falsely report tray missing / tank low
+                    return "hz:0000,0000,0000,0000,0000,0000,0000,0000"
+                if cmd == "IC:":
+                    return self.ic_reply
+                return ""
+
+        smap = {
+            "drip_tray": {
+                "label": "Drip Tray",
+                "tracked": True,
+                "kind": "digital_bit",
+                "command": "IC:",
+                "field": "IC_0",
+                "bit": 12,
+                "present_value": 1,
+            },
+            "water_tank": {
+                "label": "Water Tank",
+                "tracked": True,
+                "kind": "digital_bit",
+                "command": "IC:",
+                "field": "IC_0",
+                "bit": 5,
+                "present_value": 0,
+            },
+        }
+
+        with mock.patch.object(profiles_db, "get_effective_sensor_map", return_value=smap):
+            # Case 1: Tray inserted (b12=1 -> 0x1000) and Water Tank OK (b5=0)
+            conn_ok = _StubConn("ic:1000")
+            res_ok = query_live_sensors("/dev/ttyUSB0", conn=conn_ok, fast_poll=True)
+            self.assertIn("IC:", conn_ok.cmds)
+            sw_ok = {s["id"]: s for s in res_ok["switches"]}
+            self.assertTrue(sw_ok["drip_tray"]["ok"])
+            self.assertFalse(sw_ok["drip_tray"].get("door_open", False))
+            self.assertTrue(sw_ok["water_tank"]["ok"])
+            alert_names_ok = [a["name"] for a in res_ok["alerts"]]
+            self.assertNotIn("Drip Tray Missing", alert_names_ok)
+            self.assertNotIn("Water Tank Low / Empty", alert_names_ok)
+
+            # Case 2: Tray removed (b12=0) and Water Tank empty (b5=1 -> 0x0020)
+            conn_bad = _StubConn("ic:0020")
+            res_bad = query_live_sensors("/dev/ttyUSB0", conn=conn_bad, fast_poll=True)
+            sw_bad = {s["id"]: s for s in res_bad["switches"]}
+            self.assertFalse(sw_bad["drip_tray"]["ok"])
+            self.assertFalse(sw_bad["water_tank"]["ok"])
+            alert_names_bad = [a["name"] for a in res_bad["alerts"]]
+            self.assertIn("Drip Tray Missing", alert_names_bad)
+            self.assertIn("Water Tank Low / Empty", alert_names_bad)
+
+    def test_sensor_map_community_contribution_formatting(self):
+        from unittest import mock
+        import urllib.parse
+        import github_auth
+        import spectra_probe
+
+        bundle = {
+            "schema": "spectra.sensor_map.v1",
+            "identity": {
+                "manufacturer": "Jura",
+                "ef_code": "EF534M",
+                "article_number": "15145",
+                "model_name": "WE6 Aroma G3",
+            },
+            "gateways": {"TY:": "ty:EF534M"},
+            "sensor_map": {
+                "drip_tray": {
+                    "label": "Drip Tray",
+                    "tracked": True,
+                    "kind": "digital_bit",
+                    "command": "IC:",
+                    "field": "IC_0",
+                    "bit": 12,
+                    "present_value": 1,
+                },
+                "grounds_container": {
+                    "label": "Coffee Grounds Container",
+                    "tracked": False,
+                    "notes": "Not tracked on WE6",
+                },
+            },
+            "eeprom_words": {},
+        }
+        with mock.patch.object(github_auth, "resolve_token", return_value=None):
+            ok, msg, url_out = spectra_probe.upload_capture_to_community_repo(
+                bundle_data=bundle,
+                open_browser=False,
+            )
+            self.assertFalse(ok)
+            self.assertIn("Authentication missing", msg)
+            self.assertIsNotNone(url_out)
+            parsed = urllib.parse.parse_qs(urllib.parse.urlparse(url_out).query)
+            self.assertTrue(parsed["title"][0].startswith("[Sensor Map] WE6 Aroma G3"))
+            self.assertIn("IC_0.b12", parsed["body"][0])
+            self.assertIn("NOT TRACKED", parsed["body"][0])
+
+    def test_override_preserves_richer_model_name_and_retries_re_read(self):
+        from spectra_stats.session import JuraStatsSession
+
+        class _FlakyConn:
+            def __init__(self):
+                self.is_open = True
+                self._is_smart_connect = False
+                self.re_e2_calls = 0
+
+            def query_ascii(self, cmd, timeout=1.0):
+                if cmd == "RE:00E2":
+                    self.re_e2_calls += 1
+                    # Simulate a transient timeout on first attempt, valid reply on retry
+                    return "" if self.re_e2_calls == 1 else "re:0186"  # 0x0186 == 390
+                return ""
+
+        sess = JuraStatsSession("/dev/ttyUSB0")
+        sess.conn = _FlakyConn()
+        sess.is_legacy_cleartext = True
+        sess.address_width = 4
+        sess.model_family = "WE6 Aroma G3 RFID Smart Connect"
+        sess.profile = {"model_family": "WE6 Aroma G3 RFID Smart Connect", "ef_code": "EF534M"}
+        sess.last_eeprom = {0x0000: 12894, 0x00E0: 3820}
+
+        ov = {
+            "ef_code": "EF534M V01.03",
+            "article_number": "15114",
+            "model_name": "WE6",
+            "products": [
+                {"code": 2, "name": "Espresso", "addr": 0x0000, "is_double": False},
+                {"code": 5, "name": "2 x Espresso", "addr": 0x00E0, "is_double": True},
+                {"code": 7, "name": "2 x Coffee", "addr": 0x00E2, "is_double": True},
+            ],
+            "maintenance": [],
+        }
+        applied = sess.apply_local_offset_override(eeprom=dict(sess.last_eeprom), override_data=ov)
+        self.assertTrue(applied)
+        # Richer profile name must not be downgraded to short generic CSV name "WE6"
+        self.assertEqual(sess.model_family, "WE6 Aroma G3 RFID Smart Connect")
+        self.assertEqual(sess.profile["model_family"], "WE6 Aroma G3 RFID Smart Connect")
+        # Retried RE:00E2 must recover 390 instead of dropping it to 0
+        self.assertEqual(sess.conn.re_e2_calls, 2)
+        self.assertEqual(sess.counters[7], 390)
+        self.assertEqual(sess.total_preparations, 12894 + 3820 + 390)
+        self.assertEqual(sess.total_cups, 12894 + (3820 + 390) * 2)
+
 
 if __name__ == "__main__":
     unittest.main()
