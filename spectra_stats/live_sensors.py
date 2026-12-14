@@ -70,6 +70,7 @@ def query_live_sensors(
     is_legacy: bool = True,
     fast_poll: bool = False,
     manufacturer: str = "auto",
+    article_number: Optional[str] = None,
     **kwargs
 ) -> Dict[str, Any]:
     """
@@ -335,15 +336,57 @@ def query_live_sensors(
                     except ValueError:
                         pass
 
+            # Resolve verified sensor_map early so fast_poll also polls IC:/CS: when a verified rule depends on them
+            _early_ef = detected_ef or (profile or {}).get("ef_code", "")
+            _early_art = (
+                article_number
+                or (profile or {}).get("article_number")
+                or getattr(conn, "_cached_article_number", None)
+            )
+            if _early_art and str(_early_art).strip().upper() in ("N/A", "UNKNOWN", "NONE"):
+                _early_art = None
+            _early_smap: Dict[str, Any] = {}
+            try:
+                _early_smap = profiles_db.get_effective_sensor_map(
+                    ef_code=_early_ef,
+                    article_number=_early_art,
+                )
+            except Exception:
+                _early_smap = {}
+
+            _smap_needs_ic = any(
+                isinstance(r, dict)
+                and r.get("tracked")
+                and (
+                    str(r.get("command") or "").strip().upper().startswith("IC")
+                    or str(r.get("field") or "").strip().upper().startswith("IC_")
+                )
+                for r in _early_smap.values()
+            )
+            _smap_needs_cs = any(
+                isinstance(r, dict)
+                and r.get("tracked")
+                and (
+                    str(r.get("command") or "").strip().upper().startswith("CS")
+                    or str(r.get("field") or "").strip().upper().startswith("CS_")
+                )
+                for r in _early_smap.values()
+            )
+
             raw_cs = getattr(conn, "_cached_raw_cs", None)
-            if not fast_poll:
-                # Query CS: (Component Status) during full interrogation
+            if not fast_poll or _smap_needs_cs:
+                # Query CS: (Component Status) during full interrogation or when verified sensor_map needs it
                 cs_resp = conn.query_ascii("CS:")
                 if cs_resp and cs_resp.lower().startswith("cs:"):
                     raw_cs = cs_resp
                     setattr(conn, "_cached_raw_cs", raw_cs)
-                if raw_cs:
-                    results["raw_cs"] = raw_cs
+            if raw_cs:
+                results["raw_cs"] = raw_cs
+
+            if not fast_poll or _smap_needs_ic:
+                ic_resp = conn.query_ascii("IC:")
+                if ic_resp and ic_resp.lower().startswith("ic:"):
+                    results["raw_ic"] = ic_resp
 
             if not fast_poll:
                 # Query hardware fault register RE:0028 (fast, ~350ms)
@@ -355,10 +398,6 @@ def query_live_sensors(
                         val_r28 = 0
                 setattr(conn, "_cached_val_r28", val_r28)
                 results["fault_register_hex"] = f"0x{val_r28:04X}"
-
-                ic_resp = conn.query_ascii("IC:")
-                if ic_resp and ic_resp.startswith("ic:"):
-                    results["raw_ic"] = ic_resp
 
                 # Query Brew Unit Grind/Mill Target Position (RE:0041) & Init Counter (RE:0056)
                 r41 = conn.query_ascii("RE:0041")
@@ -1125,7 +1164,14 @@ def query_live_sensors(
         # Apply declarative verified sensor_map overrides (local sensor_overrides.json > docs/models/*.json)
         try:
             eff_ef = (results.get("capabilities") or {}).get("ef_code") or detected_ef or ""
-            eff_art = (results.get("telemetry") or {}).get("article_number")
+            eff_art = (
+                article_number
+                or (results.get("telemetry") or {}).get("article_number")
+                or (profile or {}).get("article_number")
+                or getattr(conn, "_cached_article_number", None)
+            )
+            if eff_art and str(eff_art).strip().upper() in ("N/A", "UNKNOWN", "NONE"):
+                eff_art = None
             eff_smap = profiles_db.get_effective_sensor_map(ef_code=eff_ef, article_number=eff_art)
             if eff_smap:
                 from spectra_mapper.guided_probe import parse_live_frames_to_snapshot, evaluate_sensor_rule
@@ -1140,6 +1186,7 @@ def query_live_sensors(
                 )
                 caps = results.get("capabilities") if isinstance(results.get("capabilities"), dict) else {}
                 switches = results.get("switches") if isinstance(results.get("switches"), list) else []
+                alerts = results.get("alerts") if isinstance(results.get("alerts"), list) else []
                 sw_by_id = {s.get("id"): s for s in switches if isinstance(s, dict) and s.get("id")}
                 cap_key_map = {
                     "drip_tray": "has_drip_tray_sensor",
@@ -1152,6 +1199,13 @@ def query_live_sensors(
                     "milk_system": "has_milk_system_sensor",
                     "bean_sensor_optical": "has_bean_sensor",
                 }
+                alert_map = {
+                    "drip_tray": ("Drip Tray Missing", "Insert drip tray / grounds drawer"),
+                    "water_tank": ("Water Tank Low / Empty", "Refill water tank"),
+                    "service_door": ("Front Door Open", "Close the front door"),
+                    "grounds_container": ("Grounds Container Full", "Empty coffee grounds container"),
+                    "bean_sensor_optical": ("Fill Beans", "Refill coffee bean hopper"),
+                }
                 for comp_id, rule in eff_smap.items():
                     if not isinstance(rule, dict):
                         continue
@@ -1159,6 +1213,10 @@ def query_live_sensors(
                     if comp_id in cap_key_map:
                         caps[cap_key_map[comp_id]] = tracked
                     if not tracked:
+                        # Remove stale false alerts for components explicitly marked Not Tracked
+                        if comp_id in alert_map:
+                            a_name = alert_map[comp_id][0]
+                            alerts[:] = [a for a in alerts if not (isinstance(a, dict) and a.get("name") == a_name)]
                         continue
                     ev = evaluate_sensor_rule(snap, rule)
                     if not ev.get("available"):
@@ -1167,7 +1225,18 @@ def query_live_sensors(
                     if comp_id in sw_by_id:
                         sw_by_id[comp_id]["ok"] = is_ok
                         sw_by_id[comp_id]["badge"] = "NORMAL" if is_ok else "WARNING"
-                        sw_by_id[comp_id]["status"] = f"{rule.get('label', comp_id)}: {'OK' if is_ok else 'OPEN / REMOVED'} (Verified Map)"
+                        if comp_id == "drip_tray":
+                            if is_ok:
+                                sw_by_id[comp_id]["door_open"] = False
+                            sw_by_id[comp_id]["status"] = (
+                                "Tray Inserted (Verified Map)" if is_ok else "Tray Missing / Removed (Verified Map)"
+                            )
+                        elif comp_id == "water_tank":
+                            sw_by_id[comp_id]["status"] = (
+                                "Water OK / Tank Present (Verified Map)" if is_ok else "Water Low / Tank Missing (Verified Map)"
+                            )
+                        else:
+                            sw_by_id[comp_id]["status"] = f"{rule.get('label', comp_id)}: {'OK' if is_ok else 'OPEN / REMOVED'} (Verified Map)"
                     else:
                         switches.append({
                             "id": comp_id,
@@ -1177,6 +1246,13 @@ def query_live_sensors(
                             "badge": "NORMAL" if is_ok else "WARNING",
                             "details": f"Guided Probe verified ({rule.get('field', '')})",
                         })
+                    # Keep blocking alerts aligned with verified sensor_map state
+                    if comp_id in alert_map:
+                        a_name, a_details = alert_map[comp_id]
+                        if is_ok:
+                            alerts[:] = [a for a in alerts if not (isinstance(a, dict) and a.get("name") == a_name)]
+                        elif not any(isinstance(a, dict) and a.get("name") == a_name for a in alerts):
+                            alerts.append({"name": a_name, "details": a_details, "blocking": True})
                 results["sensor_map"] = eff_smap
         except Exception:
             pass

@@ -704,6 +704,105 @@ class PostHardwareRoutesMixin:
             except Exception as e:
                 self._send_json({"success": False, "error": str(e)}, status=500)
             return True
+
+        # 14. API: Guided Hardware Probe — Contribute Verified Sensor Map to Public Community Repo
+        elif url.path == "/api/mapper/probe/contribute":
+            try:
+                import datetime
+                import spectra_probe
+                import version as _ver
+
+                port = str(data.get("port", "") or "").strip()
+                ef_code = str(data.get("ef_code", "") or "").strip()
+                article_number = str(data.get("article_number", "") or "").strip()
+                model_name = str(data.get("model_name", "") or "").strip()
+                sensor_map = data.get("sensor_map") if isinstance(data.get("sensor_map"), dict) else None
+                manufacturer = "Jura"
+
+                with _session_lock:
+                    mapper = _wstate._active_mapper
+                    if mapper is None and port:
+                        mapper, _ = _get_or_create_mapper(port)
+                    if mapper is not None:
+                        ef_code = ef_code or str(getattr(mapper, "ef_code", "") or "").strip()
+                        model_name = model_name or str(
+                            (mapper.model_spec or {}).get("model_family")
+                            or getattr(mapper, "model_name", "")
+                            or ""
+                        ).strip()
+                        article_number = article_number or str(
+                            (mapper.model_spec or {}).get("article_number") or ""
+                        ).strip()
+                    if _wstate._active_session is not None:
+                        sess_tel = getattr(_wstate._active_session, "telemetry", None) or {}
+                        sess_prof = getattr(_wstate._active_session, "profile", None) or {}
+                        ef_code = ef_code or str(
+                            getattr(_wstate._active_session, "ef_code", "")
+                            or sess_prof.get("ef_code", "")
+                            or ""
+                        ).strip()
+                        article_number = article_number or str(
+                            sess_tel.get("article_number")
+                            or sess_prof.get("article_number")
+                            or ""
+                        ).strip()
+                        model_name = model_name or str(
+                            sess_prof.get("model")
+                            or sess_prof.get("name")
+                            or ""
+                        ).strip()
+                        if getattr(_wstate._active_session, "detected_vendor", None):
+                            manufacturer = str(_wstate._active_session.detected_vendor).title()
+
+                    if not sensor_map:
+                        sensor_map = profiles_db.get_effective_sensor_map(
+                            ef_code=ef_code,
+                            article_number=article_number or None,
+                            model_name=model_name or None,
+                        )
+
+                if not isinstance(sensor_map, dict) or not sensor_map:
+                    self._send_json({
+                        "success": False,
+                        "error": "No verified or not-tracked sensor mappings to contribute yet.",
+                    })
+                    return True
+
+                clean_art = article_number if article_number.upper() not in ("", "N/A", "UNKNOWN", "NONE") else ""
+                bundle = {
+                    "schema": "spectra.sensor_map.v1",
+                    "build": _ver.BUILD_NUMBER,
+                    "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "metadata": {
+                        "timestamp": datetime.datetime.now().isoformat(),
+                        "spectra_build": _ver.BUILD_NUMBER,
+                        "probe_version": "guided_probe_v1",
+                        "port": port or "UNKNOWN",
+                    },
+                    "identity": {
+                        "manufacturer": manufacturer,
+                        "ef_code": ef_code or "UNKNOWN",
+                        "article_number": clean_art or "unknown",
+                        "model_name": model_name or ef_code or "Unknown",
+                    },
+                    "gateways": {"TY:": f"ty:{ef_code}" if ef_code else ""},
+                    "sensor_map": sensor_map,
+                    "eeprom_words": {},
+                }
+
+                ok, msg, url_out = spectra_probe.upload_capture_to_community_repo(
+                    bundle_data=bundle,
+                    open_browser=False,
+                )
+                self._send_json({
+                    "success": ok,
+                    "message": msg,
+                    "url": url_out,
+                    "error": "" if ok else msg,
+                })
+            except Exception as e:
+                self._send_json({"success": False, "error": str(e)}, status=500)
+            return True
         return False
 
     def _post_hmi_and_app(self, url, data: Dict[str, Any]) -> bool:

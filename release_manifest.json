@@ -2,8 +2,8 @@
   "build": "20261213.1413",
   "main_build": "20261213.1413",
   "windows_build": "20261213.1413",
-  "published_at": "2026-12-14T14:22:12Z",
-  "release_notes": "- fix(profiles,library): tie offsets & sensor overrides to model number first with software-version fallback\n- fix,feat(parser,models,mapper): parse prefix-less legacy Jura TXT beverages, add 13526 ENA 9 OT (EF515) spec & article-first mapper lookup\n- release(prep): bump Build 20261213.1413, update docs & EN/CS release notes\n- feat(mapper,protocol,ui): add guided hardware probe, fix Smart Connect reads & portal CSV picker\n- feat(models,release): integrate EF516M IMPRESSA XS9 Classic spec & bump Build 20261209.0955\n- feat(stats,models,ui): port PR #25 DOOR OPEN, EF631M J9.2 & CLARIS fixes with universal cleanups",
+  "published_at": "2026-12-14T15:15:32Z",
+  "release_notes": "- feat(probe): live IC/CS sensor_map sync, Contribute Sensor Map button, and WE6 15114 spec\n- fix(profiles,library): tie offsets & sensor overrides to model number first with software-version fallback\n- fix,feat(parser,models,mapper): parse prefix-less legacy Jura TXT beverages, add 13526 ENA 9 OT (EF515) spec & article-first mapper lookup\n- release(prep): bump Build 20261213.1413, update docs & EN/CS release notes\n- feat(mapper,protocol,ui): add guided hardware probe, fix Smart Connect reads & portal CSV picker\n- feat(models,release): integrate EF516M IMPRESSA XS9 Classic spec & bump Build 20261209.0955",
   "assets": {
     "spectra_update.exe": {
       "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_update.exe",
@@ -17,8 +17,8 @@
     },
     "spectra_linux.tar.gz": {
       "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_linux.tar.gz",
-      "sha256": "f9ae7d6e8058c39fdb0842b6a90543b9a03314a15fb05f6810bcc78f7425bd6e",
-      "size": 10016208
+      "sha256": "e2e31d8c774ff4e53f4f765c9a2e7fa2139513e4b51ca23a15af26d332798149",
+      "size": 10026958
     }
   }
 }
