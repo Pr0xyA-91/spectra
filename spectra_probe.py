@@ -300,14 +300,18 @@ def _parse_legacy_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
                         result["serial_number"] = val_txt
             continue
 
-        # Value-first counter lines: "    1750     Product 1 Cup Espresso:"
-        cnt_m = re.match(r"^(\d[\d,.\s]*)\s+([A-Za-z\u00C0-\u024F].+?):?\s*$", line)
+        # Value-first counter lines: "    1750     Product 1 Cup Espresso:" or "     165     1 Cup Latte Macchiato:"
+        # Keep group 1 strictly numeric (no internal spaces) so labels starting with a digit
+        # (e.g. "1 Cup Latte Macchiato", "1 Cup Aroma-Boost") are never merged into the count.
+        cnt_m = re.match(r"^(\d+(?:[,.]\d{3})*)\s+(.+?):?\s*$", line)
         if not cnt_m:
             continue
         val = _coerce_int(cnt_m.group(1))
         if not isinstance(val, int) or val < 0:
             continue
         label = cnt_m.group(2).strip().rstrip(":").strip()
+        if not label or not re.search(r"[A-Za-z\u00C0-\u024F]", label):
+            continue
         low_lbl = label.lower()
 
         if low_lbl.startswith(("customer ", "kunde ")):
@@ -316,10 +320,12 @@ def _parse_legacy_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
             continue
 
         if current_section == "coffee":
-            if low_lbl.startswith("total coffee preparations") or low_lbl == "total preparations":
+            if low_lbl.startswith(("total coffee preparations", "total kaffeebezüge")) or low_lbl == "total preparations":
                 result["total_products"] = val
-            elif low_lbl.startswith("product "):
-                clean_name = re.sub(r"^product\s+", "", label, flags=re.IGNORECASE).strip()
+            elif low_lbl.startswith(("total ", "gesamt ", "number of ", "anzahl ")):
+                continue
+            else:
+                clean_name = re.sub(r"^(?:product|produkt)\s+", "", label, flags=re.IGNORECASE).strip()
                 if clean_name:
                     result["products"][clean_name] = val
         elif current_section == "water_steam":

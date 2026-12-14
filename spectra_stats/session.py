@@ -140,7 +140,7 @@ class JuraStatsSession:
             spec_source = self.profile if isinstance(self.profile, dict) else {}
             verified = None
             if art_clean and art_clean.lower() not in ("unknown", "n/a"):
-                art_spec = profiles_db.get_model_spec(art_clean)
+                art_spec = profiles_db.get_model_spec(self.ef_code or art_clean, article_number=art_clean)
                 if isinstance(art_spec, dict) and isinstance(art_spec.get("verified_offsets"), dict):
                     spec_source = art_spec
                     verified = art_spec.get("verified_offsets")
@@ -1056,7 +1056,7 @@ class JuraStatsSession:
                         article_num = hw_article
                         self.detection_source = "eeprom_article"
                         self.detection_confidence = "high"
-                        art_spec = profiles_db.get_model_spec(hw_article)
+                        art_spec = profiles_db.get_model_spec(self.raw_model_str or hw_article, article_number=hw_article)
                         if isinstance(art_spec, dict):
                             merged_profile = dict(self.profile) if isinstance(self.profile, dict) else {}
                             existing_alerts = merged_profile.get("alerts")

@@ -10,6 +10,7 @@ from typing import Dict, List, Tuple, Optional, Any, Set
 
 import serial_io
 import profiles_db
+from spectra_stats.decoders import decode_hw_article
 
 try:
     from version import __version__, __build__
@@ -58,6 +59,7 @@ class MemoryMapperEngine:
 
         self.gateways: Dict[str, str] = {}
         self.ef_code: str = "UNKNOWN"
+        self.article_number: str = ""
         self.model_family: str = "Jura Appliance"
         self.is_two_digit: bool = False
         self.address_width: int = 4
@@ -116,29 +118,95 @@ class MemoryMapperEngine:
             or any(self.ef_code.upper().startswith(p) for p in TWO_DIGIT_ADDRESS_EFS)
         )
         self.address_width = 2 if self.is_two_digit else 4
+        self.article_number = self._probe_hw_article_number()
+        if self.article_number:
+            profile = profiles_db.find_profile(self.ef_code, article_number=self.article_number)
+            self.is_two_digit = (
+                profile.get("address_width") == 2
+                or any(self.ef_code.upper().startswith(p) for p in TWO_DIGIT_ADDRESS_EFS)
+            )
+            self.address_width = 2 if self.is_two_digit else 4
         self.max_words = profile.get("max_words", 256 if self.is_two_digit else 512)
         self.current_eeprom = {i: 0 for i in range(self.max_words)}
 
         self._load_or_init_model_spec()
 
+    def _probe_hw_article_number(self) -> str:
+        """Read hardware article/model number from EEPROM words 0x7E/0x7F when available."""
+        if getattr(self.conn, "_is_smart_connect", False):
+            return ""
+        art_words: Dict[int, int] = {}
+        addrs = ("7E", "7F") if self.is_two_digit else ("007E", "007F")
+        for idx, hex_addr in enumerate(addrs):
+            try:
+                ans = self.query_safe(f"RE:{hex_addr}", timeout=0.8)
+                if ans:
+                    m = re.search(r"re:\s*([0-9A-Fa-f]{4})", ans, re.IGNORECASE)
+                    if m:
+                        art_words[0x7E + idx] = int(m.group(1), 16)
+            except Exception:
+                pass
+        return decode_hw_article(art_words) or ""
+
     def _load_or_init_model_spec(self):
-        """Find or initialize model specification file in docs/models/."""
-        # 1. Search for matching EF file
+        """Find or initialize model specification file in docs/models/ (article-first disambiguation)."""
         found_spec = None
         found_path = None
+        ef_up = self.ef_code.upper()
+        art_clean = str(self.article_number or "").strip()
+
+        ef_art_match = None
+        art_only_match = None
+        ef_only_matches: List[Tuple[Dict[str, Any], str]] = []
 
         if os.path.exists(self.models_dir):
-            for fname in os.listdir(self.models_dir):
-                if fname.upper().startswith(self.ef_code.upper()) and fname.endswith(".json"):
-                    fpath = os.path.join(self.models_dir, fname)
-                    try:
-                        with open(fpath, "r", encoding="utf-8") as f:
-                            data = json.load(f)
-                        found_spec = data
-                        found_path = fpath
-                        break
-                    except Exception:
-                        pass
+            for fname in sorted(os.listdir(self.models_dir)):
+                if not fname.endswith(".json"):
+                    continue
+                fpath = os.path.join(self.models_dir, fname)
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+
+                spec_ef_raw = str(data.get("ef_code") or "").strip().upper()
+                m_spec_ef = re.search(r"(EF[A-Z0-9_]+)", spec_ef_raw)
+                spec_base_ef = m_spec_ef.group(1) if m_spec_ef else ""
+                ef_matches = bool(
+                    ef_up != "UNKNOWN"
+                    and (
+                        spec_base_ef == ef_up
+                        or fname.upper().startswith(f"{ef_up}_")
+                        or fname.upper() == f"{ef_up}.JSON"
+                    )
+                )
+
+                spec_arts: Set[str] = set()
+                art_single = str(data.get("article_number") or "").strip()
+                if art_single and art_single.lower() not in ("unknown", "n/a"):
+                    spec_arts.add(art_single)
+                for a in data.get("article_numbers", []) or []:
+                    a_s = str(a).strip()
+                    if a_s and a_s.lower() not in ("unknown", "n/a"):
+                        spec_arts.add(a_s)
+
+                art_matches = bool(art_clean and art_clean in spec_arts)
+                if ef_matches and art_matches and ef_art_match is None:
+                    ef_art_match = (data, fpath)
+                elif art_matches and art_only_match is None:
+                    art_only_match = (data, fpath)
+                if ef_matches:
+                    ef_only_matches.append((data, fpath))
+
+        if ef_art_match is not None:
+            found_spec, found_path = ef_art_match
+        elif art_only_match is not None:
+            found_spec, found_path = art_only_match
+        elif ef_only_matches and (not art_clean or len(ef_only_matches) == 1):
+            found_spec, found_path = ef_only_matches[0]
 
         if found_spec:
             self.model_spec = found_spec
@@ -146,12 +214,15 @@ class MemoryMapperEngine:
             self.model_family = found_spec.get("model_family", self.model_family)
         else:
             # Try profiles database
-            profile = profiles_db.find_profile(self.ef_code)
+            profile = profiles_db.find_profile(self.ef_code, article_number=art_clean or None)
             self.model_family = profile.get("model_family", f"Jura Appliance ({self.ef_code})")
             clean_name = re.sub(r'[^A-Za-z0-9_]+', '_', self.model_family).strip('_')
             fname = f"{self.ef_code}_{clean_name}.json"
             self.spec_file_path = os.path.join(self.models_dir, fname)
 
+            art_list = [str(a) for a in profile.get("articles", []) if str(a).strip()]
+            if art_clean and art_clean not in art_list:
+                art_list.insert(0, art_clean)
             self.model_spec = {
                 "model_family": self.model_family,
                 "ef_code": self.ef_code,
@@ -159,7 +230,8 @@ class MemoryMapperEngine:
                 "series": profile.get("series", "Jura Appliance"),
                 "address_width": self.address_width,
                 "max_words": self.max_words,
-                "article_numbers": [str(a) for a in profile.get("articles", [])],
+                "article_number": art_clean,
+                "article_numbers": art_list,
                 "hardware": {
                     "thermoblocks": 1,
                     "has_steam_heater": False,
