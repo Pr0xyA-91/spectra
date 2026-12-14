@@ -383,14 +383,23 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
         art = str(ov.get("article_number") or "").strip()
         mname = str(ov.get("model_name") or "").strip()
 
-        target_key = ef if ef and ef in catalog_by_key else ""
-        if not target_key and art:
+        # Match by model/article number FIRST so sibling models sharing a software version (ef_code)
+        # never overwrite each other; fall back to software version only when no model number is on file.
+        target_key = ""
+        if art:
             for ck, item in catalog_by_key.items():
                 if art in item["article_numbers"]:
-                    target_key = ck
-                    break
+                    if ef and item["ef_code"] == ef:
+                        target_key = ck
+                        break
+                    if not target_key:
+                        target_key = ck
+            if not target_key:
+                target_key = f"{ef}#{art}" if ef else f"ART_{art}"
+        if not target_key and ef and ef in catalog_by_key:
+            target_key = ef
         if not target_key:
-            target_key = ef or (f"ART_{art}" if art else ov_key)
+            target_key = ef or ov_key
 
         entry = _get_or_init(target_key, ef, mname or target_key)
         entry["has_local_override"] = True
@@ -449,6 +458,7 @@ def list_machines(
             0 if x.get("has_synced_pack") else 1,
             0 if x["has_verified_spec"] else 1,
             x["model_family"].lower(),
+            x["article_numbers"][0] if x["article_numbers"] else "",
             x["ef_code"],
         )
     )

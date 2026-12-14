@@ -482,6 +482,7 @@ class GetRoutesMixin:
                     stats = mapper.get_summary_stats()
                     self._send_json({
                         "ef_code": mapper.ef_code,
+                        "article_number": getattr(mapper, "article_number", ""),
                         "model_family": mapper.model_family,
                         "address_width": mapper.address_width,
                         "max_words": mapper.max_words,
