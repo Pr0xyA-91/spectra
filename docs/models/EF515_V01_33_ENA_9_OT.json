@@ -1,0 +1,224 @@
+{
+  "ef_code": "EF515 V01.33",
+  "model_family": "ENA 9 One Touch Metallic",
+  "article_number": "13526",
+  "article_numbers": [
+    "13526"
+  ],
+  "market_regions": [
+    "EU"
+  ],
+  "appliance_type": "13526 ENA 9 One Touch Metallic EU 230V/50Hz",
+  "address_width": 4,
+  "max_words": 512,
+  "notes": "Verified 1:1 against hardware EEPROM sweep and official Jura Statistics / Entry diagnosis telemetry for EF515 V01.33 (13526 ENA 9 One Touch Metallic EU). Contiguous beverage bank 0x0000..0x0006; maintenance bank 0x0007..0x0009; Filter Change at 0x0052.",
+  "products": [
+    {
+      "code": 1,
+      "name": "1 Cup Aroma-Boost",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 2,
+      "name": "2 Cups Espressi",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 3,
+      "name": "1 Cup Coffee",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 4,
+      "name": "2 Cups Coffees",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 5,
+      "name": "1 Cup Cappuccino",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 6,
+      "name": "1 Cup Latte Macchiato",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 7,
+      "name": "Ground coffee",
+      "is_double": false,
+      "active": true
+    }
+  ],
+  "maintenance_counters": [
+    "Descalings",
+    "Cleanings",
+    "Rinses",
+    "Filter"
+  ],
+  "custom_registers": {
+    "0000": {
+      "name": "Product_1_Cup_Aroma_Boost",
+      "description": "Verified beverage counter: 1 Cup Aroma-Boost"
+    },
+    "0001": {
+      "name": "Product_2_Cups_Espressi",
+      "description": "Verified beverage counter: 2 Cups Espressi (double)"
+    },
+    "0002": {
+      "name": "Product_1_Cup_Coffee",
+      "description": "Verified beverage counter: 1 Cup Coffee"
+    },
+    "0003": {
+      "name": "Product_2_Cups_Coffees",
+      "description": "Verified beverage counter: 2 Cups Coffees (double)"
+    },
+    "0004": {
+      "name": "Product_1_Cup_Cappuccino",
+      "description": "Verified beverage counter: 1 Cup Cappuccino"
+    },
+    "0005": {
+      "name": "Product_1_Cup_Latte_Macchiato",
+      "description": "Verified beverage counter: 1 Cup Latte Macchiato"
+    },
+    "0006": {
+      "name": "Product_Ground_Coffee",
+      "description": "Verified beverage counter: Ground coffee"
+    },
+    "0007": {
+      "name": "Rinses",
+      "description": "Verified maintenance counter: Total Rinses"
+    },
+    "0008": {
+      "name": "Cleanings",
+      "description": "Verified maintenance counter: Total Cleanings"
+    },
+    "0009": {
+      "name": "Descalings",
+      "description": "Verified maintenance counter: Total Descalings"
+    },
+    "000A": {
+      "name": "Grinder_Operating_Seconds",
+      "description": "Verified operational counter: Operating time of grinder (sec)"
+    },
+    "000D": {
+      "name": "BU_Initializations",
+      "description": "Verified operational counter: Total machine BU initializations"
+    },
+    "000F": {
+      "name": "Preparations_Since_Cleaning",
+      "description": "Verified maintenance counter: Total preparations since last cleaning"
+    },
+    "0010": {
+      "name": "Total_Coffee_Water_dl",
+      "description": "Verified operational counter: Total coffee water incl. rinses (dl)"
+    },
+    "0011": {
+      "name": "Rinses_Since_Cleaning",
+      "description": "Verified maintenance counter: Total rinses since last cleaning"
+    },
+    "0012": {
+      "name": "Total_Descaling_Agent_dl",
+      "description": "Verified maintenance counter: Total descaling agent used (dl)"
+    },
+    "0015": {
+      "name": "Total_Coffee_Preparations",
+      "description": "Verified cumulative counter: Total Coffee preparations"
+    },
+    "001B": {
+      "name": "Total_Milk_Frothed_Milk_Min",
+      "description": "Verified water/steam counter: Total Milk / Frothed milk (min)"
+    },
+    "001C": {
+      "name": "Total_Hot_Water_Min",
+      "description": "Verified water/steam counter: Total Hot water (min)"
+    },
+    "0052": {
+      "name": "Filter",
+      "description": "Verified maintenance counter: Total filter changes"
+    },
+    "007E": {
+      "name": "Article_Number_High",
+      "description": "Hardware article number high byte (0x34 -> 13526)"
+    },
+    "007F": {
+      "name": "Article_Number_Low",
+      "description": "Hardware article number low byte (0xD6 -> 13526)"
+    }
+  },
+  "verified_offsets": {
+    "products": [
+      {
+        "name": "1 Cup Aroma-Boost",
+        "addr": 0,
+        "addr_hex": "0x0000",
+        "is_double": false
+      },
+      {
+        "name": "2 Cups Espressi",
+        "addr": 1,
+        "addr_hex": "0x0001",
+        "is_double": true
+      },
+      {
+        "name": "1 Cup Coffee",
+        "addr": 2,
+        "addr_hex": "0x0002",
+        "is_double": false
+      },
+      {
+        "name": "2 Cups Coffees",
+        "addr": 3,
+        "addr_hex": "0x0003",
+        "is_double": true
+      },
+      {
+        "name": "1 Cup Cappuccino",
+        "addr": 4,
+        "addr_hex": "0x0004",
+        "is_double": false
+      },
+      {
+        "name": "1 Cup Latte Macchiato",
+        "addr": 5,
+        "addr_hex": "0x0005",
+        "is_double": false
+      },
+      {
+        "name": "Ground coffee",
+        "addr": 6,
+        "addr_hex": "0x0006",
+        "is_double": false
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Descalings",
+        "addr": 9,
+        "addr_hex": "0x0009"
+      },
+      {
+        "name": "Cleanings",
+        "addr": 8,
+        "addr_hex": "0x0008"
+      },
+      {
+        "name": "Rinses",
+        "addr": 7,
+        "addr_hex": "0x0007"
+      },
+      {
+        "name": "Filter",
+        "addr": 82,
+        "addr_hex": "0x0052"
+      }
+    ],
+    "maintenance_pct": []
+  }
+}

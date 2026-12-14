@@ -516,7 +516,7 @@ class TestEepromOffsetCalibrationAndReporting(unittest.TestCase):
             temp_ov_file = os.path.join(td, "eeprom_overrides.json")
             with patch.object(profiles_db, "EEPROM_OVERRIDES_FILE", temp_ov_file):
                 saved = profiles_db.save_eeprom_offset_override(ov)
-                self.assertEqual(saved["override_key"], "EF999M")
+                self.assertEqual(saved["override_key"], "99999")
                 fetched = profiles_db.get_eeprom_offset_override("EF999M V01.00", article_number="99999")
                 self.assertIsNotNone(fetched)
 
@@ -534,7 +534,7 @@ class TestEepromOffsetCalibrationAndReporting(unittest.TestCase):
                 self.assertEqual(summary["maintenance"][0]["percentage"], 68)
                 self.assertTrue(summary["offset_override"]["active"])
 
-                self.assertTrue(profiles_db.delete_eeprom_offset_override("EF999M"))
+                self.assertTrue(profiles_db.delete_eeprom_offset_override("99999"))
                 self.assertIsNone(profiles_db.get_eeprom_offset_override("EF999M V01.00"))
 
         # 4. Community upload includes Verified Offset Fix section + title tag
@@ -1623,6 +1623,66 @@ class TestLlamaCpuFallback(unittest.TestCase):
                 summary = sess.get_structured_summary()
                 self.assertEqual(summary["serial_number"], "20190101012345")
                 self.assertEqual(summary["serial_read_status"], "ok")
+
+    def test_legacy_jura_stats_txt_parses_digit_leading_beverages_without_product_prefix(self):
+        """Legacy Jura .txt coffee rows like '1 Cup Latte Macchiato:' without 'Product ' prefix must parse intact."""
+        import spectra_probe
+
+        sample_txt = (
+            "Statistics software - List of statistics: Actual read from appliance\r\n"
+            "\r\n"
+            "PRODUCTION DATA:\r\n"
+            "13526 ENA 9 One Touch Metallic EU 230V/50Hz\r\n"
+            "EF515 V01.33 Software version Main:\r\n"
+            "   12345     Appliance number:\r\n"
+            "01.02.2015   Date of production:\r\n"
+            "\r\n"
+            "COFFEE PREPARATIONS:\r\n"
+            "    5587     Total Coffee preparations:\r\n"
+            "      23     1 Cup Aroma-Boost:\r\n"
+            "       0     Product 2 Cups Espressi:\r\n"
+            "    4372     Product 1 Cup Coffee:\r\n"
+            "     159     Product 2 Cups Coffees:\r\n"
+            "     863     Product 1 Cup Cappuccino:\r\n"
+            "     165     1 Cup Latte Macchiato:\r\n"
+            "       5     Product Ground coffee:\r\n"
+            "   12331     Total coffee water incl. rinses (dl):\r\n"
+            "    5587     Number of preparations since last intervention:\r\n"
+            "     165     Customer 1 Cup Latte Macchiato:\r\n"
+            "\r\n"
+            "WATER/STEAM PREPARATIONS:\r\n"
+            "     514     Total Milk / Frothed milk (min):\r\n"
+            "     103     Total Hot water (min):\r\n"
+            "\r\n"
+            "DESCALINGS:\r\n"
+            "       9     Total Descalings:\r\n"
+            "CLEANINGS:\r\n"
+            "      32     Total Cleanings:\r\n"
+            "OPERATIONAL DATA:\r\n"
+            "    8261     Total Rinses:\r\n"
+            "FILTER  INTERNAL/EXTERNAL:\r\n"
+            "      21     Total filter changes:\r\n"
+        )
+        parsed = spectra_probe.parse_joe_csv_text(sample_txt)
+        self.assertEqual(parsed["format"], "legacy_jura_stats_txt")
+        self.assertEqual(parsed["total_products"], 5587)
+        self.assertEqual(
+            parsed["products"],
+            {
+                "1 Cup Aroma-Boost": 23,
+                "2 Cups Espressi": 0,
+                "1 Cup Coffee": 4372,
+                "2 Cups Coffees": 159,
+                "1 Cup Cappuccino": 863,
+                "1 Cup Latte Macchiato": 165,
+                "Ground coffee": 5,
+            },
+        )
+        self.assertEqual(sum(parsed["products"].values()), 5587)
+        self.assertEqual(
+            parsed["maintenance"],
+            {"Descalings": 9, "Cleanings": 32, "Rinses": 8261, "Filter": 21},
+        )
 
 
 if __name__ == "__main__":

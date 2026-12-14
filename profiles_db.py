@@ -519,13 +519,16 @@ def save_eeprom_offset_override(
     ef_norm = _normalize_override_key(ef_raw)
     if explicit_key:
         key = explicit_key
-    elif ef_norm and art_raw and has_offsets and len(list_model_candidates_for_ef(ef_raw)) > 1:
-        # Shared-EF chip (e.g. EF532M E6/E60/WE6): scope key by EF+article so models never overwrite each other
-        key = f"{ef_norm}:{art_raw.upper()}"
+    elif art_raw:
+        if ef_norm and has_offsets and len(list_model_candidates_for_ef(ef_raw)) > 1:
+            # Shared-EF chip with multiple known specs (e.g. EF532M E6/E60/WE6): keep EF:article key
+            key = f"{ef_norm}:{art_raw.upper()}"
+        else:
+            # Tie offsets directly to the hardware model/article number so sibling models on the same EF never collide
+            key = art_raw.upper()
     else:
         key = (
             ef_norm
-            or (art_raw.upper() if art_raw else "")
             or _normalize_override_key(mod_raw)
             or "CUSTOM_MACHINE"
         )
@@ -720,7 +723,7 @@ def save_sensor_map_override(
     if ef_norm and art_clean and len(list_model_candidates_for_ef(ef_code)) > 1:
         key = f"{ef_norm}:{art_clean}"
     else:
-        key = ef_norm or art_clean or _normalize_override_key(model_name) or "CUSTOM_MACHINE"
+        key = art_clean or ef_norm or _normalize_override_key(model_name) or "CUSTOM_MACHINE"
 
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with _OVERRIDES_LOCK:
