@@ -1414,6 +1414,10 @@ def upload_capture_to_community_repo(
     has_offset_fix = isinstance(offset_fix, dict) and bool(
         offset_fix.get("products") or offset_fix.get("maintenance") or offset_fix.get("maintenance_pct")
     )
+    sensor_map = data.get("sensor_map") if isinstance(data.get("sensor_map"), dict) else {}
+    has_sensor_map = bool(sensor_map)
+    sm_verified_cnt = sum(1 for v in sensor_map.values() if isinstance(v, dict) and v.get("tracked") is True)
+    sm_not_tracked_cnt = sum(1 for v in sensor_map.values() if isinstance(v, dict) and v.get("tracked") is False)
 
     safe_model = github_auth.sanitize_issue_text(str(model_name), max_chars=200)
     safe_article = github_auth.sanitize_issue_text(str(article_number), max_chars=80)
@@ -1421,11 +1425,14 @@ def upload_capture_to_community_repo(
     safe_market = github_auth.sanitize_issue_text(str(market_region), max_chars=80)
     safe_fw = github_auth.sanitize_issue_text(str(firmware), max_chars=120)
 
-    title = (
-        f"[Offset Fix + Capture] {safe_model} (Article {safe_article})"
-        if has_offset_fix
-        else f"[Capture] {safe_model} (Article {safe_article})"
-    )
+    if has_offset_fix:
+        title = f"[Offset Fix + Capture] {safe_model} (Article {safe_article})"
+    elif has_sensor_map and words_count == 0:
+        title = f"[Sensor Map] {safe_model} (Article {safe_article})"
+    elif has_sensor_map:
+        title = f"[Sensor Map + Capture] {safe_model} (Article {safe_article})"
+    else:
+        title = f"[Capture] {safe_model} (Article {safe_article})"
     header = (
         f"### Machine Details\n"
         f"- **Manufacturer**: {github_auth.sanitize_issue_text(str(ident.get('manufacturer', 'Jura')), max_chars=80)}\n"
@@ -1438,7 +1445,8 @@ def upload_capture_to_community_repo(
         f"- **Timestamp**: {timestamp}\n"
         f"- **EEPROM Words**: {words_count}\n"
         f"- **J.O.E. Ground Truth**: {'Yes' if has_joe else 'No'}\n"
-        f"- **Verified Offset Fix Included**: {'Yes (Local AI + J.O.E.)' if has_offset_fix else 'No'}\n\n"
+        f"- **Verified Offset Fix Included**: {'Yes (Local AI + J.O.E.)' if has_offset_fix else 'No'}\n"
+        f"- **Verified Sensor Map Included**: {f'Yes ({sm_verified_cnt} verified, {sm_not_tracked_cnt} not tracked)' if has_sensor_map else 'No'}\n\n"
     )
 
     fix_section = ""
@@ -1487,6 +1495,36 @@ def upload_capture_to_community_repo(
             "",
         ])
         fix_section = "\n".join(fix_lines) + "\n"
+
+    if has_sensor_map:
+        sm_lines = [
+            "### Verified Hardware Sensor Map (Guided Hardware Probe)",
+            "",
+            "| Component | Status | Signal | Command | Rule | Notes |",
+            "|---|---|---|---|---|---|",
+        ]
+        for cid, rule in sorted(sensor_map.items()):
+            if not isinstance(rule, dict):
+                continue
+            lbl = github_auth.sanitize_issue_text(str(rule.get("label") or cid), max_chars=80)
+            tracked = bool(rule.get("tracked", False))
+            status_txt = "VERIFIED" if tracked else "NOT TRACKED"
+            if tracked:
+                if rule.get("kind") == "analog_threshold":
+                    sig = f"`{rule.get('field', '')}`"
+                    rule_txt = f"{rule.get('direction', '')} {rule.get('threshold', '')}"
+                else:
+                    sig = f"`{rule.get('field', '')}.b{rule.get('bit', '')}`"
+                    rule_txt = f"present={rule.get('present_value', '')}"
+                cmd_txt = f"`{rule.get('command', '')}`"
+            else:
+                sig = "—"
+                cmd_txt = "—"
+                rule_txt = "—"
+            note_txt = github_auth.sanitize_issue_text(str(rule.get("notes") or ""), max_chars=200)
+            sm_lines.append(f"| {lbl} (`{cid}`) | {status_txt} | {sig} | {cmd_txt} | {rule_txt} | {note_txt} |")
+        sm_lines.append("")
+        fix_section += "\n".join(sm_lines) + "\n"
 
     # Fallback pre-filled submission URL (unauthenticated / manual fallback)
     compact_body = (
@@ -1539,6 +1577,10 @@ def upload_capture_to_community_repo(
                 sanitized_data[k_fix]["notes"] = github_auth.sanitize_issue_text(
                     str(sanitized_data[k_fix]["notes"]), max_chars=2000
                 )
+        if isinstance(sanitized_data.get("sensor_map"), dict):
+            for _cid, _srule in sanitized_data["sensor_map"].items():
+                if isinstance(_srule, dict) and _srule.get("notes"):
+                    _srule["notes"] = github_auth.sanitize_issue_text(str(_srule["notes"]), max_chars=500)
         if isinstance(sanitized_data.get("joe_ground_truth"), dict) and isinstance(sanitized_data["joe_ground_truth"].get("raw_lines"), list):
             sanitized_data["joe_ground_truth"]["raw_lines"] = [
                 github_auth.sanitize_issue_text(str(ln), max_chars=500)
