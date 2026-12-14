@@ -106,6 +106,10 @@ class GetRoutesMixin:
                         elif getattr(_wstate._active_session, "detected_vendor", None):
                             eff_mfr = str(getattr(_wstate._active_session, "detected_vendor")).lower()
 
+                    _sess_art = (
+                        (_wstate._active_session.telemetry or {}).get("article_number")
+                        or (_wstate._active_session.profile or {}).get("article_number")
+                    )
                     data = sc.query_live_sensors(
                         port_name=norm_port,
                         conn=_wstate._active_session.conn,
@@ -113,6 +117,7 @@ class GetRoutesMixin:
                         is_legacy=_wstate._active_session.is_legacy_cleartext,
                         fast_poll=fast_poll,
                         manufacturer=eff_mfr,
+                        article_number=_sess_art,
                     )
 
                     if isinstance(data, dict):

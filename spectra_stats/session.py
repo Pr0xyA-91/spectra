@@ -175,7 +175,25 @@ class JuraStatsSession:
         ov_serial = str(ov.get("serial_number") or "").strip()
         ov_market = str(ov.get("market_region") or "").strip()
 
-        if ov_model and ov_model.lower() not in ("unknown", "unknown jura", "n/a"):
+        def _should_replace_model_name(current: str, candidate: str) -> bool:
+            cand = str(candidate or "").strip()
+            if not cand or cand.lower() in ("unknown", "unknown jura", "unknown jura machine", "n/a"):
+                return False
+            cur = str(current or "").strip()
+            if not cur or cur.lower() in ("unknown", "unknown jura", "unknown jura machine", "n/a") or "generic" in cur.lower():
+                return True
+            cur_norm = cur.lower().replace("_", " ")
+            cand_norm = cand.lower().replace("_", " ")
+            # Never downgrade a richer hardware profile name (e.g. "WE6 Aroma G3 RFID Smart Connect")
+            # to a shorter generic CSV model name (e.g. "WE6").
+            if len(cand_norm) < len(cur_norm) and (
+                cur_norm.startswith(cand_norm + " ")
+                or f" {cand_norm} " in f" {cur_norm} "
+            ):
+                return False
+            return True
+
+        if _should_replace_model_name(self.model_family, ov_model):
             self.model_family = ov_model
             self.telemetry["appliance_type"] = ov_model
         if ov_art and ov_art.lower() not in ("unknown", "n/a"):
@@ -234,13 +252,15 @@ class JuraStatsSession:
                 and getattr(self.conn, "is_open", False)
             ):
                 addr_str = f"{addr_int:02X}" if self.address_width == 2 else f"{addr_int:04X}"
-                ans = self.conn.query_ascii(f"RE:{addr_str}", timeout=1.0)
-                if ans and ans.lower().startswith("re:"):
-                    try:
-                        mem[addr_int] = int(ans[3:].strip(), 16)
-                        self.last_eeprom[addr_int] = mem[addr_int]
-                    except ValueError:
-                        pass
+                for _attempt in range(2):
+                    ans = self.conn.query_ascii(f"RE:{addr_str}", timeout=1.2)
+                    if ans and ans.lower().startswith("re:"):
+                        try:
+                            mem[addr_int] = int(ans[3:].strip(), 16)
+                            self.last_eeprom[addr_int] = mem[addr_int]
+                            break
+                        except ValueError:
+                            pass
             return mem.get(addr_int, 0)
 
         prev_total_cups = self.total_cups
@@ -328,7 +348,7 @@ class JuraStatsSession:
                 if isinstance(self.profile, dict):
                     updated_profile = dict(self.profile)
                     updated_profile["products"] = [dict(p) for p in new_prod_defs]
-                    if ov_model and ov_model.lower() not in ("unknown", "unknown jura", "n/a"):
+                    if _should_replace_model_name(updated_profile.get("model_family", ""), ov_model):
                         updated_profile["model_family"] = ov_model
                     self.profile = updated_profile
 
@@ -640,11 +660,25 @@ class JuraStatsSession:
                 elif is_ena7:
                     blocks.extend([0x50, 0x60, 0x70, 0xD0])
 
-                # Ensure every 16-word block referenced by the matched profile's verified_offsets (incl. double_addr) is swept
+                # Ensure every 16-word block referenced by the matched profile's verified_offsets
+                # OR local eeprom_overrides.json (incl. double_addr) is swept in one reliable RT: pass
+                offset_sources: List[Dict[str, Any]] = []
                 verified_cfg = self.profile.get("verified_offsets") if isinstance(self.profile, dict) else None
                 if isinstance(verified_cfg, dict):
+                    offset_sources.append(verified_cfg)
+                try:
+                    local_ov_cfg = profiles_db.get_eeprom_offset_override(
+                        ef_code=self.ef_code or self.raw_model_str,
+                        article_number=early_hw_article or (self.profile.get("article_number") if isinstance(self.profile, dict) else None),
+                        model_name=self.model_family,
+                    )
+                    if isinstance(local_ov_cfg, dict):
+                        offset_sources.append(local_ov_cfg)
+                except Exception:
+                    pass
+                for cfg_src in offset_sources:
                     for bucket in ("products", "maintenance", "maintenance_pct"):
-                        for item in verified_cfg.get(bucket) or []:
+                        for item in cfg_src.get(bucket) or []:
                             if not isinstance(item, dict):
                                 continue
                             for addr_key, hex_key in (("addr", "addr_hex"), ("double_addr", "double_addr_hex")):

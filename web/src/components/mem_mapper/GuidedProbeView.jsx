@@ -13,6 +13,8 @@ import {
   Square,
   Sliders,
   ArrowLeftRight,
+  UploadCloud,
+  ExternalLink,
 } from 'lucide-react';
 
 function GuidedProbeView({
@@ -59,6 +61,8 @@ function GuidedProbeView({
   const [liveTestData, setLiveTestData] = useState(null);
   const [mappingNotes, setMappingNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isContributing, setIsContributing] = useState(false);
+  const [contributeNotice, setContributeNotice] = useState(null);
 
   // Optional Local AI Co-Pilot state
   const [aiPlanBusy, setAiPlanBusy] = useState(false);
@@ -571,8 +575,47 @@ function GuidedProbeView({
     }
   };
 
+  const handleContributeSensorMap = async () => {
+    if (!sensorMap || Object.keys(sensorMap).length === 0) return;
+    setIsContributing(true);
+    setContributeNotice(null);
+    try {
+      const res = await fetch('/api/mapper/probe/contribute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          port: selectedPort || '',
+          ef_code: resolvedEf || efCode || '',
+          model_name: resolvedModel || machineModel || '',
+          sensor_map: sensorMap,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        const msg =
+          data.message ||
+          (lang === 'cs'
+            ? 'Mapa senzorů úspěšně odeslána do Pr0xyA-91/spectra-captures.'
+            : 'Sensor map contributed to Pr0xyA-91/spectra-captures.');
+        setContributeNotice({ msg, error: false, url: data.url || '' });
+        notify(msg, 'success');
+      } else {
+        const errMsg = data.error || data.message || 'Failed to contribute sensor map.';
+        setContributeNotice({ msg: errMsg, error: true, url: data.url || '' });
+        notify(errMsg, 'warn');
+      }
+    } catch (err) {
+      const errMsg = `Contribute error: ${err.message}`;
+      setContributeNotice({ msg: errMsg, error: true, url: '' });
+      notify(errMsg, 'warn');
+    } finally {
+      setIsContributing(false);
+    }
+  };
+
   const verifiedCount = Object.values(sensorMap || {}).filter((e) => e?.tracked).length;
   const notTrackedCount = Object.values(sensorMap || {}).filter((e) => e && e.tracked === false).length;
+  const totalMappedCount = verifiedCount + notTrackedCount;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -742,6 +785,53 @@ function GuidedProbeView({
                 <option value="3">Block 3 (0x0030–0x003F)</option>
                 <option value="4">Block 4 (0x0040–0x004F)</option>
               </select>
+            </div>
+          )}
+        </div>
+
+        {/* Community Contribution */}
+        <div className="pt-1 border-t border-zinc-800 space-y-2">
+          <button
+            type="button"
+            disabled={isContributing || stage !== 'idle' || totalMappedCount === 0}
+            onClick={handleContributeSensorMap}
+            title={
+              totalMappedCount === 0
+                ? 'Verify or mark at least one sensor first'
+                : 'Upload verified sensor map to Pr0xyA-91/spectra-captures'
+            }
+            className="w-full px-3 py-2 text-xs font-mono font-bold uppercase tracking-wider bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-500/60 text-emerald-200 flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer transition-colors"
+          >
+            <UploadCloud className="w-3.5 h-3.5" />
+            {isContributing
+              ? lang === 'cs'
+                ? 'Odesílám...'
+                : 'Contributing...'
+              : lang === 'cs'
+              ? `Odeslat mapu senzorů (${totalMappedCount})`
+              : `Contribute Sensor Map (${totalMappedCount})`}
+          </button>
+
+          {contributeNotice && (
+            <div
+              className={`p-2 text-[11px] font-mono border space-y-1 ${
+                contributeNotice.error
+                  ? 'bg-rose-950/40 border-rose-500/50 text-rose-200'
+                  : 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
+              }`}
+            >
+              <div>{contributeNotice.msg}</div>
+              {contributeNotice.url && (
+                <a
+                  href={contributeNotice.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 underline text-[#00F0FF] hover:text-cyan-200 break-all"
+                >
+                  <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                  {contributeNotice.error ? 'Open GitHub Submission Form' : 'View GitHub Issue'}
+                </a>
+              )}
             </div>
           )}
         </div>
