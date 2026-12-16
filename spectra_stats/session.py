@@ -599,11 +599,17 @@ class JuraStatsSession:
                     if art_profile and art_profile != profiles_db.DEFAULT_PROFILE:
                         self.profile = art_profile
                         ascii_profile_hint = art_profile
-                        self.model_family = self.profile.get("model_family", self.model_family)
+                        if art_profile.get("_software_fallback_spec") or art_profile.get("_software_fallback_profile"):
+                            self.model_family = f"Jura {early_hw_article} ({self.ef_code or 'Unknown EF'})"
+                        else:
+                            self.model_family = self.profile.get("model_family", self.model_family)
                     if early_hw_article in ARTICLE_MODEL_MAP and not profiles_db.get_model_spec(early_hw_article):
                         self.model_family = ARTICLE_MODEL_MAP[early_hw_article][0]
-                    self.detection_source = "eeprom_article"
-                    self.detection_confidence = "high"
+                    is_sw_fb = isinstance(self.profile, dict) and (
+                        self.profile.get("_software_fallback_spec") or self.profile.get("_software_fallback_profile")
+                    ) and early_hw_article not in ARTICLE_MODEL_MAP
+                    self.detection_source = "software_fallback" if is_sw_fb else "eeprom_article"
+                    self.detection_confidence = "medium" if is_sw_fb else "high"
                     self.log(f"Hardware article disambiguation (0x7E/0x7F): {early_hw_article} -> {self.model_family}")
                 else:
                     exact_spec = profiles_db.get_model_spec(self.raw_model_str)
@@ -1091,7 +1097,8 @@ class JuraStatsSession:
                         self.detection_source = "eeprom_article"
                         self.detection_confidence = "high"
                         art_spec = profiles_db.get_model_spec(self.raw_model_str or hw_article, article_number=hw_article)
-                        if isinstance(art_spec, dict):
+                        spec_exact_art = bool(art_spec and profiles_db.spec_matches_article(art_spec, hw_article))
+                        if isinstance(art_spec, dict) and spec_exact_art:
                             merged_profile = dict(self.profile) if isinstance(self.profile, dict) else {}
                             existing_alerts = merged_profile.get("alerts")
                             for k, v in art_spec.items():
@@ -1117,6 +1124,12 @@ class JuraStatsSession:
                             if art_profile and art_profile != profiles_db.DEFAULT_PROFILE:
                                 self.profile = art_profile
                         else:
+                            # Unknown article number on a known/shared EF: inherit technical layout via
+                            # software-version fallback, but NEVER mislabel with another article's model name.
+                            if isinstance(art_spec, dict) or (isinstance(self.profile, dict) and (self.profile.get("_software_fallback_spec") or self.profile.get("_software_fallback_profile"))):
+                                self.detection_source = "software_fallback"
+                                self.detection_confidence = "medium"
+                                self.model_family = f"Jura {hw_article} ({self.ef_code or 'Unknown EF'})"
                             app_type = f"{hw_article} {self.model_family}"
                     else:
                         article_num = str(

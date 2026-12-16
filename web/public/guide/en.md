@@ -1,6 +1,6 @@
 # SPECTRA User Guide (English)
 
-> **Friendly Workshop & Service Manual** · Applies to **SPECTRA Build `20261123.2040`** and newer.
+> **Friendly Workshop & Service Manual** · Applies to **SPECTRA Build `20261215.1435`** and newer.
 >
 > This guide is written in plain, everyday English — no engineering background required. It walks you step by step through starting SPECTRA, reading a coffee machine safely, printing customer service certificates, exporting files, connecting to GitHub, and reporting issues.
 
@@ -24,7 +24,7 @@
 
 ## 1. What Is SPECTRA & Quick Start
 
-**SPECTRA** is a service diagnostic tool for automatic coffee machines (primarily **Jura**, plus selected **Nivona**, **Kalerm / Lamanti-KL**, and **Jetinno / Lamanti-JN** models).
+**SPECTRA** is a service diagnostic tool for automatic coffee machines covering **224 cataloged machines (182 Jura + 42 Nivona)** plus **Kalerm / Lamanti-KL** and **Jetinno / Lamanti-JN** driver support over both wired service ports and wireless Bluetooth LE (BLE).
 
 In everyday workshop work, SPECTRA helps you:
 - **Read drink & maintenance counters** — instantly see how many coffees, milk drinks, cleanings, and descalings a machine has completed.
@@ -67,23 +67,29 @@ The very first time you open SPECTRA, a short **7-Step Interactive Guide** pops 
 > **Never open the same serial cable in two programs at once:**
 > If two diagnostic apps access the same port (e.g. `COM3` or `/dev/ttyUSB0`) simultaneously, their messages collide on the cable and can accidentally put the coffee machine into standby or interrupt readings.
 
-### Connecting a Real Coffee Machine (4 Simple Steps)
+### Connecting a Real Coffee Machine (Wired USB or Wireless BLE)
 
-1. **Plug in your service cable** (optical scanner or isolated USB adapter) into your PC and into the coffee machine's service port.
-2. **Power on the machine** using the main power switch (most Jura machines respond over the service port both when powered on and in standby).
-3. In the SPECTRA top bar, click the **port dropdown** (on the left next to **`REFRESH`**) and select your cable:
-   - On Windows it looks like **`COM3`**, **`COM4`**, etc.
-   - On Linux it looks like **`/dev/ttyUSB0`** or **`/dev/ttyACM0`**.
-   - *(Plugged the cable in after opening SPECTRA? Click the small circular refresh icon `↻` next to the port box.)*
-4. Click the purple **`⚡ INTERROGATE`** button. Within a few seconds, SPECTRA reads the machine model, drink counters, maintenance history, alerts, and live sensors.
+#### Option A: Wired USB / Service Port (Jura, Nivona RJ12, Kalerm, Jetinno)
+1. **Plug in your service cable** (optical scanner N 010 or galvanically isolated USB adapter) into your PC and into the coffee machine's service port:
+   - **Jura**: Plain-ASCII optical or `@` Smart Connect service port (`9600 8-N-1`).
+   - **Nivona Wired RJ12**: Binary framed protocol with automatic **`9600` / `38400` baud** detection, live sensors & switches, 2048-word EEPROM, and 16-block Capture Bundles.
+2. **Power on the machine** using the main power switch (most Jura and Nivona machines respond over the service port both when powered on and in standby).
+3. Ensure the top-bar transport switch is set to **`USB`**, click the **port dropdown** (next to **`REFRESH`**), and select your cable (`COM3` on Windows, `/dev/ttyUSB0` or `/dev/ttyACM0` on Linux — click `↻` if plugged in after opening SPECTRA).
+4. Click the purple **`⚡ INTERROGATE`** button. SPECTRA auto-detects the manufacturer and reads the model, drink counters, maintenance history, alerts, and live sensors.
+
+#### Option B: Wireless Bluetooth LE (`BLE` Mode)
+1. Click **`BLE`** in the top-bar **`USB` | `BLE`** switch (scans nearby machines via `/api/ports?ble=1` instead of `/api/ports`) and click `↻` to scan if needed:
+   - **Nivona BLE (`ble://<addr>`)**: Uses **Just-Works** pairing for read-only live telemetry, beverage/maintenance counters, and fault counters (`HR 500..504`). Brew and write commands are strictly refused for safety.
+   - **Jura Smart Connect BLE (`ble://jura:<addr>`)**: Uses the **BlueFrog** read-only GATT transport for wireless diagnostics with strict write refusal.
+2. Select your machine in the dropdown and click **`⚡ INTERROGATE`**.
 
 ### Practice Safely Without a Machine (`DEMO` Mode)
 
-No coffee machine on your desk right now, or training a new coworker? Select:
+No coffee machine on your desk right now, or training a new coworker? SPECTRA includes **11 wired demo models** and **2 wireless BLE demo targets**:
+- **USB mode (`11 wired demos`)**: Choose from **`DEMO / SIMULATION (Jura Impressa XJ5)`**, **`Jura Z6`**, **`Jura S8`**, **`Jura S8 Smart Connect`**, **`Jura WE8`**, **`Jura E8`**, **`Jura ENA 7`**, **`Jura Z10`**, **`Nivona NICR768`**, **`Lamanti-KL X680C`**, or **`Lamanti-JN JL300`**.
+- **BLE mode (`2 wireless demos`)**: Choose **`ble://demo (Nivona BLE Demo)`** or **`ble://jura:demo (Jura Smart Connect BLE Demo)`**.
 
-> **`DEMO / SIMULATION (Jura Impressa XJ5)`**
-
-from the port dropdown and click **`⚡ INTERROGATE`**. SPECTRA simulates a full **IMPRESSA XJ5 Professional GII** machine — every tab, live chart, service certificate, and export works identically to real hardware with zero risk.
+Select any demo entry and click **`⚡ INTERROGATE`** — every tab, live chart, service certificate, and export works identically to real hardware with zero risk.
 
 ---
 
@@ -101,18 +107,21 @@ Once a machine is read, the workspace is organized into four clean zones:
 
 | Button / Indicator | What It Does |
 | :--- | :--- |
-| **`BUILD 20261123.2040`** | Your currently installed SPECTRA build number. Clicking it opens the Update checker. |
+| **`BUILD 20261215.1435`** | Your currently installed SPECTRA build number. Clicking it opens the Update checker. |
 | **Live Activity Pill** *(colored badge next to build)* | Shows in real time what SPECTRA is currently doing (see color table below). |
 | **`UPDATE`** *(or pulsing green `UPDATE (build)`)* | Checks for a newer SPECTRA build and lets you install it cleanly in one click. |
-| **Port Dropdown + `↻`** | Pick your USB service cable (`COM*` / `/dev/ttyUSB*`) or `DEMO` mode. Click `↻` to rescan plugged-in cables. |
+| **`DB +N`** *(purple `OFFSET DB` sync badge)* | Appears when new Ed25519-signed community machine offsets are available; click to review and sync. |
+| **`USB` \| `BLE` Switch** | Switches port discovery between wired USB/serial cables (`/api/ports`) and wireless Bluetooth LE (`/api/ports?ble=1`). |
+| **Port Dropdown + `↻`** | Pick your USB cable, BLE address (`ble://...`), or one of the 13 `DEMO` profiles. Click `↻` to rescan. |
 | **`REFRESH`** | Reads live sensors once right now (temperatures, flow, microswitches, brew unit position). |
 | **`POLLING` / `START POLL`** | Toggles continuous live monitoring every ~1 second. Green **`POLLING`** means live readings are streaming. |
 | **`⚡ INTERROGATE`** | **Your main daily button.** Performs a complete memory (EEPROM) read: model, drinks, maintenance, alerts, and sensors. |
-| **`REPORT`** | Opens a clean, print-ready **Service Certificate** you can print on A4 paper or save as a PDF for the customer. |
+| **`DISCONNECT`** | Safely releases the active serial or BLE connection, stops polling, and lets you keep or clear loaded data. |
+| **`REPORT`** | Opens a clean, print-ready **Service Certificate** (also persisted in the local SQLite WAL + FTS5 Report Archive). |
 | **`EXPORT`** | Opens the export window to save `.json`, `.csv`, or `.txt` files (with optional ticket prefix) or capture a full EEPROM backup. |
 | **`📦 FIRMWARE INSPECTOR`** | Quick jump to tab `09` for checking touchscreen firmware & translation quality *(advanced tool)*. |
 | **`AI: OFF` / `AI: ON`** | Quick power switch for Local AI. Stays **OFF by default** so it uses zero extra RAM until you need it. |
-| **`CONFIG`** | Opens Settings: UI language, Local AI models, 174-machine library, GitHub login, offset calibrations, and Updates. |
+| **`CONFIG`** | Opens Settings: UI language, Local AI models, 224-machine library, GitHub login, offset calibrations, and Updates. |
 | **`HELP`** | Opens this **built-in illustrated User Guide** (searchable, English & Czech) plus a shortcut to the 7-step Interactive Tour. |
 | **`📐 AUTO (100%)`** | Cycles screen zoom (`AUTO`, `85%`, `100%`, `115%`) so everything fits comfortably on any screen size. |
 | **`🐞`** *(red bug icon)* | Opens the **Process & Diagnostics Monitor** (live log useful when troubleshooting). |
@@ -175,7 +184,7 @@ Live inspection of every physical sensor and mechanical component inside the cof
 
 ![02 Sensors and Oscilloscope tab showing interactive Digital Twin and live temperature chart](images_en/03_sensors_oscilloscope.webp)
 
-- **Hydraulic & Electromechanical Digital Twin (left)** — an interactive live diagram of the machine. **Click any part on the diagram** (TB1 Heater, TB2 Steam Heater, Brew Unit, Flowmeter, Water Tank, Drip Tray, Bean Hopper) to display its detailed measurements and status in the **Deep Component Inspector** below.
+- **Multi-Topology Digital Twin Schematic (left)** — an interactive live diagram that automatically adapts to **Jura Single-Heater**, **Jura Dual-Heater**, **Jura Smart Connect**, **Nivona (RJ12 / BLE)**, **Kalerm Modbus Dual**, and **Jetinno Vending IO**. **Click any part on the diagram** (TB1 Heater, TB2 Steam Heater, Brew Unit, Flowmeter, Water Tank, Drip Tray, Bean Hopper) to display its detailed measurements and status in the **Deep Component Inspector** below.
 - **Real-Time Oscilloscope & Strip Chart (right)** — plots live heater temperatures (TB1, TB2) and water flow over time. Great for spotting unstable temperature sensors or heating dropouts during a test brew. Use **`PAUSE`** / **`RESUME`** and **`CLEAR`** anytime.
 - **Real-Time Bus Event Stream** — timestamped live log of incoming sensor packets.
 
@@ -236,32 +245,40 @@ Includes **Machine Model**, **Firmware String (`TY:`)**, **EF Code** *(essential
 
 ### `07 // COMMAND INJECTOR` *(Advanced Tool)*
 
-*You do not need this tab for routine service work.* It lets experienced technicians send direct read-only diagnostic commands (`TY:`, `HZ:`, `CS:`, `IC:`, `RT:0000`, etc.) to the board and inspect raw replies.
+*You do not need this tab for routine service work.* It lets experienced technicians send direct read-only diagnostic commands to the board and inspect raw replies:
+- **Jura read-only commands**: `TY:`, `HZ:`, `CS:`, `IC:`, `RT:0000`, etc.
+- **Nivona read-only binary commands**: `SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`.
 
 ![07 Command Injector tab showing live TY and HZ wire transactions](images_en/07_command_injector.webp)
 
 > [!WARNING]
-> **Use with care:** Certain manual commands can power off the machine (`AN:`), erase fault latches (`FA:01`), or write to memory. Stick to the safe read buttons (`TY:`, `HZ:`, `CS:`, `RT:`) unless you know the exact command you are sending.
+> **Strict write-protection safety:** Destructive or write commands (`WE:`, `WT:`, `DA:`, `FA:`, `AN:`, `@TW:` on Jura; `HW`, `HB`, `HE`, `HN`, `HZ` over BLE; and non-read commands on Nivona) are strictly refused by the backend for physical and memory safety.
 
 ---
 
-### `08 // MEM MAPPER [DEV]` *(Advanced Tool)*
+### `08 // MEM MAPPER` *(Advanced Tool)*
 
-*Developer & reverse-engineering tool used to map memory layouts of brand-new coffee machine models.*
+*Developer & reverse-engineering tool used to map memory layouts and physical sensors of new coffee machine models across **512-word Jura** and **2048-word Nivona** EEPROM layouts.*
 
 ![08 Mem Mapper tab showing 512-word EEPROM grid and 16-bit register inspector](images_en/08_mem_mapper.webp)
 
-Reads all 512 words of EEPROM memory into a color-coded grid, lets you click any word to inspect its 16-bit/decimal/binary values, and supports differential scanning (**Diff**) before and after making a drink to locate which address incremented by `+1`.
+Organized into **three sub-tabs**:
+- **`01 // EEPROM REGISTER MATRIX`**: Reads all 512 (Jura) or 2048 (Nivona) words into a color-coded grid, lets you inspect 16-bit/decimal/binary values, run differential scans (**Diff**) before and after making a drink, and run the **AI Diff Explainer (`✦ Explain Diff`)** to interpret changed addresses.
+- **`02 // RAW SENSOR WIRE TELEMETRY & MAPPER`**: Inspects and annotates live raw sensor channels and digital input words directly from the wire frame.
+- **`03 // GUIDED HARDWARE PROBE`**: Walks you through 3+ actuation cycles for physical switches (drip tray, water tank, covers, hopper) with a **Live Test** verification step, then lets you save locally or click **`Contribute Sensor Map`** to share the verified sensor map.
 
 ---
 
 ### `09 // FIRMWARE INSPECTOR` *(Advanced Tool)*
 
-*Specialist tool for auditing touchscreen display firmware & translation packs (HMI / Android panels via USB/ADB or local firmware files).*
+*Specialist tool for auditing touchscreen display firmware & translation packs (`ELF32`, Android `.apk`, `.bin` files, or USB/ADB updates).*
 
 ![09 Firmware Inspector tab for auditing display firmware and translations](images_en/09_firmware_inspector.webp)
 
-Automatically detects swapped translation strings, typos, inverted On/Off labels, and broken pointers. You do not need this tab for standard Jura service port diagnostics.
+Features automatic **`~/Downloads` scanning (`AUTO-SCAN`)**, **`RSA-2048` (`KLM_SIGN.pem`) signature container detection**, and **three sub-tabs**:
+- **`AUTOMATED FIRMWARE AUDIT`**: Detects swapped translation strings, typos, inverted On/Off labels, placeholder mismatches, and broken pointers.
+- **`3-TIER OFFLINE AI & GLOSSARY` *(Semantic Audit)***: Runs optional Local AI semantic review and builds a persistent learned glossary.
+- **`TRANSLATION & POINTER EXPLORER` *(Phrase Explorer)***: Searches keys, localized strings, and virtual memory addresses (VMAs), with optional lab binary patching. You do not need this tab for standard Jura or Nivona service port diagnostics.
 
 ---
 
@@ -307,7 +324,7 @@ At the very top of the Export window, type your job ticket or customer label int
 
 ### 3. Full Hardware Diagnostic Bundle (Complete EEPROM Backup)
 
-The lower purple section (**Remote Engineering & Archetype Capture**) sweeps the machine's full 512-word EEPROM memory into one `.json` snapshot. Use this when:
+The lower purple section (**Remote Engineering & Archetype Capture**) sweeps the machine's full EEPROM memory into one `.json` snapshot — **512-word dumps on Jura** and **16-block (`16 × 256-byte`) Capture Bundles on Nivona**. Use this when:
 - You want a full backup before servicing a board,
 - You encounter an unsupported or brand-new machine model, or
 - You want to submit data to map wrong drink counters.
@@ -358,7 +375,7 @@ By default, Local AI is **OFF (`AI: OFF`)**, using **0 MB RAM** so your laptop s
 Inside **`CONFIG` → `Local AI & Models`**, three controls help tune speed vs. depth for your exact machine:
 
 - **Run Speed Benchmark (5–10s):** Sends a short 32-token test to your installed model, measures real prompt and generation speed (`tok/s`), and automatically tunes inference timeouts (up to 10 minutes on slower CPUs) plus hardware recommendations.
-- **Slow-CPU Protection:** On slower CPU-only laptops (`< 6 tok/s`), SPECTRA shows an upfront heads-up in the top AI progress bar and a non-blocking amber notice if a run passes 4 minutes — you can let it finish or click **`TURN AI OFF`** anytime to cancel immediately.
+- **Slow-CPU Protection (4-Minute Warning):** On slower CPU-only laptops (`< 6 tok/s`), SPECTRA shows an upfront heads-up in the top AI progress bar and a **4-minute non-blocking modal dialog** where you can explicitly choose **Cancel** (stop immediately) or **Continue** (let the inference finish).
 - **Deep Reasoning / Thinking Mode *(Gemma 4, OFF by default)*:** Enables Gemma 4's step-by-step internal reasoning (capped at 1024 thinking tokens) without restarting the engine. Best turned **ON** for tricky **EEPROM offset calibration**, **EEPROM diff explanations**, or complex multi-symptom **bench triage**; keep **OFF** on CPU-only laptops for the fastest turnaround.
 - **Auto-Unload & Auto-Update:** Keep **Auto-Unload** enabled on 8 GB laptops so RAM is released after each task, and optionally enable **Auto-update installed Gemma GGUF models** to stay on the latest verified revisions.
 
@@ -392,13 +409,26 @@ All locally saved counter fixes live in **`CONFIG` → `Overrides & Calibration`
 - **NO**, if you only read coffee machines, print customer certificates, and save exports to your local computer.
 - **YES**, if you want to **submit bug reports in one click** (**`ISSUE`** button) or **upload diagnostic bundles** for new models straight from SPECTRA.
 
-You only set this up **once** — SPECTRA remembers your login securely and signs you in automatically every time you launch the app.
+You only set this up **once** — SPECTRA remembers your login securely and signs you in automatically every time you launch the app. Open **`CONFIG` → `GitHub Connection`** and pick either **Method A (OAuth Device Flow)** or **Method B (Personal Access Token)**.
 
 ---
 
-### Step 1: Create a Personal Access Token on GitHub
+### Method A: GitHub OAuth Device Flow (One-Click Browser Code)
+
+*(Shown automatically when an OAuth Client ID is configured for your SPECTRA build.)*
+
+1. In **`CONFIG` → `GitHub Connection`**, click **`Sign in via GitHub Device Code (Browser)`**.
+2. SPECTRA displays an **8-character Device Code** (`public_repo` + `gist` scopes).
+3. Click **`Copy Code`**, open **`https://github.com/login/device`** in your browser, paste the code, and click **Authorize**.
+4. SPECTRA detects authorization automatically and switches to green **`CONNECTED: @your_username`**.
+
+---
+
+### Method B: Personal Access Token (`Tokens (classic)`)
 
 *(If you don't have a GitHub account yet, create a free one first at [github.com/signup](https://github.com/signup).)*
+
+#### Step 1: Create a Personal Access Token on GitHub
 
 1. Sign in at [github.com](https://github.com) in your web browser.
 2. Click your **profile avatar in the top-right corner** → choose **Settings**.
@@ -416,9 +446,7 @@ You only set this up **once** — SPECTRA remembers your login securely and sign
 7. Scroll down and click the green **Generate token** button.
 8. GitHub shows a token starting with **`ghp_...`**. **Copy it right away!** *(Once you leave the page, GitHub will not display it again.)*
 
----
-
-### Step 2: Paste the Token Into SPECTRA
+#### Step 2: Paste the Token Into SPECTRA
 
 1. Click **`CONFIG`** in the top bar → open the **`GitHub Connection`** tab (shows orange **`DISCONNECTED`**):
 
@@ -467,11 +495,11 @@ Whenever you run into a glitch, wrong counter, unsupported model, or have an ide
 
 Inside **`CONFIG`**, two additional tabs help you manage machine profiles and keep SPECTRA current:
 
-### Machine Library (174+ Models)
+### Machine Library (224 Cataloged Models)
 
-![Config modal Machine Library tab showing 174 indexed machines](images_en/12_config_library.webp)
+![Config modal Machine Library tab showing indexed Jura and Nivona machines](images_en/12_config_library.webp)
 
-- Browse or search all supported coffee machines by model name, EF board code, or article number.
+- Browse or search all **224 cataloged coffee machines (182 Jura + 42 Nivona)** plus **Kalerm / Lamanti-KL** and **Jetinno / Lamanti-JN** driver profiles by model name, EF board code, or article number.
 - Click **`Import Patch (.json)`** to load a custom machine profile shared by a coworker, or **`Export JSON`** on any entry to share a profile with your team.
 
 ### One-Click Software Updates
@@ -510,10 +538,10 @@ It shows live serial driver status, active threads, Local AI status, and recent 
 | **On a Jura XJ5 / XJ9, Bean Hopper says `LOCAL (EF518D)` — is the sensor broken?** | **No — that is completely normal!** On EF518 machines (XJ5/XJ9), the optical bean sensor connects only to the front display board (`EF518D`) and is never sent over the main board's service cable. Watch the machine's LCD screen for "Fill Beans". |
 | **Drink counters don't match the machine display or the J.O.E. app.** | The machine likely uses a newer board revision with shifted EEPROM addresses. Follow [Chapter 7 (Fixing Wrong Counters)](#fixing-wrong-counters-offset-calibration), or capture a **Diagnostic Bundle** ([Chapter 6](#3-full-hardware-diagnostic-bundle-complete-eeprom-backup)) and report it via **`ISSUE`**. |
 | **GitHub returns `403 Forbidden` or says my token is invalid.** | The token is missing required scopes or expired. Generate a fresh **Tokens (classic)** key following [Chapter 8](#step-1-create-a-personal-access-token-on-github) and make sure **both `public_repo` and `gist`** are checked. |
-| **SPECTRA says I'm not signed in to GitHub.** | Open **`CONFIG` → `GitHub Connection`**. If it shows `DISCONNECTED`, paste your `ghp_...` token and click **`Connect`**. Starting with Build `20261123.2040`, SPECTRA automatically restores your sign-in at startup. |
+| **SPECTRA says I'm not signed in to GitHub.** | Open **`CONFIG` → `GitHub Connection`**. If it shows `DISCONNECTED`, sign in via **OAuth Device Code** or paste your `ghp_...` token and click **`Connect`**. SPECTRA automatically restores your sign-in at startup. |
 | **My laptop slows down or takes a long time when Local AI is turned on.** | Local AI runs directly on your CPU/RAM (via built-in `llama.cpp`). Run **`Run Speed Benchmark`** in **`CONFIG` → `Local AI & Models`**, keep **Deep Reasoning OFF** on CPU-only laptops, switch to `gemma3:1b` for fastest text triage, and turn AI off (`AI: ON → AI: OFF`) once you finish. |
 | **Text or buttons feel too small / clipped on my laptop screen.** | Click **`📐 AUTO (100%)`** in the top-right bar to cycle screen scaling (`85%`, `100%`, `115%`, `AUTO`) until the workspace fits nicely. |
-| **I want to practice without connecting a real coffee machine.** | Choose **`DEMO / SIMULATION (Jura Impressa XJ5)`** in the port dropdown and click **`⚡ INTERROGATE`**. |
+| **I want to practice without connecting a real coffee machine.** | Choose any of the **11 wired `DEMO / SIMULATION` profiles** (in `USB` mode) or **`ble://demo`** / **`ble://jura:demo`** (in `BLE` mode) and click **`⚡ INTERROGATE`**. |
 
 ---
 

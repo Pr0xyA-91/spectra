@@ -2,6 +2,7 @@
 """SPECTRA Web Server POST handlers for hardware commands, mapper, HMI, and app lifecycle."""
 
 import os
+import re
 import sys
 import time
 import json
@@ -11,6 +12,7 @@ from typing import Dict, Any, Optional
 
 import serial_io
 import stats_collector as sc
+import profiles_db
 import spectra_probe
 import report_archive
 from version import __version__, __build__, __edition__
@@ -67,7 +69,6 @@ class PostHardwareRoutesMixin:
             return True
 
         if url.path == "/api/session/confirm_model":
-            import profiles_db
             from spectra_web.sensors import compute_advisor_health
 
             art = str(data.get("article_number") or "").strip()
@@ -82,23 +83,68 @@ class PostHardwareRoutesMixin:
                 if sess is None:
                     self._send_json({"success": False, "error": "No active interrogation session"})
                     return True
+                from spectra_engine import SpectraSession
+                is_spectra_sess = isinstance(sess, SpectraSession) or (
+                    getattr(sess, "telemetry", None) is not None and not isinstance(getattr(sess, "telemetry", None), dict)
+                )
                 target_ef = ef or getattr(sess, "raw_model_str", "") or getattr(sess, "ef_code", "")
                 new_profile = profiles_db.find_profile(target_ef, article_number=art or None)
                 sess.profile = new_profile
-                resolved_fam = model_fam or str(new_profile.get("model_family") or sess.model_family or "")
-                if resolved_fam:
-                    sess.model_family = resolved_fam
-                if art:
-                    sess.telemetry["article_number"] = art
-                    sess.telemetry["appliance_type"] = str(new_profile.get("appliance_type") or f"{art} {sess.model_family}").strip()
-                elif resolved_fam:
-                    sess.telemetry["appliance_type"] = resolved_fam
-                sess.detection_source = "user_confirmed"
-                sess.detection_confidence = "high"
-                if getattr(sess, "last_eeprom", None):
-                    sess.apply_local_offset_override(sess.last_eeprom, article_num=art or sess.telemetry.get("article_number"))
-                updated_stats = sess.get_structured_summary()
-                score, cards = compute_advisor_health(updated_stats, {})
+                resolved_fam = model_fam or str(new_profile.get("model_family") or getattr(sess, "model_family", "") or "")
+
+                if is_spectra_sess:
+                    ident_obj = getattr(sess, "identification", None)
+                    if ident_obj is not None:
+                        if resolved_fam:
+                            ident_obj.model = resolved_fam
+                        if art:
+                            ident_obj.article_number = art
+                        if ef:
+                            ident_obj.firmware_version = ef
+                    telem_obj = getattr(sess, "telemetry", None)
+                    if telem_obj is not None and not isinstance(telem_obj, dict):
+                        if resolved_fam:
+                            telem_obj.model = resolved_fam
+                        if getattr(telem_obj, "identification", None) is not None:
+                            if resolved_fam:
+                                telem_obj.identification.model = resolved_fam
+                            if art:
+                                telem_obj.identification.article_number = art
+                            if ef:
+                                telem_obj.identification.firmware_version = ef
+                        if isinstance(getattr(telem_obj, "operational_metrics", None), dict):
+                            if art:
+                                telem_obj.operational_metrics["article_number"] = art
+                    sess.detection_source = "user_confirmed"
+                    sess.detection_confidence = "high"
+                    updated_stats = sess.get_structured_summary()
+                    if not isinstance(updated_stats, dict) or not updated_stats:
+                        updated_stats = copy.deepcopy(_wstate._last_stats_cache) if isinstance(_wstate._last_stats_cache, dict) else {}
+                        if resolved_fam:
+                            updated_stats["machine_model"] = resolved_fam
+                            updated_stats["appliance_type"] = resolved_fam
+                    if art and isinstance(updated_stats, dict):
+                        updated_stats["article_number"] = art
+                    if ef and isinstance(updated_stats, dict):
+                        updated_stats["ef_code"] = ef
+                    if isinstance(updated_stats, dict):
+                        updated_stats["detection_source"] = "user_confirmed"
+                        updated_stats["detection_confidence"] = "high"
+                else:
+                    if resolved_fam:
+                        sess.model_family = resolved_fam
+                    if art:
+                        sess.telemetry["article_number"] = art
+                        sess.telemetry["appliance_type"] = str(new_profile.get("appliance_type") or f"{art} {sess.model_family}").strip()
+                    elif resolved_fam:
+                        sess.telemetry["appliance_type"] = resolved_fam
+                    sess.detection_source = "user_confirmed"
+                    sess.detection_confidence = "high"
+                    if getattr(sess, "last_eeprom", None) and hasattr(sess, "apply_local_offset_override"):
+                        sess.apply_local_offset_override(sess.last_eeprom, article_num=art or sess.telemetry.get("article_number"))
+                    updated_stats = sess.get_structured_summary()
+
+                score, cards = compute_advisor_health(updated_stats, updated_stats.get("live_sensors") or {})
                 updated_stats["health_score"] = score
                 updated_stats["advisor_cards"] = cards
                 _wstate._last_stats_cache = updated_stats
@@ -165,39 +211,139 @@ class PostHardwareRoutesMixin:
                 })
                 return True
 
-            try:
-                cmd = serial_io.validate_readonly_command(raw_cmd)
-            except PermissionError as pe:
-                self._send_json({
-                    "error": f"Refusing command '{raw_cmd.strip()}': {pe}",
-                    "success": False,
-                })
-                return True
-            cmd_upper = cmd.upper()
+            cmd_stripped = raw_cmd.strip()
+            cmd_upper = cmd_stripped.upper()
+            is_efsp_cmd = (
+                cmd_upper.startswith("EFSP:")
+                or cmd_upper in ("SVE", "SF", "SEL", "SEQ")
+                or bool(re.match(r"^(?:SER|SMA|SMI)(?:\s+|:|\(|$)", cmd_upper))
+            )
 
             norm_port = _canonical_port(port)
             with _session_lock:
                 try:
-                    def _dispatch_cmd(c_obj):
-                        if cmd.startswith("@"):
-                            enc_key = 0x42 if cmd_upper.startswith("@TF") else 0x20
-                            return c_obj.query_encrypted(cmd + "\r\n", key=enc_key, timeout=1.2)
-                        return c_obj.query_ascii(cmd, timeout=1.2)
+                    sess_obj = (
+                        _wstate._active_session
+                        if (_wstate._active_session is not None and _canonical_port(_wstate._current_port) == norm_port)
+                        else None
+                    )
+                    active_conn = (
+                        sess_obj.conn
+                        if (sess_obj is not None and sess_obj.conn is not None and sess_obj.conn.is_open)
+                        else None
+                    )
+                    owns_conn = False
+                    conn_obj = active_conn
+                    if conn_obj is None:
+                        conn_obj = serial_io.JuraSerialConnection(norm_port)
+                        owns_conn = True
 
-                    if _wstate._active_session is not None and _canonical_port(_wstate._current_port) == norm_port and _wstate._active_session.conn and _wstate._active_session.conn.is_open:
-                        resp = _dispatch_cmd(_wstate._active_session.conn)
-                    else:
-                        conn = serial_io.JuraSerialConnection(norm_port)
-                        try:
-                            resp = _dispatch_cmd(conn)
-                        finally:
-                            conn.close()
-                    self._send_json({
+                    efsp_payload = None
+                    try:
+                        is_nivona = (
+                            str(getattr(conn_obj, "_detected_vendor", "") or "").strip().lower() == "nivona"
+                            or str(getattr(conn_obj, "demo_vendor", "") or "").strip().lower() == "nivona"
+                            or str(getattr(sess_obj, "detected_vendor", "") or "").strip().lower() == "nivona"
+                        )
+
+                        if is_nivona and not is_efsp_cmd:
+                            self._send_json(
+                                {
+                                    "error": (
+                                        f"Refusing Jura ASCII/wire command '{cmd_stripped}' on active Nivona session. "
+                                        "Nivona EFSP uses read-only commands: SVE, SF, SEL, SEQ, SER <blk>, SMA <ch>, SMI <ch>."
+                                    ),
+                                    "success": False,
+                                },
+                                status=400,
+                            )
+                            return True
+
+                        if is_efsp_cmd:
+                            if "&" in cmd_stripped or ";" in cmd_stripped:
+                                self._send_json(
+                                    {
+                                        "error": f"Refusing command '{cmd_stripped}': multi-command delimiter is forbidden.",
+                                        "success": False,
+                                    },
+                                    status=400,
+                                )
+                                return True
+                            from drivers.nivona.driver import NivonaDriver
+                            try:
+                                efsp_res = NivonaDriver().efsp_query_readonly(conn_obj, cmd_stripped)
+                            except (PermissionError, ValueError) as efsp_err:
+                                self._send_json(
+                                    {
+                                        "error": f"Refusing EFSP command '{cmd_stripped}': {efsp_err}",
+                                        "success": False,
+                                    },
+                                    status=400,
+                                )
+                                return True
+                            cmd = cmd_stripped
+                            if isinstance(efsp_res, dict):
+                                efsp_payload = efsp_res
+                                if not efsp_res.get("ok"):
+                                    resp = "[NO_REPLY]"
+                                elif "program_version" in efsp_res:
+                                    resp = f"efsp:SVE {efsp_res.get('program_version') or ''}".strip()
+                                elif "model_id" in efsp_res:
+                                    resp = f"efsp:SF {efsp_res.get('model_id') or ''}".strip()
+                                elif "serial_number" in efsp_res:
+                                    resp = f"efsp:SEL {efsp_res.get('serial_number') or ''}".strip()
+                                elif "pcb_serial" in efsp_res:
+                                    resp = f"efsp:SEQ {efsp_res.get('pcb_serial') or ''}".strip()
+                                elif "block_hex" in efsp_res:
+                                    blk_hex = str(efsp_res.get("block_hex") or "")
+                                    preview = blk_hex[:32] + ("..." if len(blk_hex) > 32 else "")
+                                    resp = f"efsp:SER({efsp_res.get('block')}) [{efsp_res.get('byte_count', 0)}B] {preview}"
+                                elif "decoded_value" in efsp_res:
+                                    resp = (
+                                        f"efsp:SMA({efsp_res.get('channel')}) "
+                                        f"{efsp_res.get('decoded_value')} {efsp_res.get('unit', '')} "
+                                        f"({efsp_res.get('label', '')})"
+                                    ).strip()
+                                elif "state" in efsp_res:
+                                    resp = (
+                                        f"efsp:SMI({efsp_res.get('channel')}) "
+                                        f"{efsp_res.get('state')} ({efsp_res.get('label', '')})"
+                                    ).strip()
+                                else:
+                                    resp = json.dumps(efsp_res, ensure_ascii=False)
+                            else:
+                                resp = str(efsp_res) if efsp_res else "[NO_REPLY]"
+                        else:
+                            try:
+                                cmd = serial_io.validate_readonly_command(raw_cmd)
+                            except PermissionError as pe:
+                                self._send_json({
+                                    "error": f"Refusing command '{cmd_stripped}': {pe}",
+                                    "success": False,
+                                })
+                                return True
+                            jura_cmd_upper = cmd.upper()
+                            if cmd.startswith("@"):
+                                enc_key = 0x42 if jura_cmd_upper.startswith("@TF") else 0x20
+                                resp = conn_obj.query_encrypted(cmd + "\r\n", key=enc_key, timeout=1.2)
+                            else:
+                                resp = conn_obj.query_ascii(cmd, timeout=1.2)
+                    finally:
+                        if owns_conn and conn_obj is not None:
+                            try:
+                                conn_obj.close()
+                            except Exception:
+                                pass
+
+                    out_payload: Dict[str, Any] = {
                         "success": True,
                         "cmd": cmd,
                         "response": resp or "[NO_REPLY]",
                         "timestamp": time.strftime("%H:%M:%S")
-                    })
+                    }
+                    if efsp_payload is not None:
+                        out_payload["efsp"] = efsp_payload
+                    self._send_json(out_payload)
                 except Exception as e:
                     self._send_json({"error": str(e), "success": False})
             return True
@@ -280,12 +426,20 @@ class PostHardwareRoutesMixin:
 
                 try:
                     c_ident = bundle.get("identity") or {}
+                    c_vendor = (
+                        c_ident.get("manufacturer")
+                        or c_ident.get("vendor")
+                        or bundle.get("vendor")
+                        or bundle.get("manufacturer")
+                        or (getattr(_wstate._active_session, "detected_vendor", None) if _wstate._active_session else None)
+                        or "Jura"
+                    )
                     report_archive.archive_report_async(
                         report_type="capture",
                         content=json.dumps(bundle, indent=2, ensure_ascii=False),
                         ext="json",
                         ticket_prefix=sanitize_filename_prefix(prefix),
-                        manufacturer=str(c_ident.get("manufacturer") or "Jura"),
+                        manufacturer=str(c_vendor),
                         model_name=str(c_ident.get("model_name") or ""),
                         ef_code=str(c_ident.get("ef_code") or ""),
                         article_number=str(c_ident.get("article_number") or ""),
@@ -709,7 +863,6 @@ class PostHardwareRoutesMixin:
         elif url.path == "/api/mapper/probe/contribute":
             try:
                 import datetime
-                import spectra_probe
                 import version as _ver
 
                 port = str(data.get("port", "") or "").strip()
@@ -720,22 +873,36 @@ class PostHardwareRoutesMixin:
                 manufacturer = "Jura"
 
                 with _session_lock:
-                    mapper = _wstate._active_mapper
+                    mapper = _wstate._mapper_engine
                     if mapper is None and port:
                         mapper, _ = _get_or_create_mapper(port)
                     if mapper is not None:
                         ef_code = ef_code or str(getattr(mapper, "ef_code", "") or "").strip()
                         model_name = model_name or str(
                             (mapper.model_spec or {}).get("model_family")
+                            or getattr(mapper, "model_family", "")
                             or getattr(mapper, "model_name", "")
                             or ""
                         ).strip()
                         article_number = article_number or str(
-                            (mapper.model_spec or {}).get("article_number") or ""
+                            getattr(mapper, "article_number", "")
+                            or (mapper.model_spec or {}).get("article_number")
+                            or ""
                         ).strip()
                     if _wstate._active_session is not None:
-                        sess_tel = getattr(_wstate._active_session, "telemetry", None) or {}
-                        sess_prof = getattr(_wstate._active_session, "profile", None) or {}
+                        _sess_tel_obj = getattr(_wstate._active_session, "telemetry", None)
+                        sess_tel = _sess_tel_obj if isinstance(_sess_tel_obj, dict) else {}
+                        sess_prof = getattr(_wstate._active_session, "profile", None)
+                        if not isinstance(sess_prof, dict):
+                            sess_prof = {}
+                        _sess_ident = getattr(_wstate._active_session, "identification", None) or (
+                            getattr(_sess_tel_obj, "identification", None)
+                            if _sess_tel_obj is not None and not isinstance(_sess_tel_obj, dict)
+                            else None
+                        )
+                        _ident_art = str(getattr(_sess_ident, "article_number", "") or "").strip() if _sess_ident else ""
+                        if _ident_art.upper() in ("N/A", "UNKNOWN", "NONE"):
+                            _ident_art = ""
                         ef_code = ef_code or str(
                             getattr(_wstate._active_session, "ef_code", "")
                             or sess_prof.get("ef_code", "")
@@ -743,16 +910,25 @@ class PostHardwareRoutesMixin:
                         ).strip()
                         article_number = article_number or str(
                             sess_tel.get("article_number")
+                            or _ident_art
                             or sess_prof.get("article_number")
                             or ""
                         ).strip()
                         model_name = model_name or str(
-                            sess_prof.get("model")
+                            getattr(_wstate._active_session, "model_family", "")
+                            or sess_prof.get("model_family")
+                            or sess_prof.get("model")
                             or sess_prof.get("name")
                             or ""
                         ).strip()
                         if getattr(_wstate._active_session, "detected_vendor", None):
                             manufacturer = str(_wstate._active_session.detected_vendor).title()
+                        elif _sess_tel_obj is not None and not isinstance(_sess_tel_obj, dict) and getattr(_sess_tel_obj, "vendor", None):
+                            manufacturer = str(_sess_tel_obj.vendor).title()
+                    if manufacturer == "Jura" and mapper is not None:
+                        _m_vendor = getattr(getattr(mapper, "conn", None), "_detected_vendor", None)
+                        if _m_vendor:
+                            manufacturer = str(_m_vendor).title()
 
                     if not sensor_map:
                         sensor_map = profiles_db.get_effective_sensor_map(
@@ -785,7 +961,11 @@ class PostHardwareRoutesMixin:
                         "article_number": clean_art or "unknown",
                         "model_name": model_name or ef_code or "Unknown",
                     },
-                    "gateways": {"TY:": f"ty:{ef_code}" if ef_code else ""},
+                    "gateways": (
+                        {"TY:": f"ty:{ef_code}" if ef_code else ""}
+                        if manufacturer.strip().lower() == "jura"
+                        else {}
+                    ),
                     "sensor_map": sensor_map,
                     "eeprom_words": {},
                 }
@@ -999,7 +1179,6 @@ class PostHardwareRoutesMixin:
                 threading.Timer(0.05, _immediate_exit).start()
                 return True
 
-            close_req_time = time.time()
             self._send_json({"success": True, "status": "TERMINATING"})
             def _deferred_exit_if_not_reloaded():
                 # Allow 3.0s grace: if heartbeat received or page active, do not terminate!

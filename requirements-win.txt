@@ -1,6 +1,7 @@
 # SPECTRA Windows Dependencies
-# Core serial interface for physical COM adapters
+# Core serial & Bluetooth LE interfaces
 pyserial>=3.5
+bleak>=0.22.0
 
 # Standalone Windows executable compiler (used by build_windows_exe.bat)
 pyinstaller>=6.0

@@ -180,6 +180,136 @@ def dump_full_eeprom(conn: serial_io.JuraSerialConnection) -> Dict[int, int]:
     return eeprom
 
 
+def dump_nivona_efsp(
+    conn: serial_io.JuraSerialConnection,
+    nivona_drv: Any,
+    ident: Any,
+    model_name_override: Optional[str] = None,
+) -> Tuple[Dict[str, Any], Dict[int, int], str, str]:
+    """Interrogate Nivona EFSP gateways (SVE/SF/SEL/SEQ) and dump all 16x256B SER EEPROM blocks."""
+    from drivers.nivona.driver import build_efsp_telegram, parse_efsp_ef573_eeprom_block1
+
+    print("[*] Detected Nivona EFSP appliance — querying EFSP binary gateways (SVE/SF/SEL/SEQ)...")
+    if ident is None:
+        ident = nivona_drv._efsp_probe(conn)
+
+    raw_ident = str(getattr(ident, "raw_ident", "") or "").strip() if ident else ""
+    sve_str = raw_ident.split(" (", 1)[0].strip() if raw_ident else ""
+    sf_str = raw_ident.split(" (", 1)[1].rstrip(")").strip() if " (" in raw_ident else ""
+    sel_str = str(getattr(ident, "serial_number", "") or "").strip() if ident else ""
+    seq_str = ""
+    if hasattr(conn, "write") and hasattr(conn, "read"):
+        try:
+            seq_raw = nivona_drv._efsp_xfer(
+                conn,
+                build_efsp_telegram(ord("E"), ord("Q")),
+                expected_len=20,
+                timeout=0.6,
+            )
+            if seq_raw and len(seq_raw) >= 18 and seq_raw[1] == ord("E") and seq_raw[2] == ord("Q"):
+                seq_str = seq_raw[3:18].decode("ascii", errors="replace").strip("\x00 ")
+        except Exception:
+            pass
+
+    gateways = {
+        "SVE": sve_str or "N/A",
+        "SF": sf_str or "N/A",
+        "SEL": sel_str or "N/A",
+        "SEQ": seq_str or "N/A",
+    }
+    for k, v in gateways.items():
+        print(f"    - {k:<5}: '{v}'")
+
+    print("\n[*] Dumping 16x256B EFSP EEPROM blocks (SER 0..15, 4096 bytes / 2048 words)...")
+    eeprom_blocks: Dict[int, bytes] = {}
+    eeprom_blocks_hex: Dict[str, str] = {}
+    eeprom: Dict[int, int] = {}
+    total_blocks = 16
+
+    for blk in range(total_blocks):
+        pct = int(((blk + 1) / total_blocks) * 100)
+        bar_len = 30
+        filled = int(bar_len * (blk + 1) // total_blocks)
+        bar = "=" * filled + "-" * (bar_len - filled)
+        sys.stdout.write(f"\r    [{bar}] {pct:>3}% Reading EFSP Block {blk}/15...")
+        sys.stdout.flush()
+
+        raw_blk = nivona_drv._efsp_read_eeprom_block(conn, blk)
+        if raw_blk and len(raw_blk) >= 256:
+            blk_bytes = bytes(raw_blk[:256])
+            eeprom_blocks[blk] = blk_bytes
+            eeprom_blocks_hex[f"{blk:02X}"] = blk_bytes.hex()
+            for offset in range(0, 256, 2):
+                word_addr = (blk * 256 + offset) // 2
+                eeprom[word_addr] = blk_bytes[offset] | (blk_bytes[offset + 1] << 8)
+        else:
+            eeprom_blocks_hex[f"{blk:02X}"] = "00" * 256
+            base_word = blk * 128
+            for idx in range(128):
+                eeprom[base_word + idx] = 0
+
+    sys.stdout.write(f"\r    [{'=' * 30}] 100% Complete! Read {len(eeprom)} words across 16 blocks.\n")
+    sys.stdout.flush()
+
+    fw_ver = str(getattr(ident, "firmware_version", "") or sve_str).strip() if ident else sve_str
+    m_ef = re.search(r"(EF[A-Z0-9_]+)", fw_ver.upper())
+    if m_ef:
+        ef_code = m_ef.group(1)
+    elif len(sve_str) >= 4 and sve_str[:4].isdigit():
+        ef_code = f"EF{sve_str[:4].lstrip('0') or sve_str[:4]}"
+    else:
+        ef_code = "EF573"
+
+    model_family = model_name_override or (getattr(ident, "model", "") if ident else "") or f"Nivona CafeRomatica ({ef_code})"
+    article_num = sve_str[:4] if len(sve_str) >= 4 and sve_str[:4].isdigit() else ef_code
+
+    custom_registers: Dict[str, Any] = {}
+    ef573_decoded: Dict[str, Any] = {}
+    if 1 in eeprom_blocks:
+        ef573_decoded = parse_efsp_ef573_eeprom_block1(eeprom_blocks[1])
+    for addr, val in sorted(eeprom.items()):
+        if val != 0:
+            custom_registers[f"{addr:04X}"] = {
+                "name": f"Unmapped_0x{addr:04X}",
+                "description": f"EFSP EEPROM word (Value: 0x{val:04X} / {val})",
+                "current_hex": f"0x{val:04X}",
+                "current_dec": val,
+            }
+
+    spec: Dict[str, Any] = {
+        "manufacturer": "Nivona",
+        "protocol": "efsp_binary",
+        "model_family": model_family,
+        "ef_code": ef_code,
+        "display_ef": "",
+        "series": "Nivona CafeRomatica",
+        "firmware": fw_ver,
+        "serial_number": sel_str or "N/A",
+        "pcb_serial": seq_str or "N/A",
+        "article_numbers": [article_num],
+        "address_width": 4,
+        "max_words": 2048,
+        "hardware": {
+            "thermoblocks": 1,
+            "has_steam_heater": False,
+            "has_optical_hopper": False,
+            "has_sub_bus": False,
+            "has_external_plumbing": False,
+            "has_milk_system": True,
+            "flowmeter_pulses_per_ml": 2.366,
+        },
+        "custom_registers": custom_registers,
+        "recipe_buttons": [],
+        "gateways": gateways,
+        "eeprom_blocks_hex": eeprom_blocks_hex,
+    }
+    if ef573_decoded:
+        spec["ef573_decoded"] = ef573_decoded
+
+    clean_name = re.sub(r"[^A-Za-z0-9_]+", "_", model_family).strip("_")
+    return spec, eeprom, ef_code, clean_name
+
+
 def analyze_hardware(gateways: Dict[str, str], eeprom: Dict[int, int], model_name_override: Optional[str] = None) -> Tuple[Dict[str, Any], str, str]:
     """Extract hardware features, deduce capabilities, and match with profiles_db."""
     print("\n[*] Analyzing hardware capabilities and memory map...")
@@ -352,79 +482,119 @@ def write_specification_files(spec: Dict[str, Any], eeprom: Dict[int, int], out_
     # 2. Write Formatted Markdown Report
     hw = spec["hardware"]
     gw = spec["gateways"]
-    bu = hw.get("bu_calibration", {})
+    is_nivona = str(spec.get("manufacturer", "")).strip().lower() == "nivona"
 
     lines = []
-    lines.append(f"# Jura Model Specification: {spec['model_family']}")
-    lines.append("")
-    lines.append(f"> Auto-generated by SPECTRA Machine Specification Dumper on {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    lines.append("")
-    lines.append("## 1. System & Architecture Overview")
-    lines.append("")
-    lines.append("| Specification Attribute | Hardware Value / Configuration | Notes |")
-    lines.append("| :--- | :--- | :--- |")
-    lines.append(f"| **Commercial Model Family** | `{spec['model_family']}` | Commercial branding |")
-    lines.append(f"| **Main Board Logic Code** | `{spec['ef_code']}` (`{gw.get('TY:', 'N/A')}`) | Logic board microcontroller |")
-    lines.append(f"| **Main Board Bootloader** | `{gw.get('TL:', 'N/A')}` | Factory bootloader |")
-    lines.append(f"| **Display Unit / Sub-Bus** | `{spec['display_ef'] or 'Direct / None'}` (`{gw.get('TY$:', 'N/A')}`) | Front panel MCU |")
-    lines.append(f"| **Display Bootloader** | `{gw.get('TL$:', 'N/A')}` | Sub-bus bootloader |")
-    lines.append(f"| **Display Checksum** | `{gw.get('CS$:', 'N/A')}` | Microcontroller checksum |")
-    lines.append(f"| **Hardware Mask (IC:)** | `{gw.get('IC:', 'N/A')}` | Motherboard architecture code |")
-    lines.append(f"| **Jura Article Numbers** | `{', '.join(spec['article_numbers']) or 'N/A'}` | Factory production SKU(s) |")
-    lines.append(f"| **Thermoblock Heating** | `{hw['thermoblocks']} Thermoblock(s)` (Steam: `{'Yes' if hw['has_steam_heater'] else 'No'}`) | Thermal system |")
-    lines.append(f"| **Optical Hopper Sensor** | `{'Installed (AS: Supported)' if hw['has_optical_hopper'] else 'Not Installed / Standard'}` | Infrared bean level monitor |")
-    lines.append(f"| **External Plumbing** | `{'Supported (Filter_Ext Counters Active)' if hw['has_external_plumbing'] else 'Standard Tank'}` | Commercial plumbing support |")
-    lines.append("")
+    if is_nivona:
+        lines.append(f"# Nivona Model Specification: {spec['model_family']}")
+        lines.append("")
+        lines.append(f"> Auto-generated by SPECTRA Machine Specification Dumper on {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        lines.append("")
+        lines.append("## 1. System & Architecture Overview")
+        lines.append("")
+        lines.append("| Specification Attribute | Hardware Value / Configuration | Notes |")
+        lines.append("| :--- | :--- | :--- |")
+        lines.append("| **Manufacturer** | `Nivona` | Eugster/Frismag CafeRomatica |")
+        lines.append(f"| **Protocol** | `{spec.get('protocol', 'efsp_binary')}` | EFSP Binary RJ12 (9600 8N1) |")
+        lines.append(f"| **Commercial Model Family** | `{spec['model_family']}` | Commercial branding |")
+        lines.append(f"| **Main Board Logic Code** | `{spec['ef_code']}` (`SVE`: `{gw.get('SVE', 'N/A')}`) | Logic board microcontroller |")
+        lines.append(f"| **Model Identification (`SF`)** | `{gw.get('SF', 'N/A')}` | EFSP ReadIdentification |")
+        lines.append(f"| **EF Serial (`SEL`)** | `{gw.get('SEL', 'N/A')}` | 20-char factory serial |")
+        lines.append(f"| **PCB Serial (`SEQ`)** | `{gw.get('SEQ', 'N/A')}` | 15-char PCB serial |")
+        lines.append(f"| **Memory Geometry** | `16 x 256B Blocks ({len(eeprom)} words)` | `SER 0..15` little-endian words |")
+        lines.append("")
 
-    lines.append("## 2. Brew Unit Calibration & Travel Parameters")
-    lines.append("")
-    lines.append("| Position / Threshold | Register | Target Encoder Ticks | Function |")
-    lines.append("| :--- | :---: | :---: | :--- |")
-    lines.append(f"| **Upper Mechanical Limit** | `RE:0040` | `{bu.get('upper_limit_ticks', 'N/A')}` | Top mechanical end-stop |")
-    lines.append(f"| **Mill / Intake Target** | `RE:0041` | `{bu.get('mill_target_ticks', 'N/A')}` | Position for ground coffee drop |")
-    lines.append(f"| **Prebrew Travel 1** | `RE:0042` | `{bu.get('prebrew_1_ticks', 'N/A')}` | Pre-infusion chamber compression |")
-    lines.append(f"| **Full Compression** | `RE:0043` | `{bu.get('compression_ticks', 'N/A')}` | Extraction maximum resistance |")
-    lines.append(f"| **Prebrew Travel 2** | `RE:0044` | `{bu.get('prebrew_2_ticks', 'N/A')}` | Second pre-infusion position |")
-    lines.append("")
+        if spec.get("ef573_decoded"):
+            dec = spec["ef573_decoded"]
+            lines.append("## 2. Decoded EFSP Block 1 Summary")
+            lines.append("")
+            lines.append(f"- **Water Hardness**: `{dec.get('water_hardness', 'N/A')}`")
+            lines.append(f"- **Intakes (1-cup / 2-cup / Total)**: `{dec.get('intakes_1_cup', 0)}` / `{dec.get('intakes_2_cups', 0)}` / `{dec.get('intakes_total', 0)}`")
+            lines.append(f"- **Fault Counters**: `{json.dumps(dec.get('faults', {}))}`")
+            lines.append("")
 
-    lines.append("## 3. Product Recipes & Direct Selection Matrix")
-    lines.append("")
-    if spec["recipe_buttons"]:
-        lines.append("| Front Panel Button | Product Name | Volume Register | Settings Register |")
-        lines.append("| :---: | :--- | :---: | :---: |")
-        for btn in spec["recipe_buttons"]:
-            lines.append(f"| Button {btn['button']} | **{btn['product']}** | `RE:{btn['volume_reg']}` ({btn['volume_byte']}) | `RE:{btn['settings_reg']}` ({btn['settings_byte']}) |")
+        lines.append("## 3. Non-Zero EEPROM Diagnostic Memory Dump")
+        lines.append("")
+        lines.append("| Word Address | Raw Hex | Decimal |")
+        lines.append("| :---: | :---: | :---: |")
+        for addr, val in sorted(eeprom.items()):
+            if val == 0:
+                continue
+            lines.append(f"| `0x{addr:04X}` | `0x{val:04X}` | `{val}` |")
+        lines.append("")
     else:
-        lines.append("*Rotary selection or multi-page display menu matrix.*")
-    lines.append("")
+        bu = hw.get("bu_calibration", {})
 
-    lines.append("## 4. Model-Specific & Unmapped EEPROM Registers")
-    lines.append("")
-    lines.append("| Register | Current Hex | Current Dec | Description / Functional Assignment |")
-    lines.append("| :---: | :---: | :---: | :--- |")
-    for reg_hex, rdata in sorted(spec["custom_registers"].items()):
-        lines.append(f"| `RE:{reg_hex}` | `{rdata.get('current_hex', '0x0000')}` | `{rdata.get('current_dec', 0)}` | {rdata.get('description', rdata.get('name', ''))} |")
-    lines.append("")
+        lines.append(f"# Jura Model Specification: {spec['model_family']}")
+        lines.append("")
+        lines.append(f"> Auto-generated by SPECTRA Machine Specification Dumper on {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        lines.append("")
+        lines.append("## 1. System & Architecture Overview")
+        lines.append("")
+        lines.append("| Specification Attribute | Hardware Value / Configuration | Notes |")
+        lines.append("| :--- | :--- | :--- |")
+        lines.append(f"| **Commercial Model Family** | `{spec['model_family']}` | Commercial branding |")
+        lines.append(f"| **Main Board Logic Code** | `{spec['ef_code']}` (`{gw.get('TY:', 'N/A')}`) | Logic board microcontroller |")
+        lines.append(f"| **Main Board Bootloader** | `{gw.get('TL:', 'N/A')}` | Factory bootloader |")
+        lines.append(f"| **Display Unit / Sub-Bus** | `{spec['display_ef'] or 'Direct / None'}` (`{gw.get('TY$:', 'N/A')}`) | Front panel MCU |")
+        lines.append(f"| **Display Bootloader** | `{gw.get('TL$:', 'N/A')}` | Sub-bus bootloader |")
+        lines.append(f"| **Display Checksum** | `{gw.get('CS$:', 'N/A')}` | Microcontroller checksum |")
+        lines.append(f"| **Hardware Mask (IC:)** | `{gw.get('IC:', 'N/A')}` | Motherboard architecture code |")
+        lines.append(f"| **Jura Article Numbers** | `{', '.join(spec['article_numbers']) or 'N/A'}` | Factory production SKU(s) |")
+        lines.append(f"| **Thermoblock Heating** | `{hw['thermoblocks']} Thermoblock(s)` (Steam: `{'Yes' if hw['has_steam_heater'] else 'No'}`) | Thermal system |")
+        lines.append(f"| **Optical Hopper Sensor** | `{'Installed (AS: Supported)' if hw['has_optical_hopper'] else 'Not Installed / Standard'}` | Infrared bean level monitor |")
+        lines.append(f"| **External Plumbing** | `{'Supported (Filter_Ext Counters Active)' if hw['has_external_plumbing'] else 'Standard Tank'}` | Commercial plumbing support |")
+        lines.append("")
 
-    lines.append("## 5. Non-Zero EEPROM Diagnostic Memory Dump")
-    lines.append("")
-    lines.append("| Address | Raw Hex | Decimal | Classification | Description |")
-    lines.append("| :---: | :---: | :---: | :--- | :--- |")
-    for addr, val in sorted(eeprom.items()):
-        if val == 0:
-            continue
-        hex_addr = f"{addr:04X}"
-        if addr in UNIVERSAL_REGISTER_MAP:
-            cls = "**Universal**"
-            name, desc = UNIVERSAL_REGISTER_MAP[addr]
-        elif addr in MODEL_SPECIFIC_REGISTER_MAP:
-            cls = "*Model-Specific*"
-            name, desc = MODEL_SPECIFIC_REGISTER_MAP[addr]
+        lines.append("## 2. Brew Unit Calibration & Travel Parameters")
+        lines.append("")
+        lines.append("| Position / Threshold | Register | Target Encoder Ticks | Function |")
+        lines.append("| :--- | :---: | :---: | :--- |")
+        lines.append(f"| **Upper Mechanical Limit** | `RE:0040` | `{bu.get('upper_limit_ticks', 'N/A')}` | Top mechanical end-stop |")
+        lines.append(f"| **Mill / Intake Target** | `RE:0041` | `{bu.get('mill_target_ticks', 'N/A')}` | Position for ground coffee drop |")
+        lines.append(f"| **Prebrew Travel 1** | `RE:0042` | `{bu.get('prebrew_1_ticks', 'N/A')}` | Pre-infusion chamber compression |")
+        lines.append(f"| **Full Compression** | `RE:0043` | `{bu.get('compression_ticks', 'N/A')}` | Extraction maximum resistance |")
+        lines.append(f"| **Prebrew Travel 2** | `RE:0044` | `{bu.get('prebrew_2_ticks', 'N/A')}` | Second pre-infusion position |")
+        lines.append("")
+
+        lines.append("## 3. Product Recipes & Direct Selection Matrix")
+        lines.append("")
+        if spec["recipe_buttons"]:
+            lines.append("| Front Panel Button | Product Name | Volume Register | Settings Register |")
+            lines.append("| :---: | :--- | :---: | :---: |")
+            for btn in spec["recipe_buttons"]:
+                lines.append(f"| Button {btn['button']} | **{btn['product']}** | `RE:{btn['volume_reg']}` ({btn['volume_byte']}) | `RE:{btn['settings_reg']}` ({btn['settings_byte']}) |")
         else:
-            cls = "Unmapped"
-            desc = "Subsystem or Model Register"
-        lines.append(f"| `0x{hex_addr}` | `0x{val:04X}` | `{val}` | {cls} | {desc} |")
-    lines.append("")
+            lines.append("*Rotary selection or multi-page display menu matrix.*")
+        lines.append("")
+
+        lines.append("## 4. Model-Specific & Unmapped EEPROM Registers")
+        lines.append("")
+        lines.append("| Register | Current Hex | Current Dec | Description / Functional Assignment |")
+        lines.append("| :---: | :---: | :---: | :--- |")
+        for reg_hex, rdata in sorted(spec["custom_registers"].items()):
+            lines.append(f"| `RE:{reg_hex}` | `{rdata.get('current_hex', '0x0000')}` | `{rdata.get('current_dec', 0)}` | {rdata.get('description', rdata.get('name', ''))} |")
+        lines.append("")
+
+        lines.append("## 5. Non-Zero EEPROM Diagnostic Memory Dump")
+        lines.append("")
+        lines.append("| Address | Raw Hex | Decimal | Classification | Description |")
+        lines.append("| :---: | :---: | :---: | :--- | :--- |")
+        for addr, val in sorted(eeprom.items()):
+            if val == 0:
+                continue
+            hex_addr = f"{addr:04X}"
+            if addr in UNIVERSAL_REGISTER_MAP:
+                cls = "**Universal**"
+                name, desc = UNIVERSAL_REGISTER_MAP[addr]
+            elif addr in MODEL_SPECIFIC_REGISTER_MAP:
+                cls = "*Model-Specific*"
+                name, desc = MODEL_SPECIFIC_REGISTER_MAP[addr]
+            else:
+                cls = "Unmapped"
+                desc = "Subsystem or Model Register"
+            lines.append(f"| `0x{hex_addr}` | `0x{val:04X}` | `{val}` | {cls} | {desc} |")
+        lines.append("")
 
     lines.append("---")
     lines.append("### Contribution & Maintenance Note")
@@ -520,14 +690,24 @@ def main():
         sys.exit(1)
 
     try:
-        # 1. Query Gateways
-        gateways = query_gateways(conn)
+        import drivers
+        drv, ident = drivers.detect_driver(conn)
+        vendor = str(getattr(drv, "vendor", "") or "").strip().lower()
 
-        # 2. Dump Full EEPROM
-        eeprom = dump_full_eeprom(conn)
+        if vendor == "nivona":
+            spec, eeprom, ef_code, clean_name = dump_nivona_efsp(
+                conn, drv, ident, model_name_override=args.name
+            )
+            gateways = spec["gateways"]
+        else:
+            # 1. Query Gateways
+            gateways = query_gateways(conn)
 
-        # 3. Analyze Hardware & Map Registers
-        spec, ef_code, clean_name = analyze_hardware(gateways, eeprom, model_name_override=args.name)
+            # 2. Dump Full EEPROM
+            eeprom = dump_full_eeprom(conn)
+
+            # 3. Analyze Hardware & Map Registers
+            spec, ef_code, clean_name = analyze_hardware(gateways, eeprom, model_name_override=args.name)
 
         # 4. Generate Files
         json_path, md_path = write_specification_files(spec, eeprom, args.out_dir, ef_code, clean_name)

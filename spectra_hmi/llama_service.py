@@ -9,7 +9,6 @@ import os
 import platform
 import re
 import shutil
-import stat
 import subprocess
 import tarfile
 import tempfile
@@ -20,6 +19,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
+
+from tls_utils import validate_download_url
 
 
 _ALLOWED_DOWNLOAD_HOSTS = (
@@ -34,16 +35,7 @@ _MAX_ARCHIVE_EXTRACT_BYTES = 512 * 1024 * 1024  # 512 MiB decompression-bomb cap
 
 def _validate_download_url(url: str) -> Tuple[bool, str]:
     """Ensure remote manifest / engine / GGUF URLs use HTTPS and trusted release hosts."""
-    try:
-        parsed = urllib.parse.urlparse((url or "").strip())
-    except Exception:
-        return False, "Invalid download URL."
-    if parsed.scheme.lower() != "https" or not parsed.hostname:
-        return False, f"Blocked non-HTTPS download URL: {url!r}"
-    host = parsed.hostname.lower().rstrip(".")
-    if not any(host == d or host.endswith("." + d) for d in _ALLOWED_DOWNLOAD_HOSTS):
-        return False, f"Blocked untrusted download host: {host}"
-    return True, "OK"
+    return validate_download_url(url, _ALLOWED_DOWNLOAD_HOSTS, allow_subdomains=True)
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):

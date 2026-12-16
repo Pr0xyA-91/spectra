@@ -16,8 +16,10 @@ import re
 import sys
 import glob
 import time
+import random
 import select
-from typing import List, Optional
+import struct
+from typing import Dict, List, Optional
 
 try:
     import termios
@@ -149,13 +151,17 @@ def list_serial_ports() -> List[str]:
 
 
 _COM_PORT_PREFIX_RE = re.compile(r"^((?:\\\\\.\\)?COM\d{1,3})(?=\s|$)", re.IGNORECASE)
+_BLE_PORT_PREFIX_RE = re.compile(r"^(ble://[^\s(]+)", re.IGNORECASE)
 
 
 def normalize_port_name(port_name: str) -> str:
-    """Normalize a serial port label by stripping descriptive suffixes from Windows COM ports."""
+    """Normalize a port label by stripping descriptive suffixes from Windows COM or ble:// ports."""
     if not isinstance(port_name, str):
         return ""
     stripped = port_name.strip()
+    m_ble = _BLE_PORT_PREFIX_RE.match(stripped)
+    if m_ble:
+        return m_ble.group(1)
     m = _COM_PORT_PREFIX_RE.match(stripped)
     if m:
         return m.group(1)
@@ -300,6 +306,199 @@ def _wire_carrier_from_env() -> Optional[int]:
         return None
 
 
+class MockNivonaEFSPMachine:
+    """
+    Offline simulator for the Eugster/Frismag EFSP binary RJ12 protocol
+    (Nivona CafeRomatica NICR 768 / Type EF573).
+    """
+
+    EFSP_START = 0x53  # 'S'
+    EFSP_END = 0x45    # 'E'
+    EFSP_NACK = 0x4E   # 'N'
+
+    def __init__(self) -> None:
+        self._rx_buf: bytearray = bytearray()
+        rand4 = "".join(random.choices("ABCDEFGHJKLMNPQRSTUVWXYZ", k=4))
+        # 20-char simulated EF serial starting with '768' so NIVONA_MODEL_CATALOG resolves 0768
+        self.serial_number: str = f"768{rand4}SIM-RANDOM---"
+        self.program_version: bytes = b"0573D022D12"      # 11B raw ASCII
+        self.ident_payload: bytes = b"768--SIM-RANDOM-"    # 16B payload -> 20B SF frame
+        self.pcb_serial: bytes = b"SIM-PCB-RANDOM-"         # 15B payload -> 20B SEQ frame
+        self.analog_channels: Dict[int, int] = {
+            1: 925,     # 92.5 °C Coffee Thermoblock NTC (0.1 °C/LSB)
+            10: 5000,   # 5000 mV Logic 5V Rail
+            11: 24150,  # 24150 mV Actuator 24V Bus
+            12: 230,    # 230 V Mains AC
+        }
+        self.digital_ok_channels = frozenset({3, 7, 9, 11})
+        self.blocks: Dict[int, bytes] = self._build_initial_blocks()
+
+    @classmethod
+    def _build_frame(cls, cmd: int, subcmd: int = 0, data: bytes = b"", has_checksum: bool = True) -> bytes:
+        body = bytearray([cmd & 0xFF])
+        if subcmd:
+            body.append(subcmd & 0xFF)
+        if data:
+            body.extend(data)
+        if has_checksum:
+            chk = (~sum(body)) & 0xFF
+            return bytes([cls.EFSP_START]) + bytes(body) + bytes([chk, cls.EFSP_END])
+        return bytes([cls.EFSP_START]) + bytes(body) + bytes([cls.EFSP_END])
+
+    @classmethod
+    def _verify_checksum(cls, frame: bytes) -> bool:
+        if len(frame) < 4 or frame[0] != cls.EFSP_START or frame[-1] != cls.EFSP_END:
+            return False
+        return ((~sum(frame[1:-2])) & 0xFF) == frame[-2]
+
+    @staticmethod
+    def _build_initial_blocks() -> Dict[int, bytes]:
+        blocks: Dict[int, bytes] = {blk: bytes(256) for blk in range(16)}
+        block1 = bytearray(256)
+        # Grinding time corrections (%) & water hardness (0x0164..0x0167)
+        block1[0x64] = 100
+        block1[0x65] = 90
+        block1[0x66] = 95
+        block1[0x67] = 2
+        # 11 beverage counters (uint32 LE, 0x016C..0x0194)
+        struct.pack_into("<I", block1, 0x6C, 1420)  # espresso
+        struct.pack_into("<I", block1, 0x70, 615)   # coffee (white coffee)
+        struct.pack_into("<I", block1, 0x74, 210)   # coffee_lungo
+        struct.pack_into("<I", block1, 0x78, 45)    # americano
+        struct.pack_into("<I", block1, 0x7C, 380)   # cappuccino
+        struct.pack_into("<I", block1, 0x80, 195)   # latte_macchiato
+        struct.pack_into("<I", block1, 0x84, 64)    # warm_milk
+        struct.pack_into("<I", block1, 0x88, 92)    # hot_water
+        struct.pack_into("<I", block1, 0x8C, 18)    # my_coffee
+        struct.pack_into("<I", block1, 0x90, 110)   # steam
+        struct.pack_into("<I", block1, 0x94, 12)    # ground_coffee
+        # Intakes totals (0x0198..0x01A0): 3135 + 2*7 + 12 = 3161
+        struct.pack_into("<I", block1, 0x98, 3135)
+        struct.pack_into("<I", block1, 0x9C, 7)
+        struct.pack_into("<I", block1, 0xA0, 3161)
+        # Maintenance counters (uint32 LE, 0x01A4..0x01C0)
+        struct.pack_into("<I", block1, 0xA4, 14)    # times_cleaned
+        struct.pack_into("<I", block1, 0xA8, 8)     # frother_cleanings
+        struct.pack_into("<I", block1, 0xAC, 4280)  # times_flushed
+        struct.pack_into("<I", block1, 0xB0, 412)   # frother_rinses
+        struct.pack_into("<I", block1, 0xB4, 6)     # filter_rinses
+        struct.pack_into("<I", block1, 0xB8, 6)     # filter_replacements
+        struct.pack_into("<I", block1, 0xBC, 9)     # times_decalcified
+        struct.pack_into("<I", block1, 0xC0, 37)    # app_deliveries
+        # Fault counters (uint8, 0x01C4..0x01C8)
+        block1[0xC4] = 0  # no_heat
+        block1[0xC5] = 1  # ntc
+        block1[0xC6] = 2  # brew_unit
+        block1[0xC7] = 0  # motor_valve
+        block1[0xC8] = 0  # system
+        # Active decalc / cleaning / filter counters (0x01CC..0x01E8)
+        struct.pack_into("<I", block1, 0xCC, 18500)
+        struct.pack_into("<I", block1, 0xD0, 0)
+        struct.pack_into("<H", block1, 0xD6, 24)
+        struct.pack_into("<H", block1, 0xDC, 11)
+        struct.pack_into("<I", block1, 0xE4, 1250)
+        blocks[1] = bytes(block1)
+        return blocks
+
+    def reset_rx(self) -> None:
+        self._rx_buf.clear()
+
+    def _dispatch_frame(self, frame: bytes) -> bytes:
+        if frame == b"SVE":
+            return self.program_version
+        cmd = frame[1]
+        if cmd == ord("F") and len(frame) == 4:
+            return self._build_frame(ord("F"), data=self.ident_payload)
+        if cmd == ord("E") and len(frame) >= 5:
+            sub = frame[2]
+            if sub == ord("L") and len(frame) == 5:
+                return self._build_frame(ord("E"), ord("L"), data=self.serial_number.encode("ascii"))
+            if sub == ord("Q") and len(frame) == 5:
+                return self._build_frame(ord("E"), ord("Q"), data=self.pcb_serial)
+            if sub == ord("R") and len(frame) == 6:
+                blk = frame[3]
+                if 0 <= blk < 16:
+                    return self._build_frame(ord("E"), ord("R"), data=bytes([blk]) + self.blocks[blk])
+                return self._build_frame(self.EFSP_NACK)
+        if cmd == ord("M") and len(frame) == 6:
+            sub = frame[2]
+            ch = frame[3]
+            if sub == ord("A"):
+                val = self.analog_channels.get(ch, 0)
+                return self._build_frame(ord("M"), ord("A"), data=bytes([ch, (val >> 8) & 0xFF, val & 0xFF]))
+            if sub == ord("I"):
+                state = 1 if ch in self.digital_ok_channels else 0
+                return self._build_frame(ord("M"), ord("I"), data=bytes([ch, state]))
+        return self._build_frame(self.EFSP_NACK)
+
+    def process_bytes(self, data: bytes) -> bytes:
+        """Feed TX wire bytes and return EFSP response bytes."""
+        if not data:
+            return b""
+        if len(self._rx_buf) > 4096:
+            self._rx_buf = self._rx_buf[-512:]
+        self._rx_buf.extend(data)
+
+        out = bytearray()
+        while self._rx_buf:
+            if self._rx_buf[0] != self.EFSP_START:
+                try:
+                    start_idx = self._rx_buf.index(self.EFSP_START)
+                    del self._rx_buf[:start_idx]
+                except ValueError:
+                    self._rx_buf.clear()
+                    break
+
+            if len(self._rx_buf) < 3:
+                break
+
+            if bytes(self._rx_buf[:3]) == b"SVE":
+                del self._rx_buf[:3]
+                out.extend(self._dispatch_frame(b"SVE"))
+                continue
+
+            cmd = self._rx_buf[1]
+            expected_len: Optional[int] = None
+            if cmd == ord("F"):
+                expected_len = 4
+            elif cmd == ord("E") and self._rx_buf[2] in (ord("L"), ord("Q")):
+                expected_len = 5
+            elif cmd == ord("E") and self._rx_buf[2] == ord("R"):
+                expected_len = 6
+            elif cmd == ord("M") and self._rx_buf[2] in (ord("A"), ord("I")):
+                expected_len = 6
+
+            if expected_len is not None:
+                if len(self._rx_buf) < expected_len:
+                    break
+                cand = bytes(self._rx_buf[:expected_len])
+                if cand[-1] == self.EFSP_END and self._verify_checksum(cand):
+                    del self._rx_buf[:expected_len]
+                    out.extend(self._dispatch_frame(cand))
+                    continue
+                del self._rx_buf[:1]
+                continue
+
+            # Unknown frame: scan for valid checksummed 'S...<chk>E'
+            matched = False
+            for end_idx in range(3, min(len(self._rx_buf), 32)):
+                if self._rx_buf[end_idx] == self.EFSP_END:
+                    cand = bytes(self._rx_buf[:end_idx + 1])
+                    if self._verify_checksum(cand):
+                        del self._rx_buf[:end_idx + 1]
+                        out.extend(self._dispatch_frame(cand))
+                        matched = True
+                        break
+            if matched:
+                continue
+            if len(self._rx_buf) >= 32:
+                del self._rx_buf[:1]
+                continue
+            break
+
+        return bytes(out)
+
+
 class JuraSerialConnection:
     """Universal serial transceiver interface for Jura diagnostics."""
 
@@ -314,6 +513,16 @@ class JuraSerialConnection:
         self._applied_timeout: Optional[float] = timeout
         self.is_demo = "DEMO" in raw_port.upper() or raw_port.lower() in ("mock", "demo")
         self.mock_machine: Optional[MockJuraMachine] = None
+        self._nivona_mock: Optional[MockNivonaEFSPMachine] = None
+        self._nivona_rx_buf: bytearray = bytearray()
+        self._ble_conn: Optional[object] = None
+        self.is_jura_ble: bool = clean_port.lower().startswith("ble://jura:") or (
+            self.is_demo and "BLE" in raw_port.upper() and "JURA" in raw_port.upper()
+        )
+        self.is_ble: bool = self.is_jura_ble or clean_port.lower().startswith("ble://") or (
+            self.is_demo and "BLE" in raw_port.upper() and any(k in raw_port.upper() for k in ("NIVONA", "NICR", "NIVO"))
+        )
+        self._mock_eeprom: Dict[int, int] = {}
         self.fd: Optional[int] = None
         self.py_serial = None
         self.is_open = False
@@ -329,7 +538,9 @@ class JuraSerialConnection:
 
         if self.is_demo:
             p_up = port_name.upper()
-            if any(k in p_up for k in ("NIVONA", "NICR", "NIVO")):
+            if self.is_jura_ble:
+                self.demo_vendor = "jura"
+            elif self.is_ble or any(k in p_up for k in ("NIVONA", "NICR", "NIVO")):
                 self.demo_vendor = "nivona"
             elif any(k in p_up for k in ("LAMANTI-KL", "X680", "KALERM", "E30", "E60", "K95")):
                 self.demo_vendor = "lamanti-kl"
@@ -339,27 +550,82 @@ class JuraSerialConnection:
                 self.demo_vendor = "jura"
             self.vendor = self.demo_vendor
 
-            if "XJ5" in p_up:
-                self.mock_machine = MockJuraMachine(model_ef="EF518M V02.20", model_name="IMPRESSA XJ5")
-            elif "Z6" in p_up:
-                self.mock_machine = MockJuraMachine(model_ef="EF540M V01.22", model_name="Z6")
-            elif "Z10" in p_up:
-                self.mock_machine = MockJuraMachine(model_ef="EF545 V01.20", model_name="Z10")
-            elif "WE8" in p_up:
-                self.mock_machine = MockJuraMachine(model_ef="EF533M V02.09", model_name="WE8")
-            elif "E8" in p_up:
-                self.mock_machine = MockJuraMachine(model_ef="EF1092 V01.05", model_name="E8")
-            elif "D4" in port_name.upper():
-                self.mock_machine = MockJuraMachine(model_ef="EF529M V01.02", model_name="D4")
-            elif "A1" in p_up:
-                self.mock_machine = MockJuraMachine(model_ef="EF509M V01.26", model_name="A1")
-            elif "ENA 7" in p_up or "ENA7" in p_up or "13500" in p_up:
-                self.mock_machine = MockJuraMachine(model_ef="EF634 V01.31", model_name="ENA 7")
+            if self.demo_vendor == "nivona":
+                if self.is_ble:
+                    from drivers.nivona.ble_transport import MockNivonaBleConnection
+                    self._ble_conn = MockNivonaBleConnection(address="DEMO")
+                    self.adapter_type = "Bluetooth Low Energy (BLE Demo)"
+                    self.wire_mode = "nivona_ble"
+                else:
+                    self._nivona_mock = MockNivonaEFSPMachine()
+                    self._nivona_rx_buf = bytearray()
+                self.mock_machine = None
+            elif self.is_jura_ble:
+                from drivers.jura.ble_transport import MockJuraBleConnection
+                self._ble_conn = MockJuraBleConnection(address="DEMO")
+                self.adapter_type = "Jura Smart Connect (BLE Demo)"
+                self.wire_mode = "jura_ble"
+                self.mock_machine = None
             else:
-                self.mock_machine = MockJuraMachine(model_ef="EF536M V02.01", model_name="S8")
-            if self._is_smart_connect:
-                self.wire_mode = "smart_connect"
-            self._init_mock_eeprom()
+                if "XJ5" in p_up:
+                    self.mock_machine = MockJuraMachine(model_ef="EF518M V02.20", model_name="IMPRESSA XJ5")
+                elif "Z6" in p_up:
+                    self.mock_machine = MockJuraMachine(model_ef="EF540M V01.22", model_name="Z6")
+                elif "Z10" in p_up:
+                    self.mock_machine = MockJuraMachine(model_ef="EF545 V01.20", model_name="Z10")
+                elif "WE8" in p_up:
+                    self.mock_machine = MockJuraMachine(model_ef="EF533M V02.09", model_name="WE8")
+                elif "E8" in p_up:
+                    self.mock_machine = MockJuraMachine(model_ef="EF1092 V01.05", model_name="E8")
+                elif "D4" in port_name.upper():
+                    self.mock_machine = MockJuraMachine(model_ef="EF529M V01.02", model_name="D4")
+                elif "A1" in p_up:
+                    self.mock_machine = MockJuraMachine(model_ef="EF509M V01.26", model_name="A1")
+                elif "ENA 7" in p_up or "ENA7" in p_up or "13500" in p_up:
+                    self.mock_machine = MockJuraMachine(model_ef="EF634 V01.31", model_name="ENA 7")
+                else:
+                    self.mock_machine = MockJuraMachine(model_ef="EF536M V02.01", model_name="S8")
+                if self._is_smart_connect:
+                    self.wire_mode = "smart_connect"
+                self._init_mock_eeprom()
+            self.is_open = True
+        elif self.is_jura_ble:
+            from drivers.jura.ble_transport import (
+                MockJuraBleConnection,
+                JuraBleConnection,
+                parse_jura_ble_address,
+            )
+            addr = parse_jura_ble_address(clean_port) or ""
+            self.vendor = "jura"
+            if addr.lower() in ("demo", "mock"):
+                self.is_demo = True
+                self.demo_vendor = "jura"
+                self._ble_conn = MockJuraBleConnection(address=addr.upper())
+                self.adapter_type = "Jura Smart Connect (BLE Demo)"
+            else:
+                self.demo_vendor = "hardware"
+                self._ble_conn = JuraBleConnection(address=addr, timeout=max(timeout, 10.0))
+                self.adapter_type = "Jura Smart Connect (BLE)"
+            self.wire_mode = "jura_ble"
+            self.is_open = True
+        elif self.is_ble:
+            from drivers.nivona.ble_transport import (
+                MockNivonaBleConnection,
+                NivonaBleConnection,
+                parse_ble_address,
+            )
+            addr = parse_ble_address(clean_port) or ""
+            self.vendor = "nivona"
+            if addr.lower() in ("demo", "mock"):
+                self.is_demo = True
+                self.demo_vendor = "nivona"
+                self._ble_conn = MockNivonaBleConnection(address=addr.upper())
+                self.adapter_type = "Bluetooth Low Energy (BLE Demo)"
+            else:
+                self.demo_vendor = "hardware"
+                self._ble_conn = NivonaBleConnection(address=addr, timeout=max(timeout, 10.0))
+                self.adapter_type = "Bluetooth Low Energy (BLE)"
+            self.wire_mode = "nivona_ble"
             self.is_open = True
         else:
             self.demo_vendor = "hardware"
@@ -647,10 +913,10 @@ class JuraSerialConnection:
             except Exception as e:
                 raise IOError(f"Failed to open {self.port_name} via pyserial: {e}")
 
-    def _set_raw_baudrate(self, baudrate: int) -> None:
+    def _set_raw_baudrate(self, baudrate: int) -> bool:
         """Configure the physical host serial port baudrate (termios or pyserial)."""
         if self.is_demo:
-            return
+            return True
         if self.fd is not None and HAS_TERMIOS:
             baud_constants = {
                 9600: termios.B9600,
@@ -659,23 +925,46 @@ class JuraSerialConnection:
                 57600: termios.B57600,
                 115200: termios.B115200,
             }
-            baud = baud_constants.get(baudrate, termios.B9600)
-            attrs = termios.tcgetattr(self.fd)
-            attrs[4] = baud
-            attrs[5] = baud
-            termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
-        elif self.py_serial is not None:
-            self.py_serial.baudrate = baudrate
+            for extra_baud in (230400, 460800):
+                b_const = getattr(termios, f"B{extra_baud}", None)
+                if b_const is not None:
+                    baud_constants[extra_baud] = b_const
+            baud = baud_constants.get(baudrate)
+            if baud is None:
+                return False
+            try:
+                attrs = termios.tcgetattr(self.fd)
+                attrs[4] = baud
+                attrs[5] = baud
+                termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+                return True
+            except Exception:
+                return False
+        if self.py_serial is not None:
+            try:
+                self.py_serial.baudrate = baudrate
+                return True
+            except Exception:
+                return False
+        return False
 
-    def set_baudrate(self, baudrate: int) -> None:
+    def set_baudrate(self, baudrate: int) -> bool:
         """Set effective target UART baudrate (routes through Bus Pirate if active)."""
-        self.baudrate = baudrate
+        target = int(baudrate)
         if self.is_demo:
-            return
+            self.baudrate = target
+            return True
         if getattr(self, "bus_pirate", None) is not None:
-            self.bus_pirate.set_uart_baudrate(baudrate)
-        else:
-            self._set_raw_baudrate(baudrate)
+            try:
+                self.bus_pirate.set_uart_baudrate(target)
+                self.baudrate = target
+                return True
+            except Exception:
+                return False
+        if self._set_raw_baudrate(target):
+            self.baudrate = target
+            return True
+        return False
 
     def _raw_write_direct(self, data: bytes) -> int:
         """Write directly to the underlying physical port, bypassing Bus Pirate wrapping."""
@@ -788,6 +1077,11 @@ class JuraSerialConnection:
             raise IOError("Serial port is not open.")
 
         if self.is_demo:
+            if getattr(self, "demo_vendor", "jura") == "nivona" and self._nivona_mock is not None:
+                reply = self._nivona_mock.process_bytes(data)
+                if reply:
+                    self._nivona_rx_buf.extend(reply)
+                return len(data)
             if getattr(self, "demo_vendor", "jura") == "lamanti-kl":
                 import struct
                 from drivers.lamanti_kl.driver import calculate_modbus_crc
@@ -872,6 +1166,13 @@ class JuraSerialConnection:
         t_out = timeout_sec if timeout_sec is not None else self.timeout
 
         if self.is_demo:
+            if getattr(self, "demo_vendor", "jura") == "nivona":
+                if not self._nivona_rx_buf:
+                    return b""
+                time.sleep(0.005)
+                out = bytes(self._nivona_rx_buf[:max_bytes])
+                del self._nivona_rx_buf[:max_bytes]
+                return out
             # Simulate real UART transmission latency (~15 ms)
             time.sleep(0.015)
             buf = getattr(self, "_demo_reply_buffer", b"")
@@ -918,6 +1219,10 @@ class JuraSerialConnection:
     def drain_rx(self):
         """Flush any pending or trailing bytes in hardware input buffers."""
         if self.is_demo:
+            if getattr(self, "demo_vendor", "jura") == "nivona":
+                self._nivona_rx_buf.clear()
+                if self._nivona_mock is not None:
+                    self._nivona_mock.reset_rx()
             self._demo_reply_buffer = b""
             return
         if getattr(self, "bus_pirate", None) is not None and self.bus_pirate.mode == "uart":
@@ -950,15 +1255,9 @@ class JuraSerialConnection:
         if self.is_demo:
             time.sleep(0.02)
             vendor = getattr(self, "demo_vendor", "jura")
-            if vendor in ("lamanti-kl", "lamanti-jn") or "SMART CONNECT" in self.port_name.upper():
+            if vendor in ("nivona", "lamanti-kl", "lamanti-jn") or "SMART CONNECT" in self.port_name.upper():
                 return None
-            if vendor == "nivona":
-                if cmd_clean == "TY:":
-                    return "ty:NICR 0698 V01.04"
-                elif cmd_clean == "HZ:":
-                    return "hz:000000000000,0280,0000,0000,0000,0000,0,000000,0000,00"
-                elif cmd_clean == "RT:0002":
-                    return "rt:01720000"
+            if self.mock_machine is None:
                 return None
             if cmd_clean == "TY:":
                 return f"ty:{self.mock_machine.model_ef}"
@@ -1498,8 +1797,55 @@ class JuraSerialConnection:
 
         return None
 
+    def ble_session_setup(self, force: bool = False):
+        return self._ble_conn.ble_session_setup(force=force) if self._ble_conn is not None else None
+
+    def ble_read_version(self):
+        return self._ble_conn.ble_read_version() if self._ble_conn is not None else None
+
+    def ble_read_process_status(self):
+        return self._ble_conn.ble_read_process_status() if self._ble_conn is not None else None
+
+    def ble_ping(self):
+        return self._ble_conn.ble_ping() if self._ble_conn is not None else None
+
+    def ble_read_register(self, reg_id: int):
+        return self._ble_conn.ble_read_register(reg_id) if self._ble_conn is not None else None
+
+    def ble_read_string(self, reg_id: int):
+        return self._ble_conn.ble_read_string(reg_id) if self._ble_conn is not None else None
+
+    def jura_ble_read_about(self):
+        return self._ble_conn.jura_ble_read_about() if self._ble_conn is not None else {}
+
+    def jura_ble_read_status(self, profile_alerts=None):
+        return self._ble_conn.jura_ble_read_status(profile_alerts=profile_alerts) if self._ble_conn is not None else None
+
+    def jura_ble_read_statistics(self, mode: int = 0x0001, product_mask: int = 0xFFFF, wait_sec: float = 16.0):
+        return self._ble_conn.jura_ble_read_statistics(
+            mode=mode, product_mask=product_mask, wait_sec=wait_sec
+        ) if self._ble_conn is not None else None
+
+    def jura_ble_read_maintenance(self, counter_names=None, percent_names=None, timeout: float = 14.0):
+        if self._ble_conn is None or not hasattr(self._ble_conn, "jura_ble_read_maintenance"):
+            return []
+        return self._ble_conn.jura_ble_read_maintenance(
+            counter_names=counter_names,
+            percent_names=percent_names,
+            timeout=timeout,
+        )
+
+    def jura_ble_uart_probe(self, ascii_cmd: str, timeout: float = 2.0):
+        return self._ble_conn.jura_ble_uart_probe(ascii_cmd, timeout=timeout) if self._ble_conn is not None else None
+
     def close(self):
         """Close connection cleanly."""
+        if getattr(self, "_ble_conn", None) is not None:
+            try:
+                self._ble_conn.close()
+            except Exception:
+                pass
+            self._ble_conn = None
         if getattr(self, "bus_pirate", None) is not None:
             try:
                 self.bus_pirate.exit_to_terminal()

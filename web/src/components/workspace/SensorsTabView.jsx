@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   Terminal,
   Play,
@@ -52,9 +52,9 @@ export default function SensorsTabView({
       ...sampleRingRef.current.slice(-39),
       {
         ts: new Date().toISOString().slice(11, 19),
-        tb1: telem.thermoblock_coffee_c ?? telem.tb1_temp_c ?? null,
-        tb2: telem.thermoblock_steam_c ?? telem.tb2_temp_c ?? null,
-        flow: telem.flowmeter_pulses ?? telem.flow_rate ?? null,
+        tb1: telem.heater_coffee_c ?? telem.thermoblock_coffee_c ?? telem.tb1_temp_c ?? null,
+        tb2: telem.heater_steam_c ?? telem.thermoblock_steam_c ?? telem.tb2_temp_c ?? null,
+        flow: telem.flow_rate_ml_s ?? telem.flowmeter_pulses ?? telem.flow_rate ?? null,
         shunt: telem.heater_ntc_shunt_ratio ?? null,
         ready: liveData?.machine_ready ?? null,
       },

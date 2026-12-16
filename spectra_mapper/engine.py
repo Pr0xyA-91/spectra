@@ -42,6 +42,68 @@ from spectra_mapper.models import (
 
 SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Verified Nivona EF573 (EFSP Block 1: 0x0164..0x01E8 -> word addresses 0x00B2..0x00F4)
+EFSP_EF573_REGISTERS: Dict[int, Dict[str, Any]] = {
+    0x00B2: {"name": "EF573_Grinding_Corr_S1_S12", "desc": "Grinding time correction sector 1 (low byte, %) & sector 1+2 (high byte, %)", "category": "calibration", "unit": "%"},
+    0x00B3: {"name": "EF573_Grinding_S3_Water_Hardness", "desc": "Grinding time correction sector 3 (low byte, %) & water hardness (high byte)", "category": "settings", "unit": "cfg"},
+    0x00B6: {"name": "EF573_Espresso_Low", "desc": "Espresso counter (uint32 LE low word, 0x016C)", "category": "counters", "unit": "cups"},
+    0x00B7: {"name": "EF573_Espresso_High", "desc": "Espresso counter (uint32 LE high word, 0x016E)", "category": "counters", "unit": "cups"},
+    0x00B8: {"name": "EF573_White_Coffee_Low", "desc": "White Coffee counter (uint32 LE low word, 0x0170)", "category": "counters", "unit": "cups"},
+    0x00B9: {"name": "EF573_White_Coffee_High", "desc": "White Coffee counter (uint32 LE high word, 0x0172)", "category": "counters", "unit": "cups"},
+    0x00BA: {"name": "EF573_Coffee_Lungo_Low", "desc": "Coffee Lungo counter (uint32 LE low word, 0x0174)", "category": "counters", "unit": "cups"},
+    0x00BB: {"name": "EF573_Coffee_Lungo_High", "desc": "Coffee Lungo counter (uint32 LE high word, 0x0176)", "category": "counters", "unit": "cups"},
+    0x00BC: {"name": "EF573_Americano_Low", "desc": "Americano counter (uint32 LE low word, 0x0178)", "category": "counters", "unit": "cups"},
+    0x00BD: {"name": "EF573_Americano_High", "desc": "Americano counter (uint32 LE high word, 0x017A)", "category": "counters", "unit": "cups"},
+    0x00BE: {"name": "EF573_Cappuccino_Low", "desc": "Cappuccino counter (uint32 LE low word, 0x017C)", "category": "counters", "unit": "cups"},
+    0x00BF: {"name": "EF573_Cappuccino_High", "desc": "Cappuccino counter (uint32 LE high word, 0x017E)", "category": "counters", "unit": "cups"},
+    0x00C0: {"name": "EF573_Latte_Macchiato_Low", "desc": "Latte Macchiato counter (uint32 LE low word, 0x0180)", "category": "counters", "unit": "cups"},
+    0x00C1: {"name": "EF573_Latte_Macchiato_High", "desc": "Latte Macchiato counter (uint32 LE high word, 0x0182)", "category": "counters", "unit": "cups"},
+    0x00C2: {"name": "EF573_Warm_Milk_Low", "desc": "Warm Milk counter (uint32 LE low word, 0x0184)", "category": "counters", "unit": "preps"},
+    0x00C3: {"name": "EF573_Warm_Milk_High", "desc": "Warm Milk counter (uint32 LE high word, 0x0186)", "category": "counters", "unit": "preps"},
+    0x00C4: {"name": "EF573_Hot_Water_Low", "desc": "Hot Water counter (uint32 LE low word, 0x0188)", "category": "counters", "unit": "preps"},
+    0x00C5: {"name": "EF573_Hot_Water_High", "desc": "Hot Water counter (uint32 LE high word, 0x018A)", "category": "counters", "unit": "preps"},
+    0x00C6: {"name": "EF573_My_Coffee_Low", "desc": "My Coffee counter (uint32 LE low word, 0x018C)", "category": "counters", "unit": "cups"},
+    0x00C7: {"name": "EF573_My_Coffee_High", "desc": "My Coffee counter (uint32 LE high word, 0x018E)", "category": "counters", "unit": "cups"},
+    0x00C8: {"name": "EF573_Steam_Low", "desc": "Steam counter (uint32 LE low word, 0x0190)", "category": "counters", "unit": "preps"},
+    0x00C9: {"name": "EF573_Steam_High", "desc": "Steam counter (uint32 LE high word, 0x0192)", "category": "counters", "unit": "preps"},
+    0x00CA: {"name": "EF573_Ground_Coffee_Low", "desc": "Powdered / Ground Coffee counter (uint32 LE low word, 0x0194)", "category": "counters", "unit": "cups"},
+    0x00CB: {"name": "EF573_Ground_Coffee_High", "desc": "Powdered / Ground Coffee counter (uint32 LE high word, 0x0196)", "category": "counters", "unit": "cups"},
+    0x00CC: {"name": "EF573_Intakes_1_Cup_Low", "desc": "Intakes 1 Cup counter (uint32 LE low word, 0x0198)", "category": "counters", "unit": "cups"},
+    0x00CD: {"name": "EF573_Intakes_1_Cup_High", "desc": "Intakes 1 Cup counter (uint32 LE high word, 0x019A)", "category": "counters", "unit": "cups"},
+    0x00CE: {"name": "EF573_Intakes_2_Cups_Low", "desc": "Intakes 2 Cups counter (uint32 LE low word, 0x019C)", "category": "counters", "unit": "cups"},
+    0x00CF: {"name": "EF573_Intakes_2_Cups_High", "desc": "Intakes 2 Cups counter (uint32 LE high word, 0x019E)", "category": "counters", "unit": "cups"},
+    0x00D0: {"name": "EF573_Intakes_Total_Low", "desc": "Total Intakes counter (uint32 LE low word, 0x01A0)", "category": "counters", "unit": "preps"},
+    0x00D1: {"name": "EF573_Intakes_Total_High", "desc": "Total Intakes counter (uint32 LE high word, 0x01A2)", "category": "counters", "unit": "preps"},
+    0x00D2: {"name": "EF573_Times_Cleaned_Low", "desc": "Times Cleaned counter (uint32 LE low word, 0x01A4)", "category": "maintenance", "unit": "cycles"},
+    0x00D3: {"name": "EF573_Times_Cleaned_High", "desc": "Times Cleaned counter (uint32 LE high word, 0x01A6)", "category": "maintenance", "unit": "cycles"},
+    0x00D4: {"name": "EF573_Frother_Cleanings_Low", "desc": "Milk Frother Cleanings counter (uint32 LE low word, 0x01A8)", "category": "maintenance", "unit": "cycles"},
+    0x00D5: {"name": "EF573_Frother_Cleanings_High", "desc": "Milk Frother Cleanings counter (uint32 LE high word, 0x01AA)", "category": "maintenance", "unit": "cycles"},
+    0x00D6: {"name": "EF573_Times_Flushed_Low", "desc": "Times Flushed counter (uint32 LE low word, 0x01AC)", "category": "maintenance", "unit": "cycles"},
+    0x00D7: {"name": "EF573_Times_Flushed_High", "desc": "Times Flushed counter (uint32 LE high word, 0x01AE)", "category": "maintenance", "unit": "cycles"},
+    0x00D8: {"name": "EF573_Frother_Rinses_Low", "desc": "Milk Frother Rinses counter (uint32 LE low word, 0x01B0)", "category": "maintenance", "unit": "cycles"},
+    0x00D9: {"name": "EF573_Frother_Rinses_High", "desc": "Milk Frother Rinses counter (uint32 LE high word, 0x01B2)", "category": "maintenance", "unit": "cycles"},
+    0x00DA: {"name": "EF573_Filter_Rinses_Low", "desc": "Filter Rinses counter (uint32 LE low word, 0x01B4)", "category": "maintenance", "unit": "cycles"},
+    0x00DB: {"name": "EF573_Filter_Rinses_High", "desc": "Filter Rinses counter (uint32 LE high word, 0x01B6)", "category": "maintenance", "unit": "cycles"},
+    0x00DC: {"name": "EF573_Filter_Replacements_Low", "desc": "Filter Replacements counter (uint32 LE low word, 0x01B8)", "category": "maintenance", "unit": "cycles"},
+    0x00DD: {"name": "EF573_Filter_Replacements_High", "desc": "Filter Replacements counter (uint32 LE high word, 0x01BA)", "category": "maintenance", "unit": "cycles"},
+    0x00DE: {"name": "EF573_Times_Decalcified_Low", "desc": "Times Decalcified counter (uint32 LE low word, 0x01BC)", "category": "maintenance", "unit": "cycles"},
+    0x00DF: {"name": "EF573_Times_Decalcified_High", "desc": "Times Decalcified counter (uint32 LE high word, 0x01BE)", "category": "maintenance", "unit": "cycles"},
+    0x00E0: {"name": "EF573_App_Deliveries_Low", "desc": "App Deliveries counter (uint32 LE low word, 0x01C0)", "category": "counters", "unit": "preps"},
+    0x00E1: {"name": "EF573_App_Deliveries_High", "desc": "App Deliveries counter (uint32 LE high word, 0x01C2)", "category": "counters", "unit": "preps"},
+    0x00E2: {"name": "EF573_Faults_NoHeat_NTC", "desc": "Fault counters: NoHeat (low byte) & NTC (high byte) (0x01C4)", "category": "faults", "unit": "errors"},
+    0x00E3: {"name": "EF573_Faults_BrewUnit_Valve", "desc": "Fault counters: Brew Unit (low byte) & Motor Valve (high byte) (0x01C6)", "category": "faults", "unit": "errors"},
+    0x00E4: {"name": "EF573_Faults_System", "desc": "System error counter (low byte, 0x01C8)", "category": "faults", "unit": "errors"},
+    0x00E6: {"name": "EF573_Decalc_Counter_Low", "desc": "Active decalcification counter (uint32 LE low word, 0x01CC)", "category": "maintenance", "unit": "units"},
+    0x00E7: {"name": "EF573_Decalc_Counter_High", "desc": "Active decalcification counter (uint32 LE high word, 0x01CE)", "category": "maintenance", "unit": "units"},
+    0x00E8: {"name": "EF573_Since_Descale_Msg_Low", "desc": "Quantity since descale message (uint32 LE low word, 0x01D0)", "category": "maintenance", "unit": "units"},
+    0x00E9: {"name": "EF573_Since_Descale_Msg_High", "desc": "Quantity since descale message (uint32 LE high word, 0x01D2)", "category": "maintenance", "unit": "units"},
+    0x00EB: {"name": "EF573_Cleaning_Counter_BU", "desc": "Active Brew Unit cleaning counter (uint16 LE, 0x01D6)", "category": "maintenance", "unit": "cycles"},
+    0x00EE: {"name": "EF573_Cleaning_Counter_Foamer", "desc": "Active Milk Foamer cleaning counter (uint16 LE, 0x01DC)", "category": "maintenance", "unit": "cycles"},
+    0x00F2: {"name": "EF573_Filter_Qty_Low", "desc": "Filter quantity since replacement (uint32 LE low word, 0x01E4)", "category": "maintenance", "unit": "ml"},
+    0x00F3: {"name": "EF573_Filter_Qty_High", "desc": "Filter quantity since replacement (uint32 LE high word, 0x01E6)", "category": "maintenance", "unit": "ml"},
+    0x00F4: {"name": "EF573_Filter_Last_Change_Tail", "desc": "Filter last-change / active counter block tail (0x01E8)", "category": "maintenance", "unit": "ml"},
+}
+
 # ============================================================================
 # Memory Mapper Engine
 # ============================================================================
@@ -57,17 +119,23 @@ class MemoryMapperEngine:
         self.models_dir = models_dir or os.path.join(SCRIPT_DIR, "docs", "models")
         os.makedirs(self.models_dir, exist_ok=True)
 
+        self.vendor: str = "Jura"
+        self.protocol_mode: str = "smart_connect" if getattr(self.conn, "_is_smart_connect", False) else "ascii_optical"
         self.gateways: Dict[str, str] = {}
         self.ef_code: str = "UNKNOWN"
         self.article_number: str = ""
         self.model_family: str = "Jura Appliance"
+        self.firmware: str = ""
+        self.serial_number: str = ""
         self.is_two_digit: bool = False
         self.address_width: int = 4
         self.max_words: int = 512
         self.model_spec: Dict[str, Any] = {}
         self.spec_file_path: Optional[str] = None
+        self.raw_efsp_blocks: Dict[int, bytes] = {}
 
-        self.current_eeprom: Dict[int, int] = {i: 0 for i in range(512)}
+        self.registers: Dict[int, int] = {i: 0 for i in range(512)}
+        self.current_eeprom: Dict[int, int] = self.registers
         self.baseline_snapshot: Optional[MemorySnapshot] = None
         self.classified_registers: List[RegisterEntry] = []
         self._consecutive_failed_blocks: int = 0
@@ -85,8 +153,92 @@ class MemoryMapperEngine:
         clean_cmd = self._assert_safe_command(cmd)
         return self.conn.query_ascii(clean_cmd, timeout=timeout)
 
+    def _populate_efsp_identity(self, nivona_drv: Any, ident: Any, build_efsp_telegram: Any) -> None:
+        """Populate EFSP identity, gateways (SVE/SF/SEL/SEQ), and 2048-word layout."""
+        raw_ident = str(getattr(ident, "raw_ident", "") or "").strip()
+        sve_str = raw_ident.split(" (", 1)[0].strip() if raw_ident else ""
+        sf_str = ""
+        if " (" in raw_ident:
+            sf_str = raw_ident.split(" (", 1)[1].rstrip(")").strip()
+        sel_str = str(getattr(ident, "serial_number", "") or "").strip()
+
+        seq_str = ""
+        if hasattr(self.conn, "write") and hasattr(self.conn, "read"):
+            try:
+                seq_raw = nivona_drv._efsp_xfer(
+                    self.conn,
+                    build_efsp_telegram(ord("E"), ord("Q")),
+                    expected_len=20,
+                    timeout=0.6,
+                )
+                if seq_raw and len(seq_raw) >= 18 and seq_raw[1] == ord("E") and seq_raw[2] == ord("Q"):
+                    seq_str = seq_raw[3:18].decode("ascii", errors="replace").strip("\x00 ")
+            except Exception:
+                pass
+
+        fw_ver = str(getattr(ident, "firmware_version", "") or "").strip()
+        m_ef = re.search(r"(EF[A-Z0-9_]+)", fw_ver.upper())
+        if m_ef:
+            self.ef_code = m_ef.group(1)
+        elif len(sve_str) >= 4 and sve_str[:4].isdigit():
+            self.ef_code = f"EF{sve_str[:4].lstrip('0') or sve_str[:4]}"
+        else:
+            self.ef_code = "EF573"
+
+        self.firmware = fw_ver or sve_str
+        self.serial_number = sel_str
+        self.model_family = str(getattr(ident, "model", "") or f"Nivona CafeRomatica ({self.ef_code})")
+        self.gateways = {
+            "SVE": sve_str,
+            "SF": sf_str,
+            "SEL": sel_str,
+            "SEQ": seq_str,
+        }
+        self.is_two_digit = False
+        self.address_width = 4
+        self.max_words = 2048
+        self.raw_efsp_blocks = {}
+        self.registers = {i: 0 for i in range(2048)}
+        self.current_eeprom = self.registers
+
     def refresh_identity(self):
         """Interrogate identification gateways and load/create model specification."""
+        self.vendor = "Jura"
+        self.protocol_mode = "smart_connect" if getattr(self.conn, "_is_smart_connect", False) else "ascii_optical"
+        self.firmware = ""
+        self.serial_number = ""
+        self.raw_efsp_blocks = {}
+
+        # Detect Nivona EFSP before sending any Jura ASCII / 4:1 wire commands
+        detected_vendor = str(getattr(self.conn, "_detected_vendor", "") or "").strip().lower()
+        wire_mode = getattr(self.conn, "wire_mode", None)
+        is_sc = bool(getattr(self.conn, "_is_smart_connect", False))
+        is_demo = bool(getattr(self.conn, "is_demo", False))
+        demo_vendor = str(getattr(self.conn, "demo_vendor", "jura") or "jura").strip().lower()
+
+        if detected_vendor == "nivona" or (
+            wire_mode is None and not is_sc and not (is_demo and demo_vendor != "nivona")
+        ):
+            try:
+                from drivers.nivona.driver import NivonaDriver, build_efsp_telegram
+                nivona_drv = NivonaDriver()
+                efsp_ident = nivona_drv._efsp_probe(self.conn)
+                if efsp_ident is None and wire_mode is None and detected_vendor != "nivona":
+                    efsp_ident = nivona_drv.probe(self.conn)
+                elif efsp_ident is None and detected_vendor == "nivona":
+                    efsp_ident = nivona_drv.probe(self.conn)
+                if efsp_ident is not None and getattr(efsp_ident, "vendor", "") == "Nivona":
+                    proto_up = str(getattr(efsp_ident, "protocol_name", "") or "").upper()
+                    if "EFSP" in proto_up or (detected_vendor == "nivona" and not is_demo):
+                        self.protocol_mode = "efsp"
+                        self.vendor = "Nivona"
+                        self._populate_efsp_identity(nivona_drv, efsp_ident, build_efsp_telegram)
+                        self._load_or_init_model_spec()
+                        return
+                    self.vendor = "Nivona"
+            except Exception:
+                pass
+
         if not getattr(self.conn, "_is_smart_connect", False):
             gateways_to_probe = ["TY:", "TL:", "TY$:", "TL$:", "CS$:", "IC:", "HZ:", "AS:"]
             for idx, g in enumerate(gateways_to_probe):
@@ -99,11 +251,16 @@ class MemoryMapperEngine:
                         sc_model = self._smart_connect_handshake()
                         if sc_model:
                             self.gateways["@T3:"] = sc_model
+                            self.protocol_mode = "smart_connect"
                         break
                 except Exception:
                     pass
 
+        if getattr(self.conn, "_is_smart_connect", False):
+            self.protocol_mode = "smart_connect"
+
         ty = self.gateways.get("TY:", "") or self.gateways.get("@T3:", "")
+        self.firmware = ty.replace("ty:", "").replace("TY:", "").strip()
         m = re.search(r'(EF[A-Z0-9_]+)', ty.upper())
         if m:
             self.ef_code = m.group(1)
@@ -127,7 +284,8 @@ class MemoryMapperEngine:
             )
             self.address_width = 2 if self.is_two_digit else 4
         self.max_words = profile.get("max_words", 256 if self.is_two_digit else 512)
-        self.current_eeprom = {i: 0 for i in range(self.max_words)}
+        self.registers = {i: 0 for i in range(self.max_words)}
+        self.current_eeprom = self.registers
 
         self._load_or_init_model_spec()
 
@@ -205,8 +363,13 @@ class MemoryMapperEngine:
             found_spec, found_path = ef_art_match
         elif art_only_match is not None:
             found_spec, found_path = art_only_match
-        elif ef_only_matches and (not art_clean or len(ef_only_matches) == 1):
+        elif ef_only_matches and not art_clean:
             found_spec, found_path = ef_only_matches[0]
+        elif ef_only_matches and art_clean and len(ef_only_matches) == 1:
+            # Only attach to a single EF-only spec if it doesn't explicitly belong to a DIFFERENT article number
+            cand_spec, cand_path = ef_only_matches[0]
+            if profiles_db.spec_matches_article(cand_spec, art_clean):
+                found_spec, found_path = cand_spec, cand_path
 
         if found_spec:
             self.model_spec = found_spec
@@ -215,19 +378,30 @@ class MemoryMapperEngine:
         else:
             # Try profiles database
             profile = profiles_db.find_profile(self.ef_code, article_number=art_clean or None)
-            self.model_family = profile.get("model_family", f"Jura Appliance ({self.ef_code})")
-            clean_name = re.sub(r'[^A-Za-z0-9_]+', '_', self.model_family).strip('_')
-            fname = f"{self.ef_code}_{clean_name}.json"
+            if self.protocol_mode == "efsp" or self.vendor == "Nivona":
+                if not self.model_family or self.model_family == "Jura Appliance":
+                    self.model_family = f"Nivona CafeRomatica ({self.ef_code})"
+                clean_name = re.sub(r'[^A-Za-z0-9_]+', '_', self.model_family).strip('_')
+                fname = f"{self.ef_code}_{clean_name}.json"
+            elif art_clean and (profile.get("_software_fallback_spec") or profile.get("_software_fallback_profile")):
+                self.model_family = f"Jura {art_clean} ({self.ef_code})"
+                fname = f"{self.ef_code}_{art_clean}_Model.json"
+            else:
+                self.model_family = profile.get("model_family", f"Jura Appliance ({self.ef_code})")
+                clean_name = re.sub(r'[^A-Za-z0-9_]+', '_', self.model_family).strip('_')
+                fname = f"{self.ef_code}_{clean_name}.json"
             self.spec_file_path = os.path.join(self.models_dir, fname)
 
             art_list = [str(a) for a in profile.get("articles", []) if str(a).strip()]
             if art_clean and art_clean not in art_list:
                 art_list.insert(0, art_clean)
             self.model_spec = {
+                "manufacturer": self.vendor,
+                "protocol_mode": self.protocol_mode,
                 "model_family": self.model_family,
                 "ef_code": self.ef_code,
                 "display_ef": self.gateways.get("TY$:", "").replace("ty$:", ""),
-                "series": profile.get("series", "Jura Appliance"),
+                "series": "Nivona CafeRomatica" if self.vendor == "Nivona" else profile.get("series", "Jura Appliance"),
                 "address_width": self.address_width,
                 "max_words": self.max_words,
                 "article_number": art_clean,
@@ -305,11 +479,49 @@ class MemoryMapperEngine:
                 break
         return any_bank
 
+    def _efsp_read_block(self, nivona_drv: Any, efsp_blk: int) -> bool:
+        """Read one 256-byte EFSP EEPROM block and unpack 128 16-bit LE words into self.registers."""
+        if not getattr(self.conn, "is_open", True):
+            raise IOError("Serial port disconnected during EFSP EEPROM sweep.")
+        try:
+            raw_blk = nivona_drv._efsp_read_eeprom_block(self.conn, efsp_blk)
+        except (IOError, OSError) as exc:
+            if not getattr(self.conn, "is_open", True):
+                raise IOError(f"Serial port disconnected at EFSP block {efsp_blk}: {exc}") from exc
+            raw_blk = None
+
+        if raw_blk and len(raw_blk) >= 256:
+            blk_bytes = bytes(raw_blk[:256])
+            self.raw_efsp_blocks[efsp_blk] = blk_bytes
+            for offset in range(0, 256, 2):
+                word_addr = (efsp_blk * 256 + offset) // 2
+                word_val = blk_bytes[offset] | (blk_bytes[offset + 1] << 8)
+                self.registers[word_addr] = word_val
+                self.current_eeprom[word_addr] = word_val
+            return True
+
+        base_word = efsp_blk * 128
+        for idx in range(128):
+            self.registers[base_word + idx] = 0x0000
+            self.current_eeprom[base_word + idx] = 0x0000
+        return False
+
     def sweep_eeprom(self, progress_callback=None) -> Dict[int, int]:
         """
-        Perform complete EEPROM sweep (16 blocks for 2-digit models, 32/64 blocks for 4-digit models),
-        probing first word before 16-word RE: fallback and falling back to Smart Connect @TR:32 if needed.
+        Perform complete EEPROM sweep (16 blocks for 2-digit models, 32/64 blocks for 4-digit models,
+        or 16x256B = 2048 words for Nivona EFSP), probing first word before 16-word RE: fallback
+        and falling back to Smart Connect @TR:32 if needed.
         """
+        if self.protocol_mode == "efsp":
+            from drivers.nivona.driver import NivonaDriver
+            nivona_drv = NivonaDriver()
+            for efsp_blk in range(16):
+                if progress_callback:
+                    progress_callback(efsp_blk + 1, 16, f"Reading EFSP Block {efsp_blk}/15 (0x{efsp_blk * 256:04X})...")
+                self._efsp_read_block(nivona_drv, efsp_blk)
+            self.classify_all()
+            return dict(self.current_eeprom)
+
         if getattr(self.conn, "_is_smart_connect", False):
             if self._smart_connect_sweep_eeprom(progress_callback=progress_callback):
                 self.classify_all()
@@ -457,6 +669,27 @@ class MemoryMapperEngine:
             self._consecutive_failed_blocks = 0
             self._any_block_succeeded = False
 
+        if self.protocol_mode == "efsp":
+            from drivers.nivona.driver import NivonaDriver
+            efsp_blk = b_idx // 8
+            if b_idx % 8 == 0 or efsp_blk not in self.raw_efsp_blocks:
+                ok_efsp = self._efsp_read_block(NivonaDriver(), efsp_blk)
+                if ok_efsp:
+                    self._any_block_succeeded = True
+                    self._consecutive_failed_blocks = 0
+                else:
+                    self._consecutive_failed_blocks += 1
+            self.classify_all()
+            blk = b_idx * 16
+            entries = [r for r in self.classified_registers if blk <= r.addr < blk + 16]
+            if (not self._any_block_succeeded and self._consecutive_failed_blocks >= 2) or self._consecutive_failed_blocks >= 3:
+                return {
+                    "registers": entries,
+                    "abort_sweep": True,
+                    "abort_reason": "No EFSP SER response from Nivona appliance — verify RJ12 connection",
+                }
+            return {"registers": entries, "abort_sweep": False}
+
         if (getattr(self.conn, "_is_smart_connect", False) or getattr(self.conn, "wire_mode", None) == "smart_connect") and hasattr(self.conn, "query_encrypted"):
             entries, ok_sc, end_of_table = self._sweep_block_smart_connect(b_idx)
             if ok_sc:
@@ -574,8 +807,22 @@ class MemoryMapperEngine:
 
     def capture_baseline(self) -> MemorySnapshot:
         """Capture current EEPROM and volatile telemetry as baseline reference."""
-        hz = self.query_safe("HZ:", timeout=1.0)
-        as_ans = self.query_safe("AS:", timeout=1.0)
+        if self.protocol_mode == "efsp":
+            from drivers.nivona.driver import NivonaDriver
+            nivona_drv = NivonaDriver()
+            sma_parts: List[str] = []
+            for ch in (1, 10, 11, 12):
+                val = nivona_drv._efsp_read_analog(self.conn, ch)
+                sma_parts.append(f"A{ch:02d}={val if val is not None else 'N/A'}")
+            smi_parts: List[str] = []
+            for ch in (3, 7, 9, 11):
+                val = nivona_drv._efsp_read_digital(self.conn, ch)
+                smi_parts.append(f"D{ch:02d}={val if val is not None else 'N/A'}")
+            hz = "EFSP:SMI " + " ".join(smi_parts)
+            as_ans = "EFSP:SMA " + " ".join(sma_parts)
+        else:
+            hz = self.query_safe("HZ:", timeout=1.0)
+            as_ans = self.query_safe("AS:", timeout=1.0)
         self.baseline_snapshot = MemorySnapshot(
             timestamp=time.time(),
             eeprom=dict(self.current_eeprom),
@@ -590,6 +837,7 @@ class MemoryMapperEngine:
         """Classify all registers according to model spec, universal, theoretical, and unknown tables."""
         custom_regs = self.model_spec.get("custom_registers", {})
         baseline = self.baseline_snapshot.eeprom if self.baseline_snapshot else self.current_eeprom
+        is_efsp = self.protocol_mode == "efsp"
 
         entries: List[RegisterEntry] = []
         max_words = getattr(self, "max_words", 512)
@@ -623,8 +871,21 @@ class MemoryMapperEngine:
                     unit=c.get("unit", ""),
                     baseline_val=base_val
                 )
-            # 2. Universal platform register
-            elif addr in UNIVERSAL_REGISTERS:
+            # 2a. EFSP Block 1 verified EF573 layout (skip Jura universal heuristics)
+            elif is_efsp and addr in EFSP_EF573_REGISTERS:
+                efsp_meta = EFSP_EF573_REGISTERS[addr]
+                entry = RegisterEntry(
+                    addr=addr,
+                    val=val,
+                    status=STATUS_MAPPED,
+                    name=efsp_meta["name"],
+                    desc=efsp_meta["desc"],
+                    category=efsp_meta["category"],
+                    unit=efsp_meta["unit"],
+                    baseline_val=base_val
+                )
+            # 2b. Universal platform register (Jura only)
+            elif not is_efsp and addr in UNIVERSAL_REGISTERS:
                 u = UNIVERSAL_REGISTERS[addr]
                 entry = RegisterEntry(
                     addr=addr,
@@ -636,8 +897,8 @@ class MemoryMapperEngine:
                     unit=u["unit"],
                     baseline_val=base_val
                 )
-            # 3. Theoretical register
-            elif addr in THEORETICAL_REGISTERS:
+            # 3. Theoretical register (Jura only)
+            elif not is_efsp and addr in THEORETICAL_REGISTERS:
                 t = THEORETICAL_REGISTERS[addr]
                 entry = RegisterEntry(
                     addr=addr,
@@ -717,8 +978,11 @@ class MemoryMapperEngine:
 
         changed = sum(1 for r in self.classified_registers if r.is_changed)
 
+        total_words = len(self.registers) if getattr(self, "registers", None) else getattr(self, "max_words", 512)
         return {
-            "total_words": getattr(self, "max_words", 512),
+            "vendor": getattr(self, "vendor", "Jura"),
+            "protocol_mode": getattr(self, "protocol_mode", "ascii_optical"),
+            "total_words": total_words,
             "mapped": mapped,
             "theoretical": theoretical,
             "unknown": unknown,
@@ -727,6 +991,10 @@ class MemoryMapperEngine:
             "changed": changed,
             "coverage_pct": round(coverage_pct, 1)
         }
+
+    def get_summary(self) -> Dict[str, Any]:
+        """Return summary statistics and protocol metadata for this mapper engine."""
+        return self.get_summary_stats()
 
     def map_register(
         self,

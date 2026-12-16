@@ -1,4 +1,3 @@
-import React from 'react';
 import { Github, LogOut, Check, Copy, ExternalLink } from 'lucide-react';
 import { safeExternalUrl } from '../../utils/urlSafety';
 

@@ -718,6 +718,7 @@ function ConfigModal({
           {activeSection === 'calibration' && (
             <CalibrationSection
               t={t}
+              statsData={statsData}
               overrideEntries={overrideEntries}
               loadOverridesAndCalib={loadOverridesAndCalib}
               handleDeleteOverride={handleDeleteOverride}

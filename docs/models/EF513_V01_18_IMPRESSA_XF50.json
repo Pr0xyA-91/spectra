@@ -1,0 +1,369 @@
+{
+  "ef_code": "EF513 V01.18",
+  "model_family": "IMPRESSA XF50 EuP Classic",
+  "article_number": "13671",
+  "article_numbers": [
+    "13671"
+  ],
+  "market_regions": [
+    "EU",
+    "CZ"
+  ],
+  "appliance_type": "13671 IMPRESSA XF50 EuP Classic EU",
+  "address_width": 4,
+  "max_words": 512,
+  "products": [
+    {
+      "code": 1,
+      "name": "1 Cup Espresso",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 2,
+      "name": "2 Cups Espressi",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 3,
+      "name": "1 Cup Coffee",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 4,
+      "name": "2 Cups Coffees",
+      "is_double": true,
+      "active": true
+    },
+    {
+      "code": 5,
+      "name": "Ground Coffee",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 6,
+      "name": "Hot Water",
+      "is_double": false,
+      "active": true
+    },
+    {
+      "code": 7,
+      "name": "Milk / Frothed milk",
+      "is_double": false,
+      "active": true
+    }
+  ],
+  "maintenance_counters": [
+    "Descalings",
+    "Cleanings",
+    "Rinses",
+    "Filter Changes"
+  ],
+  "custom_registers": {
+    "0001": {
+      "name": "Product_1_Cup_Espresso",
+      "description": "Verified lifetime beverage counter: 1 Cup Espresso"
+    },
+    "0002": {
+      "name": "Product_1_Cup_Coffee",
+      "description": "Verified lifetime beverage counter: 1 Cup Coffee"
+    },
+    "0004": {
+      "name": "Product_2_Cups_Espressi",
+      "description": "Verified lifetime beverage counter: 2 Cups Espressi"
+    },
+    "0005": {
+      "name": "Product_2_Cups_Coffees",
+      "description": "Verified lifetime beverage counter: 2 Cups Coffees"
+    },
+    "0006": {
+      "name": "Product_Ground_Coffee",
+      "description": "Verified lifetime beverage counter: Ground Coffee"
+    },
+    "0007": {
+      "name": "Rinses",
+      "description": "Verified maintenance counter: Total Rinses"
+    },
+    "0008": {
+      "name": "Cleanings",
+      "description": "Verified maintenance counter: Total Cleanings"
+    },
+    "0009": {
+      "name": "Descalings",
+      "description": "Verified maintenance counter: Total Descalings"
+    },
+    "000A": {
+      "name": "Grinder_Runtime_Sec",
+      "description": "Verified operational counter: Operating time of grinder (sec)"
+    },
+    "000F": {
+      "name": "Preps_Since_Cleaning",
+      "description": "Verified maintenance counter: Preparations since last cleaning"
+    },
+    "0010": {
+      "name": "Total_Coffee_Water_dL",
+      "description": "Verified operational counter: Total coffee water incl. rinses (dl)"
+    },
+    "0012": {
+      "name": "Total_Descaling_Agent_dL",
+      "description": "Verified maintenance counter: Total descaling agent used (dl)"
+    },
+    "0013": {
+      "name": "Product_Milk_Frothed_milk",
+      "description": "Verified lifetime beverage counter: Milk / Frothed milk"
+    },
+    "0014": {
+      "name": "Product_Hot_Water",
+      "description": "Verified lifetime beverage counter: Hot Water"
+    },
+    "0015": {
+      "name": "Preps_Since_Intervention",
+      "description": "Verified service counter: Preparations since last intervention"
+    },
+    "001B": {
+      "name": "Total_Milk_Min",
+      "description": "Verified operational counter: Total Milk / Frothed milk (min)"
+    },
+    "001C": {
+      "name": "Total_Hot_Water_Min",
+      "description": "Verified operational counter: Total Hot water (min)"
+    },
+    "0022": {
+      "name": "Filter_Changes",
+      "description": "Verified maintenance counter: Total filter changes"
+    },
+    "0036": {
+      "name": "Filter_Water_dL",
+      "description": "Verified maintenance counter: Amount through filter (dl)"
+    },
+    "0056": {
+      "name": "BU_Initializations",
+      "description": "Verified operational counter: Total machine BU initializations"
+    },
+    "0181": {
+      "name": "Customer_1_Cup_Espresso",
+      "description": "Resettable customer counter: 1 Cup Espresso"
+    },
+    "0182": {
+      "name": "Customer_1_Cup_Coffee",
+      "description": "Resettable customer counter: 1 Cup Coffee"
+    },
+    "0184": {
+      "name": "Customer_2_Cups_Espressi",
+      "description": "Resettable customer counter: 2 Cups Espressi"
+    },
+    "0185": {
+      "name": "Customer_2_Cups_Coffees",
+      "description": "Resettable customer counter: 2 Cups Coffees"
+    },
+    "0186": {
+      "name": "Customer_Ground_Coffee",
+      "description": "Resettable customer counter: Ground coffee processed"
+    },
+    "0187": {
+      "name": "Customer_Milk_Portion",
+      "description": "Resettable customer counter: Total of portion Milk"
+    },
+    "0188": {
+      "name": "Customer_Hot_Water",
+      "description": "Resettable customer counter: Total Hot-water preparations"
+    }
+  },
+  "verified_offsets": {
+    "preparations_coffee_only": true,
+    "products": [
+      {
+        "name": "1 Cup Espresso",
+        "addr": 1,
+        "addr_hex": "0x0001",
+        "is_double": false
+      },
+      {
+        "name": "2 Cups Espressi",
+        "addr": 4,
+        "addr_hex": "0x0004",
+        "is_double": true
+      },
+      {
+        "name": "1 Cup Coffee",
+        "addr": 2,
+        "addr_hex": "0x0002",
+        "is_double": false
+      },
+      {
+        "name": "2 Cups Coffees",
+        "addr": 5,
+        "addr_hex": "0x0005",
+        "is_double": true
+      },
+      {
+        "name": "Ground Coffee",
+        "addr": 6,
+        "addr_hex": "0x0006",
+        "is_double": false
+      },
+      {
+        "name": "Hot Water",
+        "addr": 20,
+        "addr_hex": "0x0014",
+        "is_double": false
+      },
+      {
+        "name": "Milk / Frothed milk",
+        "addr": 19,
+        "addr_hex": "0x0013",
+        "is_double": false
+      }
+    ],
+    "maintenance": [
+      {
+        "name": "Descalings",
+        "addr": 9,
+        "addr_hex": "0x0009"
+      },
+      {
+        "name": "Cleanings",
+        "addr": 8,
+        "addr_hex": "0x0008"
+      },
+      {
+        "name": "Rinses",
+        "addr": 7,
+        "addr_hex": "0x0007"
+      },
+      {
+        "name": "Filter Changes",
+        "addr": 34,
+        "addr_hex": "0x0022"
+      }
+    ],
+    "maintenance_pct": []
+  },
+  "sensor_map": {
+    "drip_tray": {
+      "label": "Drip Tray",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-14T16:05:41Z",
+      "bit": 12,
+      "present_value": 1,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_6",
+          "bit": 12,
+          "present_value": 1
+        }
+      ]
+    },
+    "grounds_container": {
+      "label": "Coffee Grounds Container",
+      "tracked": false,
+      "verified_at": "2026-12-14T16:05:56Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "water_tank": {
+      "label": "Water Tank",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-14T16:07:54Z",
+      "bit": 13,
+      "present_value": 0,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_6",
+          "bit": 4,
+          "present_value": 0
+        }
+      ]
+    },
+    "water_tank_lid": {
+      "label": "Water Tank Lid",
+      "tracked": false,
+      "verified_at": "2026-12-14T16:07:57Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "bean_hopper_lid": {
+      "label": "Bean Hopper Cover",
+      "tracked": false,
+      "verified_at": "2026-12-14T16:08:01Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "bypass_chute_lid": {
+      "label": "Ground Coffee Chute Lid",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-14T16:10:49Z",
+      "bit": 14,
+      "present_value": 0,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_6",
+          "bit": 8,
+          "present_value": 0
+        }
+      ]
+    },
+    "service_door": {
+      "label": "Service / Brew Unit Door",
+      "tracked": false,
+      "verified_at": "2026-12-14T16:10:51Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "milk_system": {
+      "label": "Milk Frother / Carafe",
+      "tracked": false,
+      "verified_at": "2026-12-14T16:10:56Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "cup_platform": {
+      "label": "Cup Platform / Height Sensor",
+      "tracked": false,
+      "verified_at": "2026-12-14T16:11:03Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "bean_sensor_optical": {
+      "label": "Optical Bean Sensor (IR)",
+      "tracked": false,
+      "verified_at": "2026-12-14T16:11:06Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    }
+  },
+  "capabilities": {
+    "has_drip_tray_sensor": true,
+    "has_grounds_sensor": false,
+    "has_water_tank_sensor": true,
+    "has_water_tank_lid_sensor": false,
+    "has_bean_hopper_lid_sensor": false,
+    "has_bypass_chute_sensor": true,
+    "has_door_sensor": false,
+    "has_milk_system_sensor": false,
+    "has_optical_hopper": false
+  }
+}

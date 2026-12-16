@@ -53,53 +53,62 @@ def get_driver(vendor_key: str) -> BaseApplianceDriver:
     raise ValueError(f"Unknown appliance vendor '{vendor_key}'. Supported: {list(DRIVER_REGISTRY.keys())}")
 
 
-def detect_driver(conn: Any) -> Tuple[BaseApplianceDriver, Optional[ApplianceIdentification]]:
+def detect_driver(conn: Any) -> Tuple[Optional[BaseApplianceDriver], Optional[ApplianceIdentification]]:
     """
     Intelligently probe connected serial port across all supported manufacturers:
-    1. Jura & Nivona via Eugster/Frismag ASCII protocol (TY:)
-    2. Jura Smart Connect @-protocol
+    1. Nivona via Eugster/Frismag EFSP binary / ASCII protocol
+    2. Jura via Eugster/Frismag ASCII protocol (TY:) & Smart Connect @-protocol
     3. Lamanti-KL via Kalerm Modbus RTU
     4. Lamanti-JN via Jetinno IO Board Serial Protocol
+    Falls back across alternate driver-supported baudrates (e.g. 38400) on real hardware.
     """
-    # 1. Probing Nivona & Jura cleartext ASCII
-    try:
-        # First test Nivona
-        nivona_drv = NivonaDriver()
-        ident = nivona_drv.probe(conn)
-        if ident:
-            return nivona_drv, ident
-    except Exception:
-        pass
+    probe_classes: List[Type[BaseApplianceDriver]] = [
+        NivonaDriver,
+        JuraDriver,
+        LamantiKLDriver,
+        LamantiJNDriver,
+    ]
+    for drv_cls in probe_classes:
+        try:
+            drv = drv_cls()
+            ident = drv.probe(conn)
+            if ident:
+                return drv, ident
+        except Exception:
+            pass
 
-    try:
-        # Next test Jura
-        jura_drv = JuraDriver()
-        ident = jura_drv.probe(conn)
-        if ident:
-            return jura_drv, ident
-    except Exception:
-        pass
+    if not getattr(conn, "is_demo", False) and hasattr(conn, "set_baudrate"):
+        orig_baud = int(getattr(conn, "baudrate", 9600) or 9600)
+        alt_bauds: List[int] = []
+        for drv_cls in probe_classes:
+            for b in getattr(drv_cls, "supported_baudrates", []):
+                if b != orig_baud and b not in alt_bauds:
+                    alt_bauds.append(b)
 
-    # 2. Probing Lamanti-KL (Kalerm Modbus RTU)
-    try:
-        kl_drv = LamantiKLDriver()
-        ident = kl_drv.probe(conn)
-        if ident:
-            return kl_drv, ident
-    except Exception:
-        pass
+        for alt_baud in alt_bauds:
+            try:
+                switched = conn.set_baudrate(alt_baud)
+                if switched is False:
+                    continue
+            except Exception:
+                continue
+            for drv_cls in probe_classes:
+                if alt_baud not in getattr(drv_cls, "supported_baudrates", []):
+                    continue
+                try:
+                    drv = drv_cls()
+                    ident = drv.probe(conn)
+                    if ident:
+                        return drv, ident
+                except Exception:
+                    pass
 
-    # 3. Probing Lamanti-JN (Jetinno IO Protocol)
-    try:
-        jn_drv = LamantiJNDriver()
-        ident = jn_drv.probe(conn)
-        if ident:
-            return jn_drv, ident
-    except Exception:
-        pass
+        try:
+            conn.set_baudrate(orig_baud)
+        except Exception:
+            pass
 
-    # Default fallback to Jura driver
-    return JuraDriver(), None
+    return None, None
 
 
 __all__ = [

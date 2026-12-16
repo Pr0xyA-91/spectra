@@ -1,4 +1,3 @@
-import React from 'react';
 import {
   RefreshCw,
   Download,
@@ -62,9 +61,10 @@ export default function ExportCaptureModal({
 }) {
   if (!show) return null;
 
+  const isNivona = statsData?.vendor === 'Nivona';
   const cleanPre = sanitizeExportPrefix(exportPrefix);
   const safeMod =
-    String(statsData?.model_family || statsData?.identity?.model_name || 'appliance')
+    String(statsData?.machine_model || statsData?.model_family || statsData?.identity?.model_name || 'appliance')
       .replace(/[^\w\-_]/g, '_')
       .replace(/^_+|_+$/g, '') || 'appliance';
   const previewName = `${cleanPre ? `${cleanPre}_` : ''}spectra_export_${safeMod}_YYYYMMDD_HHMMSS.json`;
@@ -208,40 +208,42 @@ export default function ExportCaptureModal({
 
               {!capturedBundle && (
                 <>
-                  <div className="pt-1 border-t border-purple-900/30">
-                    <label className="block text-[11px] text-gray-300 font-medium mb-1">
-                      {t('attachJoeCsv')}
-                    </label>
-                    <input
-                      type="file"
-                      accept=".csv,.txt,text/csv,text/plain,application/vnd.ms-excel"
-                      onChange={onJoeFileUpload}
-                      className="w-full text-[11px] text-gray-400 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[11px] file:font-medium file:bg-purple-900/50 file:text-purple-300 hover:file:bg-purple-800/60 cursor-pointer"
-                    />
-                    {joeFileName && (
-                      <div className="space-y-1.5 mt-1">
-                        <div className="text-[10px] text-emerald-400 flex items-center gap-1 font-mono">
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span>{t('attachedFile', { file: joeFileName })}</span>
+                  {!isNivona && (
+                    <div className="pt-1 border-t border-purple-900/30">
+                      <label className="block text-[11px] text-gray-300 font-medium mb-1">
+                        {t('attachJoeCsv')}
+                      </label>
+                      <input
+                        type="file"
+                        accept=".csv,.txt,text/csv,text/plain,application/vnd.ms-excel"
+                        onChange={onJoeFileUpload}
+                        className="w-full text-[11px] text-gray-400 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[11px] file:font-medium file:bg-purple-900/50 file:text-purple-300 hover:file:bg-purple-800/60 cursor-pointer"
+                      />
+                      {joeFileName && (
+                        <div className="space-y-1.5 mt-1">
+                          <div className="text-[10px] text-emerald-400 flex items-center gap-1 font-mono">
+                            <Check className="w-3 h-3 text-emerald-400" />
+                            <span>{t('attachedFile', { file: joeFileName })}</span>
+                          </div>
+                          <label className="flex items-center space-x-1.5 text-[11px] text-gray-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={aiEnabled && useAiJoeMatch}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                if (checked && !aiEnabled) {
+                                  onToggleAi(true);
+                                }
+                                setUseAiJoeMatch(checked);
+                              }}
+                              className="rounded bg-black/60 border-zinc-700 text-purple-500"
+                            />
+                            <span>{t('useAiJoeMatchLabel')}</span>
+                          </label>
                         </div>
-                        <label className="flex items-center space-x-1.5 text-[11px] text-gray-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={aiEnabled && useAiJoeMatch}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              if (checked && !aiEnabled) {
-                                onToggleAi(true);
-                              }
-                              setUseAiJoeMatch(checked);
-                            }}
-                            className="rounded bg-black/60 border-zinc-700 text-purple-500"
-                          />
-                          <span>{t('useAiJoeMatchLabel')}</span>
-                        </label>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  )}
 
                   <button
                     onClick={onTriggerDumpCapture}
@@ -252,7 +254,7 @@ export default function ExportCaptureModal({
                     <span>{isDumping ? t('btnSweepingBundle') : t('btnCaptureBundle')}</span>
                   </button>
 
-                  {joeFileName && (
+                  {!isNivona && joeFileName && (
                     <button
                       onClick={() => onCalibrateOffsetsFromJoe(true)}
                       disabled={isDumping || isCalibratingOffsets || exportStatus.loading || !selectedPort}
@@ -283,8 +285,8 @@ export default function ExportCaptureModal({
                     </div>
                   </div>
 
-                  {/* Destination Option 0: Local AI Offset Fixer & Immediate Calibration */}
-                  {(capturedBundle?.joe_ground_truth?.raw_lines?.length > 0 || joeCsvContent) && (
+                  {/* Destination Option 0: Local AI Offset Fixer & Immediate Calibration (Jura J.O.E. only) */}
+                  {!isNivona && (capturedBundle?.joe_ground_truth?.raw_lines?.length > 0 || joeCsvContent) && (
                     <div className="p-2.5 bg-cyan-950/20 border border-cyan-800/50 rounded space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-cyan-300 text-xs flex items-center gap-1.5">

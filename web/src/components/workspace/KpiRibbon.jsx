@@ -7,6 +7,7 @@ function KpiRibbon({
   t,
   hasTelem,
   telem,
+  caps = {},
   statsData,
   totalPreps,
   totalCups,
@@ -18,9 +19,14 @@ function KpiRibbon({
   tankSw,
   traySw,
   beansSw,
+  brewGroupSw,
+  powderChuteSw,
   cleanCount,
   decalcCount,
 }) {
+  const hasFlowmeter = caps?.has_flowmeter !== false;
+  const hasBuEncoder = caps?.has_bu_encoder !== false;
+  const hasBeanSensor = caps?.has_bean_sensor !== false;
   return (
     <section className={`px-4 py-2.5 border-b ${theme.border} ${theme.panelBg}`}>
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-2">
@@ -50,17 +56,37 @@ function KpiRibbon({
           </div>
         </div>
 
-        {/* 3. Brew Unit Encoder */}
-        <div className={`p-2 bg-black/40 border border-gray-800 rounded ${theme.clipClass}`}>
+        {/* 3. Brew Unit Encoder / Brew Group Switch */}
+        <div className={`p-2 bg-black/40 border border-gray-800 rounded ${theme.clipClass}`} title={brewGroupSw?.details || brewGroupSw?.status || ''}>
           <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">
-            {t('kpiBuEncoder')}
+            {brewGroupSw ? (lang === 'cs' ? '⚙️ SPAŘ. JEDN.' : '⚙️ BREW GROUP') : t('kpiBuEncoder')}
           </div>
-          <div className="text-xs font-bold font-mono my-1 text-purple-400">
-            {buPos != null ? `${buPos} / ${buUpper ?? '---'}` : '--- / ---'}
-          </div>
-          <div className="text-[10px] text-gray-500 truncate">
-            {hasTelem ? (telem.bu_position_state || t('kpiOpticalQuad')) : t('kpiStandby')}
-          </div>
+          {brewGroupSw ? (
+            <>
+              <div className={`text-xs font-bold font-mono my-1 ${brewGroupSw.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {txVal(lang, brewGroupSw.badge || (brewGroupSw.ok ? 'OK' : 'CHECK'))}
+              </div>
+              <div className="text-[10px] text-gray-500 truncate">
+                {txVal(lang, brewGroupSw.status || brewGroupSw.details || '')}
+              </div>
+            </>
+          ) : !hasBuEncoder ? (
+            <>
+              <div className="text-xs font-bold font-mono my-1 text-zinc-500">N/A</div>
+              <div className="text-[10px] text-gray-500 truncate">
+                {lang === 'cs' ? 'Bez enkodéru' : 'Not Exposed'}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-xs font-bold font-mono my-1 text-purple-400">
+                {buPos != null ? `${buPos} / ${buUpper ?? '---'}` : '--- / ---'}
+              </div>
+              <div className="text-[10px] text-gray-500 truncate">
+                {hasTelem ? (telem.bu_position_state || t('kpiOpticalQuad')) : t('kpiStandby')}
+              </div>
+            </>
+          )}
         </div>
 
         {/* 4. Water Flow */}
@@ -68,12 +94,23 @@ function KpiRibbon({
           <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">
             {t('kpiWaterFlow')}
           </div>
-          <div className="text-xs font-bold font-mono my-1 text-cyan-400">
-            {flowRate != null ? `${flowRate.toFixed(1)} ml/s` : '--- ml/s'}
-          </div>
-          <div className="text-[10px] text-gray-500 truncate">
-            {hasTelem ? t('kpiFlowVol', { vol: (telem.flow_volume_ml ?? 0).toFixed(1) }) : t('kpiStandby')}
-          </div>
+          {!hasFlowmeter ? (
+            <>
+              <div className="text-xs font-bold font-mono my-1 text-zinc-500">N/A</div>
+              <div className="text-[10px] text-gray-500 truncate">
+                {lang === 'cs' ? 'Bez průtokoměru' : 'Not Exposed'}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-xs font-bold font-mono my-1 text-cyan-400">
+                {flowRate != null ? `${flowRate.toFixed(1)} ml/s` : '--- ml/s'}
+              </div>
+              <div className="text-[10px] text-gray-500 truncate">
+                {hasTelem ? t('kpiFlowVol', { vol: (telem.flow_volume_ml ?? 0).toFixed(1) }) : t('kpiStandby')}
+              </div>
+            </>
+          )}
         </div>
 
         {/* 5. Water Tank */}
@@ -98,19 +135,42 @@ function KpiRibbon({
           <div className="text-[10px] text-gray-500 truncate">{hasTelem ? t('kpiContactSwitch') : t('kpiStandby')}</div>
         </div>
 
-        {/* 7. Bean Hopper */}
-        <div className={`p-2 bg-black/40 border border-gray-800 rounded ${theme.clipClass}`} title={beansSw?.details || beansSw?.status || ''}>
+        {/* 7. Bean Hopper / Powder Chute */}
+        <div
+          className={`p-2 bg-black/40 border border-gray-800 rounded ${theme.clipClass}`}
+          title={powderChuteSw?.details || powderChuteSw?.status || beansSw?.details || beansSw?.status || ''}
+        >
           <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">
-            {t('kpiBeanHopper')}
+            {powderChuteSw ? (lang === 'cs' ? '🥄 NÁSYPKA KÁVY' : '🥄 POWDER CHUTE') : t('kpiBeanHopper')}
           </div>
-          <div className={`text-xs font-bold font-mono my-1 ${beansSw ? (beansSw.ok ? 'text-emerald-400' : 'text-rose-400') : (beansOk != null ? (beansOk ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500')}`}>
-            {beansSw?.details?.includes('Monitored Locally')
-              ? t('kpiLocalEf518d')
-              : (beansSw ? (beansSw.ok ? t('kpiBeansOk') : t('kpiFillBeans')) : (beansOk != null ? (beansOk ? t('kpiBeansOk') : t('kpiFillBeans')) : '---'))}
-          </div>
-          <div className="text-[10px] text-gray-500 truncate" title={beansSw?.details || beansSw?.status || ''}>
-            {beansSw?.details ? txVal(lang, beansSw.details) : (beansOk != null ? (beansOk ? t('kpiHopperCharged') : t('kpiFillBeans')) : t('kpiStandby'))}
-          </div>
+          {powderChuteSw ? (
+            <>
+              <div className={`text-xs font-bold font-mono my-1 ${powderChuteSw.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {txVal(lang, powderChuteSw.badge || (powderChuteSw.ok ? 'OK' : 'OPEN'))}
+              </div>
+              <div className="text-[10px] text-gray-500 truncate">
+                {txVal(lang, powderChuteSw.status || powderChuteSw.details || '')}
+              </div>
+            </>
+          ) : !hasBeanSensor && !beansSw && beansOk == null ? (
+            <>
+              <div className="text-xs font-bold font-mono my-1 text-zinc-500">N/A</div>
+              <div className="text-[10px] text-gray-500 truncate">
+                {lang === 'cs' ? 'Nesledováno' : 'Not Tracked'}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={`text-xs font-bold font-mono my-1 ${beansSw ? (beansSw.ok ? 'text-emerald-400' : 'text-rose-400') : (beansOk != null ? (beansOk ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500')}`}>
+                {beansSw?.details?.includes('Monitored Locally')
+                  ? t('kpiLocalEf518d')
+                  : (beansSw ? (beansSw.ok ? t('kpiBeansOk') : t('kpiFillBeans')) : (beansOk != null ? (beansOk ? t('kpiBeansOk') : t('kpiFillBeans')) : '---'))}
+              </div>
+              <div className="text-[10px] text-gray-500 truncate" title={beansSw?.details || beansSw?.status || ''}>
+                {beansSw?.details ? txVal(lang, beansSw.details) : (beansOk != null ? (beansOk ? t('kpiHopperCharged') : t('kpiFillBeans')) : t('kpiStandby'))}
+              </div>
+            </>
+          )}
         </div>
 
         {/* 8. Cleanings */}

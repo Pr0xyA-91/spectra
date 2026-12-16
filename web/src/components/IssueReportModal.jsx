@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Flag,
   X,
@@ -52,11 +52,17 @@ export default function IssueReportModal({
 
   if (!isOpen) return null;
 
+  const caps = liveData?.capabilities || {};
   const machineModel =
+    statsData?.machine_model ||
     statsData?.identity?.model_name ||
     statsData?.model_family ||
     '';
-  const efCode = statsData?.identity?.ef_code || '';
+  const efCode =
+    caps?.ef_code ||
+    statsData?.ef_code ||
+    statsData?.identity?.ef_code ||
+    '';
   const protocol = liveData?.protocol || statsData?.protocol || '';
   const portType = selectedPort
     ? selectedPort.toUpperCase().startsWith('DEMO')

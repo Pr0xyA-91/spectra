@@ -18,8 +18,8 @@
 #include "win_safe.h"
 #include "zip_extract.h"
 
-#define SPECTRA_BUILD        "20261213.1413"
-#define SPECTRA_VERSION      "Build 20261213.1413"
+#define SPECTRA_BUILD        "20261216.1413"
+#define SPECTRA_VERSION      "Build 20261216.1413"
 #define SPECTRA_EDITION      "Windows Standalone Multi-Manufacturer"
 
 static void print_banner(void) {

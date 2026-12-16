@@ -38,7 +38,10 @@ function OscilloscopeStripChart({
   const protocol = liveData?.protocol || caps.protocol || '';
   const currentTb1 = telem.heater_coffee_c != null ? Number(telem.heater_coffee_c) : null;
   const currentTb2 = telem.heater_steam_c != null ? Number(telem.heater_steam_c) : null;
-  const currentFlow = telem.flow_rate_ml_s != null ? Number(telem.flow_rate_ml_s) : 0.0;
+  const hasFlowmeter = caps.has_flowmeter !== false;
+  const currentFlow = hasFlowmeter
+    ? (telem.flow_rate_ml_s != null ? Number(telem.flow_rate_ml_s) : 0.0)
+    : null;
   const hasTb2 = Boolean(caps.has_steam_temp || telem.is_dual_heater);
   const isNumericUnsupported = Boolean(
     protocol &&
@@ -107,15 +110,20 @@ function OscilloscopeStripChart({
 
   const handleExportCSV = () => {
     if (tb1Data.length === 0) return;
-    const header = 'Sample_Index,Timestamp_ISO,Elapsed_Sec,TB1_Coffee_C,TB2_Steam_C,Flow_Rate_ml_s\n';
+    const header = hasFlowmeter
+      ? 'Sample_Index,Timestamp_ISO,Elapsed_Sec,TB1_Coffee_C,TB2_Steam_C,Flow_Rate_ml_s\n'
+      : 'Sample_Index,Timestamp_ISO,Elapsed_Sec,TB1_Coffee_C,TB2_Steam_C\n';
     const lastMs = sampleTimes[sampleTimes.length - 1] || Date.now();
     const rows = tb1Data
       .map((t1, i) => {
         const tsMs = sampleTimes[i] || lastMs;
         const secAgo = Math.round((lastMs - tsMs) / 1000);
         const t2 = tb2Data[i] ?? '';
-        const fl = flowData[i] ?? 0;
-        return `${i},${new Date(tsMs).toISOString()},-${secAgo}s,${t1},${t2},${fl}`;
+        if (hasFlowmeter) {
+          const fl = flowData[i] ?? 0;
+          return `${i},${new Date(tsMs).toISOString()},-${secAgo}s,${t1},${t2},${fl}`;
+        }
+        return `${i},${new Date(tsMs).toISOString()},-${secAgo}s,${t1},${t2}`;
       })
       .join('\n');
 
@@ -233,8 +241,12 @@ function OscilloscopeStripChart({
       ctx.fillStyle = '#fab387';
       ctx.fillText(hasTb2 ? '■ TB2: ---' : t('oscTb2Single'), padLeft + 110, 14);
 
-      ctx.fillStyle = '#74c7ec';
-      ctx.fillText(`${t('oscFlowPrefix')} ---`, padLeft + 260, 14);
+      ctx.fillStyle = hasFlowmeter ? '#74c7ec' : (theme.textMuted || '#6c7086');
+      ctx.fillText(
+        hasFlowmeter ? `${t('oscFlowPrefix')} ---` : `${t('oscFlowPrefix')} N/A`,
+        padLeft + 260,
+        14
+      );
 
       ctx.textAlign = 'center';
       ctx.fillStyle = isNumericUnsupported ? '#FBBF24' : (theme.textMuted || '#6c7086');
@@ -270,16 +282,22 @@ function OscilloscopeStripChart({
     };
 
     // 1. Water Flow Rate Curve (Cyan / Dashed)
-    if (flowData.length > 0) {
+    if (hasFlowmeter && flowData.length > 0) {
       ctx.strokeStyle = '#74c7ec';
       ctx.lineWidth = 1.8;
       ctx.setLineDash([4, 2]);
       ctx.beginPath();
+      let flowStarted = false;
       flowData.forEach((fl, idx) => {
+        if (fl == null) return;
         const x = ptX(idx);
         const y = ptYFlow(fl);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        if (!flowStarted) {
+          ctx.moveTo(x, y);
+          flowStarted = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
       });
       ctx.stroke();
       ctx.setLineDash([]);
@@ -353,9 +371,15 @@ function OscilloscopeStripChart({
       ctx.fillText(t('oscTb2Single'), padLeft + 115, 14);
     }
 
-    ctx.fillStyle = '#74c7ec';
-    ctx.fillText(`${t('oscFlowPrefix')} ${lastFlow != null ? lastFlow.toFixed(1) : '---'} ml/s`, padLeft + 275, 14);
-  }, [tb1Data, tb2Data, flowData, sampleTimes, canvasSize, theme, hasTb2, isNumericUnsupported, maxSamples, lang, t]);
+    ctx.fillStyle = hasFlowmeter ? '#74c7ec' : (theme.textMuted || '#6c7086');
+    ctx.fillText(
+      hasFlowmeter
+        ? `${t('oscFlowPrefix')} ${lastFlow != null ? lastFlow.toFixed(1) : '---'} ml/s`
+        : `${t('oscFlowPrefix')} N/A`,
+      padLeft + 275,
+      14
+    );
+  }, [tb1Data, tb2Data, flowData, sampleTimes, canvasSize, theme, hasTb2, hasFlowmeter, isNumericUnsupported, maxSamples, lang, t]);
 
   return (
     <div className={`p-3 border rounded ${theme.surfaceClass} space-y-2`}>

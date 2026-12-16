@@ -17,4 +17,3 @@ spectra-hal = { path = "../spectra-hal", features = ["serial"] }
 spectra-core = { path = "../spectra-core" }
 pyo3 = { workspace = true }
 tokio = { workspace = true }
-thiserror = { workspace = true }

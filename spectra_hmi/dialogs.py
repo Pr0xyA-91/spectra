@@ -3,7 +3,6 @@
 
 import os
 import sys
-import re
 import struct
 import shutil
 import subprocess

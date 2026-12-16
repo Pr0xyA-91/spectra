@@ -306,10 +306,22 @@ def main():
         sys.exit(0)
 
     if args.list_models:
+        from drivers import list_drivers
         models = profiles_db.list_supported_models()
-        print(f"Supported Machine Models ({len(models)} profiles):")
+        print(f"Supported Jura Machine Profiles ({len(models)} profiles):")
         for ef, label in models:
             print(f"  * {label:<35} [EF Code: {ef}]")
+        for v_key, v_display, drv_cls in list_drivers():
+            if v_key == "jura":
+                continue
+            try:
+                drv_models = drv_cls().list_supported_models()
+            except Exception:
+                drv_models = []
+            if drv_models:
+                print(f"\nSupported {v_display} Models ({len(drv_models)} models):")
+                for code, label in drv_models:
+                    print(f"  * {label:<35} [Code: {code}]")
         sys.exit(0)
 
     print_banner()
@@ -375,15 +387,26 @@ def main():
             c_str = telem.get("heater_coffee_str", "N/A")
             c_stat = telem.get("heater_coffee_status", "Nominal")
             raw_c = telem.get("heater_coffee_raw", telem.get("heater_ntc_raw", 0))
-            print(f"  ☕ Coffee Thermoblock (TB1)        : {c_str:<12} [{c_stat}] (ADC: 0x{raw_c:04X})")
+            adc_suffix_c = f" (ADC: 0x{raw_c:04X})" if raw_c else ""
+            print(f"  ☕ Coffee Thermoblock (TB1)        : {c_str:<12} [{c_stat}]{adc_suffix_c}")
 
             s_str = telem.get("heater_steam_str", "N/A")
             s_stat = telem.get("heater_steam_status", "")
             raw_s = telem.get("heater_steam_raw", 0)
             if is_dual:
-                print(f"  💨 Steam Thermoblock (TB2)         : {s_str:<12} [{s_stat}] (ADC: 0x{raw_s:04X})")
+                adc_suffix_s = f" (ADC: 0x{raw_s:04X})" if raw_s else ""
+                print(f"  💨 Steam Thermoblock (TB2)         : {s_str:<12} [{s_stat}]{adc_suffix_s}")
             else:
                 print(f"  💨 Steam Thermoblock (TB2)         : Not Installed (Single Heater Model)")
+
+            rail_sensors = [
+                s for s in sensors_data.get("sensors", [])
+                if s.get("id") in ("rail_5v", "rail_24v", "mains_ac")
+            ]
+            if rail_sensors:
+                print("\n[POWER RAILS & AC MAINS TELEMETRY]")
+                for rs in rail_sensors:
+                    print(f"  {rs.get('icon', '*')} {rs['name']:<32}: {rs['status']:<15} [{rs.get('badge', 'OK')}] -> {rs.get('details', '')}")
 
             if "bu_encoder_str" in telem and telem["bu_encoder_str"] != "N/A":
                 raw_pos = telem.get("bu_encoder_pos", 0)
@@ -426,26 +449,103 @@ def main():
 
     # Automated EEPROM Baseline Diff Mode
     if args.diff:
+        import json as _json
         print(f"[*] Auditing and diffing machine against baseline: {args.diff}...")
         conn = serial_io.JuraSerialConnection(target_port, baudrate=args.baud)
         live_dump = {}
+        diff_report = ""
         try:
-            # Read gateways
-            for gw in ["TY:", "TL:", "TY$:", "TL$:", "CS$:", "IC:", "HZ:", "AS:"]:
-                live_dump[gw] = conn.query_ascii(gw, timeout=0.8)
-            # Read EEPROM blocks
-            live_eeprom = {}
-            for addr in range(0x0000, 0x0200, 0x0010):
-                r = conn.query_ascii(f"RT:{addr:04X}", timeout=1.0)
-                if r and r.startswith("rt:"):
-                    payload = r[3:].strip()
-                    for w_idx in range(len(payload) // 4):
-                        live_eeprom[f"{addr + w_idx:04X}"] = payload[w_idx*4 : (w_idx+1)*4]
-            live_dump["eeprom"] = live_eeprom
+            from drivers import detect_driver
+            det_drv, det_ident = detect_driver(conn)
+            det_vendor = (det_drv.vendor or "jura").strip().lower() if det_ident is not None else "jura"
+
+            if det_vendor == "nivona" and hasattr(det_drv, "efsp_read_eeprom_blocks"):
+                blocks = det_drv.efsp_read_eeprom_blocks(conn)
+                if blocks:
+                    live_byte_words = {}
+                    live_word_idx = {}
+                    for blk, bdata in sorted(blocks.items()):
+                        for off in range(0, len(bdata) - 1, 2):
+                            w_val = int.from_bytes(bdata[off:off + 2], "little")
+                            b_addr = blk * 256 + off
+                            live_byte_words[f"{b_addr:04X}"] = w_val
+                            live_word_idx[f"{b_addr // 2:04X}"] = w_val
+
+                    if not os.path.exists(args.diff):
+                        diff_report = f"[-] Nivona EFSP baseline JSON file not found: {args.diff}"
+                    else:
+                        with open(args.diff, "r", encoding="utf-8") as bf:
+                            base_json = _json.load(bf)
+                        base_words = {}
+                        use_word_idx = False
+                        raw_blocks = base_json.get("blocks") or base_json.get("efsp_blocks")
+                        if isinstance(raw_blocks, dict):
+                            for blk_k, blk_v in raw_blocks.items():
+                                blk_i = int(str(blk_k), 0)
+                                b_bytes = bytes.fromhex(blk_v) if isinstance(blk_v, str) else bytes(blk_v)
+                                for off in range(0, len(b_bytes) - 1, 2):
+                                    base_words[f"{blk_i * 256 + off:04X}"] = int.from_bytes(b_bytes[off:off + 2], "little")
+                        elif isinstance(base_json.get("eeprom"), dict):
+                            ee = base_json["eeprom"]
+                            parsed_keys = []
+                            for k, v in ee.items():
+                                k_norm = f"{int(str(k), 16):04X}"
+                                base_words[k_norm] = v if isinstance(v, int) else int(str(v), 16)
+                                parsed_keys.append(int(k_norm, 16))
+                            if parsed_keys and any(pk % 2 == 1 for pk in parsed_keys) and max(parsed_keys) <= 0x07FF:
+                                use_word_idx = True
+                        else:
+                            diff_report = f"[-] Baseline JSON '{args.diff}' lacks 'blocks', 'efsp_blocks', or 'eeprom' mapping."
+
+                        if not diff_report:
+                            live_target = live_word_idx if use_word_idx else live_byte_words
+                            all_addrs = sorted(set(base_words.keys()) | set(live_target.keys()))
+                            diffs = []
+                            for addr in all_addrs:
+                                bv = base_words.get(addr, 0)
+                                lv = live_target.get(addr, 0)
+                                if bv != lv:
+                                    diffs.append((addr, bv, lv))
+
+                            rep_lines = [
+                                "=" * 82,
+                                f"SPECTRA NIVONA EFSP EEPROM DIFF (16-bit LE Words) — {target_port}",
+                                f"Model: {det_ident.model} | Firmware: {det_ident.firmware_version} | Blocks: {len(blocks)}/16",
+                                f"Baseline: {os.path.basename(args.diff)} ({len(all_addrs)} words compared, {len(diffs)} divergent)",
+                                "=" * 82,
+                            ]
+                            if diffs:
+                                addr_hdr = "WordIdx" if use_word_idx else "ByteOff"
+                                rep_lines.append(f"{addr_hdr:<9} | {'Baseline Hex (Dec)':<20} | {'Live Hex (Dec)':<20} | {'Delta'}")
+                                rep_lines.append("-" * 72)
+                                for addr, bv, lv in diffs[:100]:
+                                    rep_lines.append(
+                                        f"0x{addr:<7} | 0x{bv:04X} ({bv:5d})        | 0x{lv:04X} ({lv:5d})        | {lv - bv:+d}"
+                                    )
+                                if len(diffs) > 100:
+                                    rep_lines.append(f"  ... and {len(diffs) - 100} more divergent words.")
+                            else:
+                                rep_lines.append("[+] Zero divergent 16-bit LE words detected.")
+                            rep_lines.append("=" * 82)
+                            diff_report = "\n".join(rep_lines)
+
+            if not diff_report:
+                # Read gateways (Jura / ASCII)
+                for gw in ["TY:", "TL:", "TY$:", "TL$:", "CS$:", "IC:", "HZ:", "AS:"]:
+                    live_dump[gw] = conn.query_ascii(gw, timeout=0.8)
+                # Read EEPROM blocks
+                live_eeprom = {}
+                for addr in range(0x0000, 0x0200, 0x0010):
+                    r = conn.query_ascii(f"RT:{addr:04X}", timeout=1.0)
+                    if r and r.startswith("rt:"):
+                        payload = r[3:].strip()
+                        for w_idx in range(len(payload) // 4):
+                            live_eeprom[f"{addr + w_idx:04X}"] = payload[w_idx*4 : (w_idx+1)*4]
+                live_dump["eeprom"] = live_eeprom
+                diff_report = sc.generate_eeprom_diff_report(live_dump, args.diff, label=target_port)
         finally:
             conn.close()
 
-        diff_report = sc.generate_eeprom_diff_report(live_dump, args.diff, label=target_port)
         print("\n" + diff_report)
 
         if args.export:
@@ -469,7 +569,31 @@ def main():
         sys.stdout.write(f"\r[*] Progress: [{bar}] {pct*100:3.0f}% - {status:<45}")
         sys.stdout.flush()
 
-    with sc.JuraStatsSession(target_port, baudrate=args.baud, log_cb=log_handler) as session:
+    conn = serial_io.JuraSerialConnection(target_port, baudrate=args.baud)
+    detected_vendor = "jura"
+    detected_drv = None
+    detected_ident = None
+    try:
+        from drivers import detect_driver
+        detected_drv, detected_ident = detect_driver(conn)
+        if detected_ident is not None and detected_drv is not None:
+            detected_vendor = (detected_drv.vendor or "jura").strip().lower()
+    except Exception:
+        detected_vendor = "jura"
+        detected_drv = None
+        detected_ident = None
+
+    if detected_vendor != "jura" and detected_drv is not None:
+        from spectra_engine import SpectraSession
+        session = SpectraSession(port_name=target_port, baudrate=args.baud, manufacturer=detected_vendor, conn=conn)
+        session._owns_conn = True
+        session.driver = detected_drv
+        session.identification = detected_ident
+    else:
+        session = sc.JuraStatsSession(target_port, baudrate=args.baud, log_cb=log_handler)
+        session.conn = conn
+
+    with session:
         print()
         success = session.run_interrogation(progress_cb=prog_handler)
         print("\n")

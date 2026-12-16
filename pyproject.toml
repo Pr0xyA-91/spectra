@@ -1,3 +1,17 @@
+[project]
+name = "spectra-diagnostics"
+version = "1.0.0"
+description = "Universal Hardware Telemetry & Logic Board Diagnostics (USB/UART & BLE)"
+requires-python = ">=3.10"
+dependencies = [
+    "bleak>=3.0.0",
+]
+
+[project.optional-dependencies]
+serial = ["pyserial>=3.5"]
+keyring = ["keyring>=24.0.0"]
+dev = ["pytest>=8.0.0"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

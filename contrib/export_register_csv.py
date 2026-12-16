@@ -29,7 +29,7 @@ import json
 import os
 import re
 import sys
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
@@ -37,6 +37,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 import profiles_db
+from drivers.nivona.driver import parse_efsp_ef573_eeprom_block1
 from spectra_stats import decoders as _decoders
 
 
@@ -83,6 +84,47 @@ PLATFORM_FALLBACK_REGISTERS: Dict[int, Tuple[str, str, str, str]] = {
 
 _HEX_WORD_RE = re.compile(r"^[0-9A-Fa-f]{1,4}$")
 
+# Verified Nivona EF573 (Type 0573) EEPROM Block 1 (abs 0x0100..0x01FF) decoded fields.
+# Tuple: (rel_offset, width_label, width_bytes, dotted_key, category, unit, description)
+_EF573_BLOCK1_FIELDS: List[Tuple[int, str, int, str, str, str, str]] = [
+    (0x64, "u8", 1, "grinding_corr_s1_pct", "config", "%", "Grinding correction S1"),
+    (0x65, "u8", 1, "grinding_corr_s12_pct", "config", "%", "Grinding correction S1/S2"),
+    (0x66, "u8", 1, "grinding_corr_s3_pct", "config", "%", "Grinding correction S3"),
+    (0x67, "u8", 1, "water_hardness", "config", "level", "Configured water hardness level"),
+    (0x6C, "u32_le", 4, "beverages.espresso", "counters", "preparations", "Espresso counter"),
+    (0x70, "u32_le", 4, "beverages.coffee", "counters", "preparations", "Coffee (white coffee) counter"),
+    (0x74, "u32_le", 4, "beverages.coffee_lungo", "counters", "preparations", "Coffee Lungo counter"),
+    (0x78, "u32_le", 4, "beverages.americano", "counters", "preparations", "Americano counter"),
+    (0x7C, "u32_le", 4, "beverages.cappuccino", "counters", "preparations", "Cappuccino counter"),
+    (0x80, "u32_le", 4, "beverages.latte_macchiato", "counters", "preparations", "Latte Macchiato counter"),
+    (0x84, "u32_le", 4, "beverages.warm_milk", "counters", "preparations", "Warm Milk counter"),
+    (0x88, "u32_le", 4, "beverages.hot_water", "counters", "preparations", "Hot Water counter"),
+    (0x8C, "u32_le", 4, "beverages.my_coffee", "counters", "preparations", "My Coffee counter"),
+    (0x90, "u32_le", 4, "beverages.steam", "counters", "preparations", "Steam counter"),
+    (0x94, "u32_le", 4, "beverages.ground_coffee", "counters", "preparations", "Ground Coffee counter"),
+    (0x98, "u32_le", 4, "intakes_1_cup", "counters", "preparations", "1-cup beverage intakes"),
+    (0x9C, "u32_le", 4, "intakes_2_cups", "counters", "preparations", "2-cup beverage intakes"),
+    (0xA0, "u32_le", 4, "intakes_total", "counters", "preparations", "Total beverage intakes"),
+    (0xA4, "u32_le", 4, "maintenance.times_cleaned", "maintenance", "cycles", "System cleanings performed"),
+    (0xA8, "u32_le", 4, "maintenance.frother_cleanings", "maintenance", "cycles", "Milk frother cleanings performed"),
+    (0xAC, "u32_le", 4, "maintenance.times_flushed", "maintenance", "cycles", "System flushes / rinses performed"),
+    (0xB0, "u32_le", 4, "maintenance.frother_rinses", "maintenance", "cycles", "Milk frother rinses performed"),
+    (0xB4, "u32_le", 4, "maintenance.filter_rinses", "maintenance", "cycles", "Filter rinses performed"),
+    (0xB8, "u32_le", 4, "maintenance.filter_replacements", "maintenance", "cycles", "Water filter replacements"),
+    (0xBC, "u32_le", 4, "maintenance.times_decalcified", "maintenance", "cycles", "Descaling cycles performed"),
+    (0xC0, "u32_le", 4, "maintenance.app_deliveries", "counters", "preparations", "Bluetooth / app-triggered deliveries"),
+    (0xC4, "u8", 1, "faults.no_heat", "diagnostics", "errors", "No-heat fault counter"),
+    (0xC5, "u8", 1, "faults.ntc", "diagnostics", "errors", "NTC sensor fault counter"),
+    (0xC6, "u8", 1, "faults.brew_unit", "diagnostics", "errors", "Brew unit fault counter"),
+    (0xC7, "u8", 1, "faults.motor_valve", "diagnostics", "errors", "Motor / ceramic valve fault counter"),
+    (0xC8, "u8", 1, "faults.system", "diagnostics", "errors", "System fault counter"),
+    (0xCC, "u32_le", 4, "decalc_counter", "maintenance", "cycles", "Descaling progress counter"),
+    (0xD0, "u32_le", 4, "since_descale_msg", "maintenance", "cycles", "Cycles since descaling prompt"),
+    (0xD6, "u16_le", 2, "cleaning_counter_bu", "maintenance", "cycles", "Brew unit cleaning counter"),
+    (0xDC, "u16_le", 2, "cleaning_counter_foamer", "maintenance", "cycles", "Foamer cleaning counter"),
+    (0xE4, "u32_le", 4, "filter_qty_ml", "maintenance", "ml", "Filter water quantity processed"),
+]
+
 
 def _parse_word_token(tok: Any) -> Optional[str]:
     """Normalize an EEPROM word (int, hex string, or '----' placeholder) to 4-char uppercase hex or '----'."""
@@ -115,21 +157,121 @@ def _parse_addr_key(raw_key: Any) -> Optional[int]:
         return None
 
 
-def load_dump_words(dump_path: str) -> Tuple[Dict[int, str], Dict[str, str]]:
-    """
-    Parse EEPROM words and optional identity hints (`ef_code`, `article_number`, `model_name`)
-    from a JSON capture/patch bundle or plain-text hex dump.
-    """
+def _detect_manufacturer_and_protocol(data: Dict[str, Any]) -> Tuple[str, str, bool]:
+    """Detect normalized manufacturer, protocol, and EFSP block presence from dump JSON."""
+    ident = data.get("identity") if isinstance(data.get("identity"), dict) else {}
+    raw_mfr = data.get("manufacturer") or ident.get("manufacturer") or ""
+    raw_proto = data.get("protocol") or ident.get("protocol") or ""
+    has_efsp_blocks = isinstance(data.get("eeprom_blocks_hex"), dict) and bool(data.get("eeprom_blocks_hex"))
+
+    protocol = str(raw_proto).strip().lower()
+    mfr_str = str(raw_mfr).strip()
+    if mfr_str and mfr_str.lower() not in ("unknown", "n/a", "none"):
+        manufacturer = mfr_str.lower()
+    elif protocol == "efsp_binary" or has_efsp_blocks:
+        manufacturer = "nivona"
+    else:
+        manufacturer = "jura"
+    return manufacturer, protocol, has_efsp_blocks
+
+
+def _decode_efsp_blocks(eeprom_blocks_hex: Dict[str, Any]) -> Tuple[Dict[int, str], Optional[bytes]]:
+    """Decode 256-byte EFSP hex blocks into 16-bit LE words and return Block 1 bytes if present."""
+    words: Dict[int, str] = {}
+    block1_bytes: Optional[bytes] = None
+    for raw_blk_key, raw_hex in eeprom_blocks_hex.items():
+        blk_idx = _parse_addr_key(raw_blk_key)
+        if blk_idx is None or not isinstance(raw_hex, str):
+            continue
+        cleaned_hex = "".join(raw_hex.split())
+        if len(cleaned_hex) < 2 or len(cleaned_hex) % 2 != 0:
+            continue
+        try:
+            blk_bytes = bytes.fromhex(cleaned_hex)
+        except ValueError:
+            continue
+        if blk_idx == 1:
+            block1_bytes = blk_bytes
+        usable_len = len(blk_bytes) - (len(blk_bytes) % 2)
+        for offset in range(0, usable_len, 2):
+            word_addr = (blk_idx * 256 + offset) // 2
+            if 0 <= word_addr <= 0xFFFF:
+                word_val = blk_bytes[offset] | (blk_bytes[offset + 1] << 8)
+                words[word_addr] = f"{word_val:04X}"
+    return words, block1_bytes
+
+
+def _reconstruct_block1_from_words(words: Dict[int, str]) -> Optional[bytes]:
+    """Reconstruct Block 1 (abs bytes 0x0100..0x01FF, words 0x0080..0x00FF) from LE words."""
+    if not any(0x0080 <= addr <= 0x00FF for addr in words):
+        return None
+    buf = bytearray(256)
+    for word_off in range(128):
+        hx = words.get(0x0080 + word_off)
+        if not hx or hx == "----":
+            continue
+        val = int(hx, 16)
+        buf[word_off * 2] = val & 0xFF
+        buf[word_off * 2 + 1] = (val >> 8) & 0xFF
+    return bytes(buf)
+
+
+def _lookup_nested(mapping: Dict[str, Any], dotted_key: str) -> Any:
+    """Resolve a dotted field key (e.g. 'beverages.espresso') from a nested dict."""
+    cur: Any = mapping
+    for part in dotted_key.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def _extract_ef573_block1_rows(block1_bytes: bytes) -> List[List[Any]]:
+    """Parse EFSP Block 1 via `parse_efsp_ef573_eeprom_block1` into annotated CSV rows."""
+    parsed = parse_efsp_ef573_eeprom_block1(block1_bytes)
+    if not parsed:
+        return []
+    rows: List[List[Any]] = []
+    for rel_off, width_label, width_bytes, field_key, category, unit, desc in _EF573_BLOCK1_FIELDS:
+        val = _lookup_nested(parsed, field_key)
+        if val is None or isinstance(val, dict):
+            continue
+        abs_off = 0x0100 + rel_off
+        hex_val = f"{int(val):0{width_bytes * 2}X}"
+        rows.append([
+            f"B01:0x{rel_off:02X}",
+            f"0x{abs_off:04X}",
+            width_label,
+            hex_val,
+            int(val),
+            field_key,
+            "mapped",
+            category,
+            unit,
+            f"{desc} (EFSP Block 1 +0x{rel_off:02X}, {width_label})",
+        ])
+    return rows
+
+
+def _load_dump_payload(dump_path: str) -> Dict[str, Any]:
+    """Load EEPROM words, identity hints, manufacturer, protocol, and EFSP block data."""
     with open(dump_path, "r", encoding="utf-8-sig") as f:
         raw_text = f.read()
 
     words: Dict[int, str] = {}
     hints: Dict[str, str] = {}
+    manufacturer = "jura"
+    protocol = ""
+    is_efsp = False
+    block1_bytes: Optional[bytes] = None
     stripped = raw_text.lstrip()
 
     if stripped.startswith("{"):
         data = json.loads(raw_text)
         if isinstance(data, dict):
+            manufacturer, protocol, has_efsp_blocks = _detect_manufacturer_and_protocol(data)
+            is_efsp = has_efsp_blocks or protocol == "efsp_binary"
+
             ident = data.get("identity") if isinstance(data.get("identity"), dict) else data
             for k_src, k_dst in (
                 ("ef_code", "ef_code"),
@@ -141,15 +283,36 @@ def load_dump_words(dump_path: str) -> Tuple[Dict[int, str], Dict[str, str]]:
                 if val and val.lower() not in ("unknown", "n/a", "none") and k_dst not in hints:
                     hints[k_dst] = val
 
-            raw_map = data.get("eeprom_words")
-            if not isinstance(raw_map, dict):
-                raw_map = data.get("non_zero_eeprom") if isinstance(data.get("non_zero_eeprom"), dict) else data
-            for k, v in raw_map.items():
-                addr = _parse_addr_key(k)
-                word = _parse_word_token(v)
-                if addr is not None and word is not None:
-                    words[addr] = word
-        return words, hints
+            raw_map: Optional[Dict[str, Any]] = None
+            if isinstance(data.get("eeprom_words"), dict):
+                raw_map = data["eeprom_words"]
+            elif isinstance(data.get("non_zero_eeprom"), dict):
+                raw_map = data["non_zero_eeprom"]
+            elif not is_efsp:
+                raw_map = data
+
+            if isinstance(raw_map, dict):
+                for k, v in raw_map.items():
+                    addr = _parse_addr_key(k)
+                    word = _parse_word_token(v)
+                    if addr is not None and word is not None:
+                        words[addr] = word
+
+            if has_efsp_blocks:
+                blk_words, block1_bytes = _decode_efsp_blocks(data["eeprom_blocks_hex"])
+                for addr, word in blk_words.items():
+                    words.setdefault(addr, word)
+            elif is_efsp and words:
+                block1_bytes = _reconstruct_block1_from_words(words)
+
+        return {
+            "words": words,
+            "hints": hints,
+            "manufacturer": manufacturer,
+            "protocol": protocol,
+            "is_efsp": is_efsp,
+            "block1_bytes": block1_bytes,
+        }
 
     for line in raw_text.splitlines():
         clean = line.strip()
@@ -167,7 +330,23 @@ def load_dump_words(dump_path: str) -> Tuple[Dict[int, str], Dict[str, str]]:
             if word is not None and 0 <= base_addr + offset <= 0xFFFF:
                 words[base_addr + offset] = word
 
-    return words, hints
+    return {
+        "words": words,
+        "hints": hints,
+        "manufacturer": manufacturer,
+        "protocol": protocol,
+        "is_efsp": is_efsp,
+        "block1_bytes": block1_bytes,
+    }
+
+
+def load_dump_words(dump_path: str) -> Tuple[Dict[int, str], Dict[str, str]]:
+    """
+    Parse EEPROM words and optional identity hints (`ef_code`, `article_number`, `model_name`)
+    from a JSON capture/patch bundle or plain-text hex dump.
+    """
+    payload = _load_dump_payload(dump_path)
+    return payload["words"], payload["hints"]
 
 
 def resolve_spec_for_words(
@@ -176,12 +355,17 @@ def resolve_spec_for_words(
     spec_path: Optional[str] = None,
     ef_code: Optional[str] = None,
     article_number: Optional[str] = None,
+    manufacturer: str = "jura",
 ) -> Optional[Dict[str, Any]]:
     """Resolve the best matching `docs/models/*.json` specification without hardcoding any model."""
     if spec_path:
         with open(spec_path, "r", encoding="utf-8") as f:
             loaded = json.load(f)
             return loaded if isinstance(loaded, dict) else None
+
+    # Gate Jura 0x007E/0x007F article decoding and Jura model-spec fallback strictly to Jura dumps.
+    if manufacturer.strip().lower() != "jura":
+        return None
 
     ef = str(ef_code or hints.get("ef_code") or "").strip()
     art = str(article_number or hints.get("article_number") or "").strip()
@@ -216,8 +400,11 @@ def resolve_spec_for_words(
     return None
 
 
-def _build_register_annotations(spec: Optional[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
-    """Merge `custom_registers`, `verified_offsets`, and platform fallback registers."""
+def _build_register_annotations(
+    spec: Optional[Dict[str, Any]],
+    manufacturer: str = "jura",
+) -> Dict[int, Dict[str, str]]:
+    """Merge `custom_registers`, `verified_offsets`, and Jura platform fallback registers."""
     annotations: Dict[int, Dict[str, str]] = {}
     if isinstance(spec, dict):
         vo = spec.get("verified_offsets")
@@ -290,15 +477,16 @@ def _build_register_annotations(spec: Optional[Dict[str, Any]]) -> Dict[int, Dic
                     "description": str(meta.get("description") or existing.get("description") or "").strip(),
                 }
 
-    for addr, (fb_name, fb_cat, fb_unit, fb_desc) in PLATFORM_FALLBACK_REGISTERS.items():
-        if addr not in annotations:
-            annotations[addr] = {
-                "name": fb_name,
-                "status": "platform",
-                "category": fb_cat,
-                "unit": fb_unit,
-                "description": fb_desc,
-            }
+    if manufacturer.strip().lower() == "jura":
+        for addr, (fb_name, fb_cat, fb_unit, fb_desc) in PLATFORM_FALLBACK_REGISTERS.items():
+            if addr not in annotations:
+                annotations[addr] = {
+                    "name": fb_name,
+                    "status": "platform",
+                    "category": fb_cat,
+                    "unit": fb_unit,
+                    "description": fb_desc,
+                }
 
     return annotations
 
@@ -313,8 +501,15 @@ def export_register_csv(
     delimiter: str = ";",
 ) -> Tuple[str, int, Optional[Dict[str, Any]]]:
     """Export an annotated EEPROM register CSV from `dump_path` and return `(output_path, word_count, matched_spec)`."""
-    words, hints = load_dump_words(dump_path)
-    if not words:
+    payload = _load_dump_payload(dump_path)
+    words: Dict[int, str] = payload["words"]
+    hints: Dict[str, str] = payload["hints"]
+    manufacturer: str = payload["manufacturer"]
+    is_efsp: bool = bool(payload["is_efsp"])
+    block1_bytes: Optional[bytes] = payload["block1_bytes"]
+    is_jura = manufacturer.strip().lower() == "jura"
+
+    if not words and not (is_efsp and block1_bytes):
         raise ValueError(f"No EEPROM words found in {dump_path}")
 
     spec = resolve_spec_for_words(
@@ -323,8 +518,9 @@ def export_register_csv(
         spec_path=spec_path,
         ef_code=ef_code,
         article_number=article_number,
+        manufacturer=manufacturer,
     )
-    annotations = _build_register_annotations(spec)
+    annotations = _build_register_annotations(spec, manufacturer=manufacturer)
 
     if not output_path:
         stem, _ = os.path.splitext(dump_path)
@@ -332,10 +528,17 @@ def export_register_csv(
 
     with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=delimiter)
-        writer.writerow(["Address", "Hex", "Decimal", "Name", "Status", "Category", "Unit", "Description"])
+        if is_efsp:
+            writer.writerow(["Address", "ByteOffset", "Width", "Hex", "Decimal", "Name", "Status", "Category", "Unit", "Description"])
+            if block1_bytes is not None:
+                for row in _extract_ef573_block1_rows(block1_bytes):
+                    writer.writerow(row)
+        else:
+            writer.writerow(["Address", "Hex", "Decimal", "Name", "Status", "Category", "Unit", "Description"])
+
         for addr in sorted(words):
             hx = words[addr]
-            is_identity = addr in IDENTITY_REGISTERS
+            is_identity = is_jura and (addr in IDENTITY_REGISTERS)
             if is_identity and not include_identity:
                 hx = "----"
                 dec: Any = ""
@@ -358,12 +561,15 @@ def export_register_csv(
                 unit = meta.get("unit", "")
                 desc = meta.get("description", "")
 
-            writer.writerow([f"0x{addr:04X}", hx, dec, name, status, category, unit, desc])
+            if is_efsp:
+                writer.writerow([f"0x{addr:04X}", f"0x{addr * 2:04X}", "u16_le", hx, dec, name, status, category, unit, desc])
+            else:
+                writer.writerow([f"0x{addr:04X}", hx, dec, name, status, category, unit, desc])
 
     return output_path, len(words), spec
 
 
-def main(argv: Optional[list] = None) -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Export any SPECTRA EEPROM dump or capture bundle to an annotated register CSV."
     )
@@ -382,7 +588,7 @@ def main(argv: Optional[list] = None) -> int:
         default=";",
         help="CSV column delimiter (default ';' for European Excel compatibility; pass ',' for standard CSV)",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(list(argv) if argv is not None else None)
 
     out_path, count, spec = export_register_csv(
         args.dump,

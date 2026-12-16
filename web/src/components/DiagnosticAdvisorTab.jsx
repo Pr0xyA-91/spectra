@@ -1,16 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import {
   ShieldCheck,
-  AlertTriangle,
-  CheckCircle2,
   Wrench,
   FileText,
   Download,
   Coffee,
   Sparkles,
-  Layers,
-  ChevronRight,
-  Info,
   Power,
   RefreshCw,
   Upload,
@@ -19,7 +14,7 @@ import {
   Sliders,
   X,
 } from 'lucide-react';
-import { createTranslator, txAdvisorCard, txBeverageName, txVal } from '../i18n/translations';
+import { createTranslator, txAdvisorCard, txBeverageName } from '../i18n/translations';
 import { safeExternalUrl } from '../utils/urlSafety';
 
 const MAX_REF_FILE_BYTES = 10 * 1024 * 1024; // 10 MiB client-side upload guard
@@ -532,6 +527,12 @@ function DiagnosticAdvisorTab({
     );
   }
 
+  const currentLiveData = liveData ?? liveDataRef?.current;
+  const isSingleHeater =
+    currentLiveData?.capabilities?.is_dual_heater === false ||
+    currentLiveData?.telemetry?.is_dual_heater === false;
+  const isNivonaVendor = statsData?.vendor === 'Nivona';
+
   // Calculate health score & cards from real interrogated statsData
   const healthScore = statsData.health_score ?? 95;
   const advisorCards = statsData.advisor_cards || [];
@@ -560,10 +561,10 @@ function DiagnosticAdvisorTab({
                 {t('scorecardTitle')}
               </div>
               <div className="text-lg font-black font-mono text-gray-200">
-                {statsData?.machine_model || 'Jura IMPRESSA XJ5 Pro'}
+                {statsData?.machine_model || 'Coffee Appliance'}
               </div>
               <div className="text-xs text-gray-400">
-                {t('protocolLabel')} <span className="font-mono text-sky-400">{statsData?.protocol_mode || 'Plain ASCII'}</span> | {t('powerLabel')} <span className="font-mono text-gray-300">{statsData?.power_spec || '230V / 50Hz'}</span>
+                {t('protocolLabel')} <span className="font-mono text-sky-400">{statsData?.protocol_mode || '---'}</span> | {t('powerLabel')} <span className="font-mono text-gray-300">{statsData?.power_spec || '230V / 50Hz'}</span>
               </div>
             </div>
 
@@ -688,7 +689,13 @@ function DiagnosticAdvisorTab({
                 onChange={(e) => setChecklist({ ...checklist, chk2: e.target.checked })}
                 className="mt-0.5 rounded accent-sky-500"
               />
-              <span>{t('chk2')}</span>
+              <span>
+                {isSingleHeater
+                  ? (lang === 'cs'
+                      ? 'Kontrola tepelných pojistek a kontinuity (TB1: 0,1 Ω)'
+                      : 'Safety thermal cutoff continuity (TB1: 0.1Ω)')
+                  : t('chk2')}
+              </span>
             </label>
             <label className="flex items-start space-x-2.5 cursor-pointer text-gray-300 hover:text-white">
               <input
@@ -851,6 +858,7 @@ function DiagnosticAdvisorTab({
               </div>
 
               {/* Wrong Counters? Fix Machine Offsets via J.O.E. CSV or Legacy Screenshot */}
+              {!isNivonaVendor && (
               <div className="pt-3 border-t border-gray-800/90 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center space-x-1.5 text-[11px] font-bold text-amber-300 uppercase">
@@ -1042,6 +1050,7 @@ function DiagnosticAdvisorTab({
                   </div>
                 )}
               </div>
+              )}
             </div>
           )}
         </div>
@@ -1066,6 +1075,7 @@ function DiagnosticAdvisorTab({
             {beverages.map((bev) => {
               const count = bev.count || 0;
               const pct = totalPreps > 0 ? (count / totalPreps) * 100 : 0;
+              const bevCat = bev.type || bev.category || '';
               return (
                 <div key={bev.code} className="space-y-1">
                   <div className="flex items-center justify-between text-xs font-mono">
@@ -1079,9 +1089,9 @@ function DiagnosticAdvisorTab({
                   <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        bev.type === 'Milk'
+                        bevCat === 'Milk'
                           ? 'bg-purple-500'
-                          : bev.type === 'Water'
+                          : bevCat === 'Water'
                           ? 'bg-cyan-500'
                           : 'bg-amber-500'
                       }`}

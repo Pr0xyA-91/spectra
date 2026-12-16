@@ -2,7 +2,6 @@
 """SPECTRA HMI legacy GTK3 visual inspector dialog."""
 
 import os
-import threading
 from typing import Dict, List, Optional, Any
 
 try:
