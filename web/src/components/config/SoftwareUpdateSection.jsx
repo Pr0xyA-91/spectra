@@ -1,4 +1,3 @@
-import React from 'react';
 import { Download, ExternalLink, RefreshCw, X, ShieldCheck } from 'lucide-react';
 import { safeExternalUrl } from '../../utils/urlSafety';
 

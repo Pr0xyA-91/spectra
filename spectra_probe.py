@@ -25,8 +25,6 @@ import re
 import csv
 import json
 import time
-import shutil
-import subprocess
 import datetime
 import argparse
 from typing import Dict, Any, Optional, Tuple, List
@@ -1155,6 +1153,147 @@ def generate_mock_python_code(gateways: Dict[str, str], eeprom: Dict[int, int], 
     return "\n".join(lines)
 
 
+def _capture_nivona_efsp_bundle(
+    conn,
+    nivona_drv,
+    ident,
+    joe_data: Optional[Dict[str, Any]] = None,
+    on_progress=None,
+    use_ollama: bool = False,
+    ollama_model: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Capture complete Nivona EFSP binary bundle (SVE/SF/SEL/SEQ, 16x256B SER blocks, SMA/SMI)."""
+    from drivers.nivona.driver import build_efsp_telegram
+
+    raw_ident = str(getattr(ident, "raw_ident", "") or "").strip()
+    sve_str = raw_ident.split(" (", 1)[0].strip() if raw_ident else ""
+    sf_str = raw_ident.split(" (", 1)[1].rstrip(")").strip() if " (" in raw_ident else ""
+    sel_str = str(getattr(ident, "serial_number", "") or "").strip()
+    seq_str = ""
+    if hasattr(conn, "write") and hasattr(conn, "read"):
+        try:
+            seq_raw = nivona_drv._efsp_xfer(
+                conn,
+                build_efsp_telegram(ord("E"), ord("Q")),
+                expected_len=20,
+                timeout=0.6,
+            )
+            if seq_raw and len(seq_raw) >= 18 and seq_raw[1] == ord("E") and seq_raw[2] == ord("Q"):
+                seq_str = seq_raw[3:18].decode("ascii", errors="replace").strip("\x00 ")
+        except Exception:
+            pass
+
+    gateways = {
+        "SVE": sve_str,
+        "SF": sf_str,
+        "SEL": sel_str,
+        "SEQ": seq_str,
+    }
+
+    eeprom_blocks_hex: Dict[str, str] = {}
+    eeprom: Dict[int, int] = {}
+    for blk in range(16):
+        if not getattr(conn, "is_open", True):
+            raise IOError("Serial port disconnected during EFSP EEPROM sweep.")
+        if on_progress:
+            on_progress(int((blk / 16) * 100), blk * 128)
+        raw_blk = nivona_drv._efsp_read_eeprom_block(conn, blk)
+        if raw_blk and len(raw_blk) >= 256:
+            blk_bytes = bytes(raw_blk[:256])
+            eeprom_blocks_hex[f"{blk:02X}"] = blk_bytes.hex()
+            for offset in range(0, 256, 2):
+                word_addr = (blk * 256 + offset) // 2
+                eeprom[word_addr] = blk_bytes[offset] | (blk_bytes[offset + 1] << 8)
+        else:
+            eeprom_blocks_hex[f"{blk:02X}"] = "00" * 256
+            base_word = blk * 128
+            for idx in range(128):
+                eeprom[base_word + idx] = 0
+    if on_progress:
+        on_progress(100, 2048)
+
+    sma_snap: Dict[str, Optional[int]] = {}
+    for ch in (1, 10, 11, 12):
+        sma_snap[f"A{ch:02d}"] = nivona_drv._efsp_read_analog(conn, ch)
+    smi_snap: Dict[str, Optional[int]] = {}
+    for ch in (3, 7, 9, 11):
+        smi_snap[f"D{ch:02d}"] = nivona_drv._efsp_read_digital(conn, ch)
+    live_sensors: Dict[str, Any] = {
+        "sma": sma_snap,
+        "smi": smi_snap,
+    }
+    if sma_snap.get("A01") is not None and 0 < int(sma_snap["A01"]) < 2000:
+        live_sensors["thermoblock_c"] = round(int(sma_snap["A01"]) / 10.0, 1)
+
+    fw_ver = str(getattr(ident, "firmware_version", "") or sve_str).strip()
+    m_ef = re.search(r"(EF[A-Z0-9_]+)", fw_ver.upper())
+    if m_ef:
+        ef_code = m_ef.group(1)
+    elif len(sve_str) >= 4 and sve_str[:4].isdigit():
+        ef_code = f"EF{sve_str[:4].lstrip('0') or sve_str[:4]}"
+    else:
+        ef_code = "EF573"
+
+    model_name = (joe_data or {}).get("model_name") or getattr(ident, "model", "") or f"Nivona CafeRomatica ({ef_code})"
+    article_num = sve_str[:4] if len(sve_str) >= 4 and sve_str[:4].isdigit() else ef_code
+    identity = {
+        "manufacturer": "Nivona",
+        "protocol": "efsp_binary",
+        "ef_code": ef_code,
+        "model_name": model_name,
+        "firmware": fw_ver,
+        "serial_number": sel_str or "N/A",
+        "pcb_serial": seq_str or "N/A",
+        "article_number": article_num,
+        "production_date": "N/A",
+        "platform_family": f"Eugster/Frismag EFSP ({ef_code})",
+        "address_width": 4,
+        "max_words": 2048,
+    }
+
+    correlations = correlate_with_joe(eeprom, joe_data or {}, use_ollama=use_ollama, ollama_model=ollama_model) if joe_data else {}
+
+    try:
+        import offset_db_sync
+        offset_db_ver = offset_db_sync.get_offset_db_version()
+    except Exception:
+        offset_db_ver = f"bundled-{BUILD_NUMBER}"
+
+    effective_sensor_map: Dict[str, Any] = {}
+    if profiles_db:
+        try:
+            effective_sensor_map = profiles_db.get_effective_sensor_map(
+                ef_code=ef_code,
+                article_number=article_num,
+                model_name=model_name,
+            )
+        except Exception:
+            effective_sensor_map = {}
+
+    return {
+        "manufacturer": "Nivona",
+        "protocol": "efsp_binary",
+        "metadata": {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "spectra_build": BUILD_NUMBER,
+            "offset_db_version": offset_db_ver,
+            "probe_version": "1.1.0",
+            "port": getattr(conn, "raw_port_label", getattr(conn, "port_name", "UNKNOWN")),
+            "manufacturer": "Nivona",
+            "protocol": "efsp_binary",
+        },
+        "identity": identity,
+        "gateways": gateways,
+        "live_sensors": live_sensors,
+        "joe_ground_truth": joe_data or {},
+        "correlations": correlations,
+        "sensor_map": effective_sensor_map,
+        "mock_python_snippet": "",
+        "eeprom_blocks_hex": eeprom_blocks_hex,
+        "eeprom_words": {f"{addr:04X}": f"{val:04X}" for addr, val in sorted(eeprom.items())},
+    }
+
+
 def capture_machine_bundle(
     conn,
     joe_data: Optional[Dict[str, Any]] = None,
@@ -1167,6 +1306,36 @@ def capture_machine_bundle(
     Safely interrogate gateways, sweep EEPROM, decode identity,
     correlate ground truth, and return self-contained capture bundle dictionary.
     """
+    detected_vendor = str(getattr(conn, "_detected_vendor", "") or "").strip().lower()
+    wire_mode = getattr(conn, "wire_mode", None)
+    is_sc = bool(getattr(conn, "_is_smart_connect", False))
+    is_demo = bool(getattr(conn, "is_demo", False))
+    demo_vendor = str(getattr(conn, "demo_vendor", "jura") or "jura").strip().lower()
+
+    if detected_vendor == "nivona" or (
+        wire_mode is None and not is_sc and not (is_demo and demo_vendor != "nivona")
+    ):
+        try:
+            from drivers.nivona.driver import NivonaDriver
+            nivona_drv = NivonaDriver()
+            efsp_ident = nivona_drv._efsp_probe(conn)
+            if efsp_ident is None:
+                efsp_ident = nivona_drv.probe(conn)
+            if efsp_ident is not None and getattr(efsp_ident, "vendor", "") == "Nivona":
+                proto_up = str(getattr(efsp_ident, "protocol_name", "") or "").upper()
+                if "EFSP" in proto_up or (detected_vendor == "nivona" and not is_demo):
+                    return _capture_nivona_efsp_bundle(
+                        conn,
+                        nivona_drv,
+                        efsp_ident,
+                        joe_data=joe_data,
+                        on_progress=on_progress,
+                        use_ollama=use_ollama,
+                        ollama_model=ollama_model,
+                    )
+        except Exception:
+            pass
+
     gateways = query_gateways(conn)
 
     # Determine geometry & address width
@@ -1345,9 +1514,18 @@ def build_text_report(bundle: Dict[str, Any]) -> str:
     ])
 
     eeprom = bundle["eeprom_words"]
-    sample_addrs = sorted(int(k, 16) for k, v in eeprom.items() if v > 0)
+    def _parse_word_val(raw_val: Any) -> int:
+        if isinstance(raw_val, int):
+            return raw_val
+        try:
+            return int(str(raw_val), 16)
+        except ValueError:
+            return 0
+
+    normalized_words = {int(k, 16): _parse_word_val(v) for k, v in eeprom.items()}
+    sample_addrs = sorted(addr for addr, val in normalized_words.items() if val > 0)
     for addr in sample_addrs[:80]:
-        val = eeprom[f"0x{addr:04X}"]
+        val = normalized_words[addr]
         out.append(f"  0x{addr:04X} : {val:>6}  (0x{val:04X})")
     if len(sample_addrs) > 80:
         out.append(f"  ... and {len(sample_addrs) - 80} more non-zero words in full JSON bundle.")
@@ -1397,6 +1575,7 @@ def upload_capture_to_community_repo(
         return False, "No capture data or file path provided.", None
 
     ident = data.get("identity", {})
+    manufacturer = str(data.get("manufacturer") or ident.get("manufacturer") or "Jura")
     offset_fix = data.get("ai_offset_fix") or data.get("override")
     fix_dict = offset_fix if isinstance(offset_fix, dict) else {}
     model_name = fix_dict.get("model_name") or ident.get("model_name") or "Unknown"
@@ -1404,7 +1583,11 @@ def upload_capture_to_community_repo(
     serial_number = str(fix_dict.get("serial_number") or ident.get("serial_number") or "N/A")
     market_region = str(fix_dict.get("market_region") or ident.get("market_region") or "N/A")
     gateways = data.get("gateways", {})
-    firmware = gateways.get("TY:", "").replace("ty:", "").strip()
+    ty_raw = str(gateways.get("TY:", "") or "")
+    if ty_raw and ty_raw != "[NO_REPLY]":
+        firmware = ty_raw.replace("ty:", "").replace("TY:", "").strip()
+    else:
+        firmware = str(gateways.get("SVE") or ident.get("firmware") or "").strip()
     words_count = len(data.get("eeprom_words", {}))
     has_joe = bool(data.get("joe_ground_truth", {}).get("raw_lines"))
     metadata = data.get("metadata") or {}
@@ -1435,7 +1618,7 @@ def upload_capture_to_community_repo(
         title = f"[Capture] {safe_model} (Article {safe_article})"
     header = (
         f"### Machine Details\n"
-        f"- **Manufacturer**: {github_auth.sanitize_issue_text(str(ident.get('manufacturer', 'Jura')), max_chars=80)}\n"
+        f"- **Manufacturer**: {github_auth.sanitize_issue_text(manufacturer, max_chars=80)}\n"
         f"- **Model Name**: {safe_model}\n"
         f"- **Article Number**: {safe_article}\n"
         f"- **Serial Number**: {safe_serial}\n"

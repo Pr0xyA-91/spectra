@@ -192,6 +192,34 @@ def _clean_article_number(article_number: Optional[str]) -> str:
     return art
 
 
+def _spec_declared_articles(spec: Optional[dict]) -> set:
+    """Return normalized hardware article numbers explicitly declared by a model spec."""
+    arts = set()
+    if not isinstance(spec, dict):
+        return arts
+    single = _clean_article_number(spec.get("article_number"))
+    if single:
+        arts.add(single)
+    for a in spec.get("article_numbers") or []:
+        cleaned = _clean_article_number(a)
+        if cleaned:
+            arts.add(cleaned)
+    return arts
+
+
+def spec_matches_article(spec: Optional[dict], article_number: Optional[str]) -> bool:
+    """Return True if spec matches the given hardware article (or if either side has no article)."""
+    if not isinstance(spec, dict):
+        return False
+    art_clean = _clean_article_number(article_number)
+    if not art_clean:
+        return True
+    declared = _spec_declared_articles(spec)
+    if not declared:
+        return True
+    return art_clean in declared
+
+
 def get_model_spec(ef_code_or_art: str, article_number: Optional[str] = None) -> Optional[dict]:
     """Retrieve detailed model specification if available in docs/models/ (article-first disambiguation)."""
     art_clean = _clean_article_number(article_number)
@@ -323,18 +351,43 @@ def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> 
 
         # 2. Load model specification from docs/models/*.json (article-first disambiguation)
         spec = get_model_spec(raw_model_or_ef, article_number=art_clean or None)
+        is_sw_fallback_spec = bool(spec and art_clean and not spec_matches_article(spec, art_clean))
+        _IDENTITY_KEYS = frozenset({
+            "model_family", "appliance_type", "article_number", "article_numbers", "market_regions"
+        })
 
         if matched_profile is None:
             if spec:
                 matched_profile = copy.deepcopy(DEFAULT_PROFILE)
-                matched_profile.update(spec)
+                if is_sw_fallback_spec:
+                    for k, v in spec.items():
+                        if v is not None and k not in _IDENTITY_KEYS:
+                            matched_profile[k] = copy.deepcopy(v)
+                    matched_profile["article_number"] = art_clean
+                    matched_profile["_software_fallback_spec"] = True
+                else:
+                    matched_profile.update(spec)
             else:
                 matched_profile = copy.deepcopy(DEFAULT_PROFILE)
         elif spec:
-            # Merge model-specific specifications on top of base profiles_data.json fields
+            # Merge model-specific specifications on top of base profiles_data.json fields.
+            # If matched only via software-version fallback for an uncatalogued article number,
+            # inherit technical layout/offsets without stamping the other model's identity.
             for k, v in spec.items():
                 if v is not None:
+                    if is_sw_fallback_spec and k in _IDENTITY_KEYS:
+                        continue
                     matched_profile[k] = copy.deepcopy(v)
+            if is_sw_fallback_spec:
+                matched_profile["article_number"] = art_clean
+                matched_profile["_software_fallback_spec"] = True
+
+        # Guard base profiles_data.json identity when an explicit hardware article differs
+        if art_clean and not (spec and not is_sw_fallback_spec):
+            base_art = _clean_article_number(matched_profile.get("article_number"))
+            if base_art and base_art != art_clean:
+                matched_profile["article_number"] = art_clean
+                matched_profile["_software_fallback_profile"] = True
 
         if len(_PROFILE_LOOKUP_CACHE) >= 512:
             _PROFILE_LOOKUP_CACHE.pop(next(iter(_PROFILE_LOOKUP_CACHE)), None)

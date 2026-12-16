@@ -925,7 +925,6 @@ if HAS_GTK:
             val_hex = model.get_value(tree_iter, 2)
             name = model.get_value(tree_iter, 5)
             desc = model.get_value(tree_iter, 6)
-            cat = model.get_value(tree_iter, 7)
 
             dialog = Gtk.Dialog(
                 title=f"Map Register 0x{addr:04X} — Persist Model Specification",

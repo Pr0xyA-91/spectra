@@ -82,9 +82,22 @@ def _is_partial_eeprom(eeprom_words: Any, sess: Any = None, ty_str: str = "") ->
     return len(eeprom_words) < _expected_full_eeprom_words(sess, ty_str)
 
 
+def _is_jura_offset_session(sess: Any) -> bool:
+    """Return True when no non-Jura SpectraSession blocks Jura J.O.E. EEPROM offset calibration."""
+    if sess is None:
+        return True
+    telem = getattr(sess, "telemetry", None)
+    if telem is not None and not isinstance(telem, dict):
+        return False
+    if not hasattr(sess, "apply_local_offset_override"):
+        return False
+    vendor = str(getattr(sess, "detected_vendor", "jura") or "jura").strip().lower()
+    return vendor == "jura"
+
+
 def _merge_eeprom_into_session(sess: Any, raw_words: Any) -> int:
     """Merge swept/cached EEPROM words into an active JuraStatsSession.last_eeprom dictionary."""
-    if sess is None or not raw_words:
+    if sess is None or not raw_words or not hasattr(sess, "apply_local_offset_override"):
         return 0
     parsed = _parse_eeprom_words_map(raw_words)
     if not parsed:
@@ -131,7 +144,6 @@ class PostCloudAiRoutesMixin:
                 return True
 
             try:
-                import spectra_probe
                 success, msg, issue_url = spectra_probe.upload_capture_to_community_repo(
                     bundle_data=bundle,
                     open_browser=False
@@ -543,7 +555,6 @@ class PostCloudAiRoutesMixin:
         elif url.path == "/api/ai/calibrate_offsets":
             try:
                 import spectra_ai
-                import spectra_probe
                 if not spectra_ai.is_ai_enabled():
                     self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
                     return True
@@ -644,6 +655,14 @@ class PostCloudAiRoutesMixin:
         # 23. API: Save & Immediately Apply Local EEPROM Offset Override
         elif url.path == "/api/offsets/apply_local":
             try:
+                with _session_lock:
+                    if not _is_jura_offset_session(_wstate._active_session):
+                        self._send_json({
+                            "success": False,
+                            "error": "J.O.E. EEPROM word offset calibration is currently Jura-only.",
+                        })
+                        return True
+
                 capture_id = str(data.get("capture_id") or "").strip()
                 override = data.get("override")
                 if not isinstance(override, dict):
@@ -685,7 +704,7 @@ class PostCloudAiRoutesMixin:
 
                 updated_stats = None
                 with _session_lock:
-                    if _wstate._active_session is not None:
+                    if _wstate._active_session is not None and hasattr(_wstate._active_session, "apply_local_offset_override"):
                         if capture_id:
                             with _capture_cache_lock:
                                 cb = _cached_captures.get(capture_id) or {}
@@ -694,7 +713,7 @@ class PostCloudAiRoutesMixin:
                             _merge_eeprom_into_session(_wstate._active_session, data.get("eeprom_words"))
                         if _wstate._active_session.apply_local_offset_override(override_data=saved):
                             updated_stats = _wstate._active_session.get_structured_summary()
-                            score, cards = compute_advisor_health(updated_stats, {})
+                            score, cards = compute_advisor_health(updated_stats, updated_stats.get("live_sensors") or {})
                             updated_stats["health_score"] = score
                             updated_stats["advisor_cards"] = cards
                             _wstate._last_stats_cache = updated_stats
@@ -806,8 +825,15 @@ class PostCloudAiRoutesMixin:
         # 24. API: Calibrate EEPROM Offsets from Uploaded CSV, .txt Notes, or Screenshot (Overview Flow)
         elif url.path in ("/api/offsets/calibrate_upload", "/api/offsets/calibrate"):
             try:
+                with _session_lock:
+                    if not _is_jura_offset_session(_wstate._active_session):
+                        self._send_json({
+                            "success": False,
+                            "error": "J.O.E. EEPROM word offset calibration is currently Jura-only.",
+                        })
+                        return True
+
                 import spectra_ai
-                import spectra_probe
                 if not spectra_ai.is_ai_enabled():
                     self._send_json({"success": False, "error": "Local AI is turned OFF. Enable Local AI first."})
                     return True
@@ -853,13 +879,20 @@ class PostCloudAiRoutesMixin:
                     sess = _wstate._active_session
                     sess_snapshot = sess
                     if sess is not None:
+                        if not _is_jura_offset_session(sess):
+                            self._send_json({
+                                "success": False,
+                                "error": "J.O.E. EEPROM word offset calibration is currently Jura-only.",
+                            })
+                            return True
                         if not port and getattr(sess, "port_name", ""):
                             port = str(sess.port_name).strip()
                         if eeprom_words is None and getattr(sess, "last_eeprom", None):
                             eeprom_words = {f"0x{k:04X}": v for k, v in sess.last_eeprom.items()}
                         ty_str = ty_str or str(sess.ef_code or "")
                         model_name = model_name or str(sess.model_family or "")
-                        article_number = article_number or str((sess.telemetry or {}).get("article_number") or "")
+                        _sess_tel = sess.telemetry if isinstance(getattr(sess, "telemetry", None), dict) else {}
+                        article_number = article_number or str(_sess_tel.get("article_number") or "")
 
                 # Overview flow MUST sweep the full 512-word (or 256-word 2-digit) EEPROM whenever
                 # we only have a partial (~72-word) interrogation snapshot and counter ground-truth was supplied.
@@ -1020,10 +1053,14 @@ class PostCloudAiRoutesMixin:
 
                 updated_stats = None
                 with _session_lock:
-                    if _wstate._active_session is not None and getattr(_wstate._active_session, "last_eeprom", None):
+                    if (
+                        _wstate._active_session is not None
+                        and hasattr(_wstate._active_session, "apply_local_offset_override")
+                        and getattr(_wstate._active_session, "last_eeprom", None)
+                    ):
                         if _wstate._active_session.apply_local_offset_override():
                             updated_stats = _wstate._active_session.get_structured_summary()
-                            score, cards = compute_advisor_health(updated_stats, {})
+                            score, cards = compute_advisor_health(updated_stats, updated_stats.get("live_sensors") or {})
                             updated_stats["health_score"] = score
                             updated_stats["advisor_cards"] = cards
                             _wstate._last_stats_cache = updated_stats
@@ -1121,7 +1158,6 @@ class PostCloudAiRoutesMixin:
         elif url.path == "/api/offsets/contribute":
             try:
                 import machine_library
-                import spectra_probe
 
                 capture_id = str(data.get("capture_id") or "").strip()
                 override = data.get("override")
@@ -1161,10 +1197,14 @@ class PostCloudAiRoutesMixin:
                 updated_stats = None
                 if res.get("success"):
                     with _session_lock:
-                        if _wstate._active_session is not None and getattr(_wstate._active_session, "last_eeprom", None):
+                        if (
+                            _wstate._active_session is not None
+                            and hasattr(_wstate._active_session, "apply_local_offset_override")
+                            and getattr(_wstate._active_session, "last_eeprom", None)
+                        ):
                             if _wstate._active_session.apply_local_offset_override():
                                 updated_stats = _wstate._active_session.get_structured_summary()
-                                score, cards = compute_advisor_health(updated_stats, {})
+                                score, cards = compute_advisor_health(updated_stats, updated_stats.get("live_sensors") or {})
                                 updated_stats["health_score"] = score
                                 updated_stats["advisor_cards"] = cards
                                 _wstate._last_stats_cache = updated_stats

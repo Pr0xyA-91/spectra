@@ -247,14 +247,14 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
 
     catalog_by_key: Dict[str, Dict[str, Any]] = {}
 
-    def _get_or_init(key: str, ef_code: str, model_family: str) -> Dict[str, Any]:
+    def _get_or_init(key: str, ef_code: str, model_family: str, manufacturer: str = "") -> Dict[str, Any]:
         if key not in catalog_by_key:
             catalog_by_key[key] = {
                 "id": key,
                 "ef_code": ef_code,
                 "model_family": model_family or ef_code or key,
                 "series": "",
-                "manufacturer": "Jura",
+                "manufacturer": manufacturer or "Jura",
                 "article_numbers": [],
                 "sources": [],
                 "active_source": "Built-in Profile",
@@ -269,6 +269,8 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
                 "notes": "",
                 "is_connected_match": False,
             }
+        elif manufacturer:
+            catalog_by_key[key]["manufacturer"] = manufacturer
         return catalog_by_key[key]
 
     # 1. Built-in profiles (profiles_data.json)
@@ -278,7 +280,8 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
         ef = _norm_ef(ef_raw)
         if not ef:
             continue
-        entry = _get_or_init(ef, ef, str(prof.get("model_family") or ef))
+        prof_mfr = str(prof.get("manufacturer") or prof.get("vendor") or "").strip()
+        entry = _get_or_init(ef, ef, str(prof.get("model_family") or ef), manufacturer=prof_mfr)
         if "Built-in Profile" not in entry["sources"]:
             entry["sources"].append("Built-in Profile")
         prods = [p.get("name", "") for p in (prof.get("products") or []) if isinstance(p, dict) and p.get("name")]
@@ -308,7 +311,8 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
             key = f"{ef}#{art_primary}"
         else:
             key = ef or art_primary or str(spec.get("model_family") or "SPEC")
-        entry = _get_or_init(key, ef, str(spec.get("model_family") or key))
+        spec_mfr = str(spec.get("manufacturer") or spec.get("vendor") or "").strip()
+        entry = _get_or_init(key, ef, str(spec.get("model_family") or key), manufacturer=spec_mfr)
         entry["series"] = str(spec.get("series") or entry["series"] or "")
         entry["has_verified_spec"] = True
         if "Verified Model Spec" not in entry["sources"]:
@@ -355,7 +359,8 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
             if sspec.get("article_number") and str(sspec["article_number"]).strip() not in arts_in:
                 arts_in.append(str(sspec["article_number"]).strip())
             key = str(mid or ef or (f"ART_{arts_in[0]}" if arts_in else "SYNCED"))
-            entry = _get_or_init(key, ef, str(sspec.get("model_family") or key))
+            sspec_mfr = str(sspec.get("manufacturer") or sspec.get("vendor") or "").strip()
+            entry = _get_or_init(key, ef, str(sspec.get("model_family") or key), manufacturer=sspec_mfr)
             entry["series"] = str(sspec.get("series") or entry["series"] or "")
             entry["has_synced_pack"] = True
             entry["has_verified_spec"] = True
@@ -374,6 +379,37 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
                 entry["maintenance_labels"] = [m["name"] for m in sv_offsets["maintenance"]]
             if sspec.get("notes"):
                 entry["notes"] = str(sspec["notes"])
+
+    # 2c. Nivona CafeRomatica / NIVO driver catalog (drivers/nivona/driver.py)
+    try:
+        from drivers.nivona.driver import NIVONA_MODEL_CATALOG as _nivona_catalog
+    except ImportError:
+        _nivona_catalog = {}
+
+    if isinstance(_nivona_catalog, dict):
+        for n_code, n_title in _nivona_catalog.items():
+            code_str = str(n_code or "").strip()
+            title_str = str(n_title or "").strip()
+            if not code_str or not title_str:
+                continue
+            m_ef = re.search(r"(EF[A-Z0-9_]+)", title_str.upper())
+            if code_str.upper().startswith("EF"):
+                ef_val = code_str.upper()
+            elif m_ef:
+                ef_val = m_ef.group(1)
+            else:
+                ef_val = code_str
+
+            n_key = ef_val if (ef_val.startswith("EF") and ef_val in catalog_by_key) else f"NIVONA_{code_str}"
+            entry = _get_or_init(n_key, ef_val, title_str, manufacturer="Nivona")
+            if not entry["series"]:
+                entry["series"] = "NIVO" if "NIVO" in title_str.upper() else "CafeRomatica"
+            if "Nivona Driver Catalog" not in entry["sources"]:
+                entry["sources"].append("Nivona Driver Catalog")
+            if n_key.startswith("NIVONA_"):
+                entry["active_source"] = "Nivona Driver Catalog"
+            if not entry["notes"]:
+                entry["notes"] = f"Eugster/Frismag EFSP / Nivona Model Code {code_str}"
 
     # 3. Layer 1 (Highest): Local calibrated overrides (~/.config/spectra/eeprom_overrides.json)
     for ov_key, ov in overrides.items():
@@ -401,7 +437,8 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
         if not target_key:
             target_key = ef or ov_key
 
-        entry = _get_or_init(target_key, ef, mname or target_key)
+        ov_mfr = str(ov.get("manufacturer") or ov.get("vendor") or "").strip()
+        entry = _get_or_init(target_key, ef, mname or target_key, manufacturer=ov_mfr)
         entry["has_local_override"] = True
         entry["override_key"] = ov_key
         if "Local Override" not in entry["sources"]:
@@ -512,13 +549,21 @@ def build_offset_patch_payload(
     except Exception:
         odb_ver = f"bundled-{version.BUILD_NUMBER}"
 
+    mfr = str(
+        override.get("manufacturer")
+        or override.get("vendor")
+        or ident.get("manufacturer")
+        or ident.get("vendor")
+        or "Jura"
+    ).strip() or "Jura"
+
     patch: Dict[str, Any] = {
         "schema": SCHEMA_PATCH_V1,
         "build": version.BUILD_NUMBER,
         "offset_db_version": odb_ver,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "identity": {
-            "manufacturer": ident.get("manufacturer") or "Jura",
+            "manufacturer": mfr,
             "ef_code": ef_code,
             "article_number": art,
             "model_name": model_name,
@@ -526,6 +571,7 @@ def build_offset_patch_payload(
             "market_region": market_reg,
         },
         "override": {
+            "manufacturer": mfr,
             "ef_code": ef_code,
             "article_number": art,
             "model_name": model_name,
@@ -572,7 +618,16 @@ def import_offset_patch(raw_payload: Any, model_key: Optional[str] = None) -> Tu
         if not any(str(candidate.get(k) or ident.get(k) or "").strip() for k in ("model_name", "article_number", "serial_number")):
             return False, "Offset patch contains zero valid product/maintenance addresses or identity overrides.", None
 
+    mfr = str(
+        candidate.get("manufacturer")
+        or candidate.get("vendor")
+        or ident.get("manufacturer")
+        or ident.get("vendor")
+        or ""
+    ).strip()
+
     override_to_save = {
+        "manufacturer": mfr or "Jura",
         "ef_code": _norm_ef(candidate.get("ef_code") or ident.get("ef_code") or ""),
         "article_number": str(candidate.get("article_number") or ident.get("article_number") or "").strip(),
         "model_name": str(candidate.get("model_name") or ident.get("model_name") or "Imported Machine").strip(),

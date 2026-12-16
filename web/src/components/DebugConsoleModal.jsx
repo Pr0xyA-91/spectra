@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Terminal,
   Bug,
@@ -15,9 +15,6 @@ import {
   Radio,
   Search,
   Check,
-  AlertCircle,
-  AlertTriangle,
-  Info,
 } from 'lucide-react';
 import { createTranslator } from '../i18n/translations';
 import { copyTextSafe } from '../utils/fetchSafe';
@@ -111,7 +108,7 @@ export default function DebugConsoleModal({ isOpen, onClose, lang = 'en' }) {
     try {
       await fetch('/api/debug/clear', { method: 'POST' });
       fetchStatus();
-    } catch (e) {}
+    } catch {}
   };
 
   const handleStopAi = async () => {
@@ -123,7 +120,7 @@ export default function DebugConsoleModal({ isOpen, onClose, lang = 'en' }) {
         body: JSON.stringify({ action: 'stop' }),
       });
       setTimeout(fetchStatus, 600);
-    } catch (e) {
+    } catch {
     } finally {
       setStoppingAi(false);
     }

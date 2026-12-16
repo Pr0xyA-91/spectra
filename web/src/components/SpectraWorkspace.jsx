@@ -4,7 +4,7 @@ import { Zap, AlertTriangle, Database, Download, X } from 'lucide-react';
 import AiStatusBar from './AiStatusBar';
 import ErrorBoundary from './ErrorBoundary';
 import DiagnosticAdvisorTab from './DiagnosticAdvisorTab';
-import { createTranslator } from '../i18n/translations';
+import { createTranslator, txVal } from '../i18n/translations';
 import { THEMES, computeSpectraActivity } from './workspace/workspaceHelpers';
 import { useSelfUpdater } from './workspace/useSelfUpdater';
 import { useOffsetDbSync } from './workspace/useOffsetDbSync';
@@ -23,7 +23,7 @@ import {
 } from './workspace/TelemetryTabsView';
 
 export { THEMES };
-export const FALLBACK_BUILD = '20261213.1413';
+export const FALLBACK_BUILD = '20261215.1435';
 
 const SensorsTabView = React.lazy(() => import('./workspace/SensorsTabView'));
 const MemMapperTab = React.lazy(() => import('./MemMapperTab'));
@@ -185,7 +185,6 @@ export default function SpectraWorkspace({
     aiEnabled,
     aiTransition,
     aiModel,
-    setAiModel,
     aiTask,
     aiDownload,
     aiSystem,
@@ -215,6 +214,9 @@ export default function SpectraWorkspace({
     availablePorts,
     selectedPort,
     setSelectedPort,
+    connectionMode,
+    isScanningPorts,
+    switchConnectionMode,
     activePortRef,
     pollFailCountRef,
     isConnected,
@@ -227,7 +229,6 @@ export default function SpectraWorkspace({
     setConnectionStatusText,
     lastTimestamp,
     liveData,
-    setLiveData,
     statsData,
     setStatsData,
     interrogationProgress,
@@ -473,11 +474,12 @@ export default function SpectraWorkspace({
   // Derived Telemetry Values (EMPTY until machine is read)
   const effectiveBuild = liveBuild || debugSummary?.build || FALLBACK_BUILD;
   const telem = liveData.telemetry || {};
+  const liveCaps = liveData.capabilities || {};
   const hasTelem = isConnected && telem && Object.keys(telem).length > 0;
   const coffeeTemp = hasTelem && telem.heater_coffee_c != null ? telem.heater_coffee_c : null;
   const buPos = hasTelem && telem.bu_encoder_pos != null ? telem.bu_encoder_pos : null;
   const buUpper = hasTelem && telem.bu_encoder_upper != null ? telem.bu_encoder_upper : null;
-  const flowRate = hasTelem && telem.flow_rate_ml_s != null ? telem.flow_rate_ml_s : null;
+  const flowRate = hasTelem && liveCaps.has_flowmeter !== false && telem.flow_rate_ml_s != null ? telem.flow_rate_ml_s : null;
   const beansOk = hasTelem && telem.beans_ok != null ? telem.beans_ok : null;
   const opticalDelta = hasTelem && telem.optical_delta != null ? telem.optical_delta : null;
 
@@ -486,6 +488,8 @@ export default function SpectraWorkspace({
   const traySw = hasTelem ? (liveData?.switches || []).find((s) => s.id === 'drip_tray') : null;
   const filterSw = hasTelem ? (liveData?.switches || []).find((s) => s.id === 'claris_filter') : null;
   const beansSw = hasTelem ? (liveData?.switches || []).find((s) => s.id === 'bean_hopper') : null;
+  const brewGroupSw = hasTelem ? (liveData?.switches || []).find((s) => s.id === 'brew_group') : null;
+  const powderChuteSw = hasTelem ? (liveData?.switches || []).find((s) => s.id === 'powder_chute') : null;
 
   // Interrogation Metrics (EMPTY until machine is read)
   const totalPreps = statsData?.total_preparations ?? null;
@@ -548,6 +552,9 @@ export default function SpectraWorkspace({
           onOpenOffsetDb={handleOpenOffsetDb}
           selectedPort={selectedPort}
           availablePorts={availablePorts}
+          connectionMode={connectionMode}
+          isScanningPorts={isScanningPorts}
+          onSwitchConnectionMode={switchConnectionMode}
           onSelectPort={handleSelectPort}
           onRefreshPorts={handleRefreshPorts}
           onQuerySensors={handleQuerySensorsClick}
@@ -685,6 +692,7 @@ export default function SpectraWorkspace({
         t={t}
         hasTelem={hasTelem}
         telem={telem}
+        caps={liveCaps}
         statsData={statsData}
         totalPreps={totalPreps}
         totalCups={totalCups}
@@ -696,6 +704,8 @@ export default function SpectraWorkspace({
         tankSw={tankSw}
         traySw={traySw}
         beansSw={beansSw}
+        brewGroupSw={brewGroupSw}
+        powderChuteSw={powderChuteSw}
         cleanCount={cleanCount}
         decalcCount={decalcCount}
       />
@@ -734,6 +744,7 @@ export default function SpectraWorkspace({
               theme={theme}
               lang={lang}
               statsData={statsData}
+              liveData={liveData}
               liveDataRef={liveDataRef}
               machineModel={liveData?.machine_model || ''}
               selectedPort={selectedPort}
@@ -840,6 +851,8 @@ export default function SpectraWorkspace({
           <CommandInjectorTabView
             theme={theme}
             t={t}
+            liveData={liveData}
+            statsData={statsData}
             txCommand={txCommand}
             setTxCommand={setTxCommand}
             txResponseHistory={txResponseHistory}
@@ -1123,8 +1136,24 @@ export default function SpectraWorkspace({
         </div>
         <div className="flex items-center space-x-4 font-mono text-[10px] text-gray-500">
           <span>TB1: {coffeeTemp != null ? `${coffeeTemp.toFixed(1)}°C` : '---'}</span>
-          <span>{lang === 'cs' ? 'PRŮTOK' : 'FLOW'}: {flowRate != null ? `${flowRate.toFixed(1)} ml/s` : '---'}</span>
-          <span>BU: {buPos != null ? `${buPos} tk` : '---'}</span>
+          <span>
+            {lang === 'cs' ? 'PRŮTOK' : 'FLOW'}:{' '}
+            {liveCaps.has_flowmeter === false
+              ? 'N/A'
+              : flowRate != null
+              ? `${flowRate.toFixed(1)} ml/s`
+              : '---'}
+          </span>
+          <span>
+            BU:{' '}
+            {liveCaps.has_bu_encoder === false
+              ? brewGroupSw
+                ? txVal(lang, brewGroupSw.badge)
+                : 'N/A'
+              : buPos != null
+              ? `${buPos} tk`
+              : '---'}
+          </span>
           <span>{t('footerPoll')} {isPolling ? '1.1s' : t('footerPollOff')}</span>
           <span>{t('footerTimestamp')} {lastTimestamp || '---'}</span>
         </div>

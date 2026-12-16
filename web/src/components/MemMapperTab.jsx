@@ -473,7 +473,7 @@ function MemMapperTab({
         body: JSON.stringify({
           candidates,
           context_registers: contextRegisters,
-          machine_model: machineModel || currentLive?.machine_model || 'Kalerm/Jura UART Machine',
+          machine_model: machineModel || currentLive?.machine_model || 'Coffee Machine',
           model: aiModel || ''
         })
       });
@@ -723,7 +723,7 @@ function MemMapperTab({
             READ-ONLY DIFFERENTIAL SCOPE
           </span>
           <span className="text-xs text-zinc-400 font-mono hidden md:inline">
-            {mapperInfo?.model_family || 'Jura Logic Board'} (EF: {mapperInfo?.ef_code || '---'}) | {mapperInfo?.max_words || 512} Words | {mapperInfo?.address_width || 4}-Digit Hex
+            {mapperInfo?.model_family || 'Coffee Machine Logic Board'} (EF: {mapperInfo?.ef_code || '---'}) | {summary?.total_words || mapperInfo?.max_words || 512} Words | {mapperInfo?.address_width || 4}-Digit Hex
           </span>
         </div>
 

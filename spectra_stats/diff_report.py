@@ -19,7 +19,6 @@ def generate_eeprom_diff_report(
     against a baseline dump (file path or dictionary) or a model specification.
     """
     baseline_data = {}
-    baseline_spec = None
     baseline_name = "Baseline"
 
     if isinstance(baseline_source, str):

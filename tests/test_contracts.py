@@ -158,6 +158,38 @@ class TestCrossLayerContracts(unittest.TestCase):
                             hits.append(f"{rel}: {reason}")
         self.assertEqual(hits, [], f"Found stale Ollama references: {hits}")
 
+    def test_no_local_import_shadowing_in_spectra_web(self):
+        """Guard against local `import X` inside route methods shadowing module-level imports (UnboundLocalError)."""
+        import ast
+
+        web_pkg = os.path.join(REPO_ROOT, "spectra_web")
+        shadows = []
+        for fn in sorted(os.listdir(web_pkg)):
+            if not fn.endswith(".py"):
+                continue
+            path = os.path.join(web_pkg, fn)
+            with open(path, "r", encoding="utf-8") as f:
+                tree = ast.parse(f.read(), path)
+            mod_imports = set()
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        mod_imports.add(a.asname or a.name.split(".")[0])
+                elif isinstance(node, ast.ImportFrom):
+                    for a in node.names:
+                        mod_imports.add(a.asname or a.name)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for sub in ast.walk(node):
+                        if sub is node:
+                            continue
+                        if isinstance(sub, (ast.Import, ast.ImportFrom)):
+                            for a in sub.names:
+                                nm = a.asname or a.name.split(".")[0]
+                                if nm in mod_imports:
+                                    shadows.append(f"spectra_web/{fn}:{sub.lineno} in {node.name}() shadows {nm!r}")
+        self.assertEqual(shadows, [], f"Local imports shadow module-level imports: {shadows}")
+
 
 if __name__ == "__main__":
     unittest.main()

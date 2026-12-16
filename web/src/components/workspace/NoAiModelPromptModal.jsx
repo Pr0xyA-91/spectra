@@ -1,4 +1,3 @@
-import React from 'react';
 import { Cpu, X, Settings, Download } from 'lucide-react';
 
 const FALLBACK_AI_PROMPT_MODELS = [

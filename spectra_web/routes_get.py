@@ -51,8 +51,59 @@ class GetRoutesMixin:
     """Domain-grouped GET endpoint handlers mixed into SpectraApiHandler."""
 
     def _get_telemetry_and_exports(self, url, params) -> bool:
-        # 1. API: List Serial Ports
+        # 1. API: List Serial or Wireless BLE Ports
         if url.path == "/api/ports":
+            want_ble = params.get("ble", ["0"])[0].strip().lower() in ("1", "true", "yes")
+            if want_ble:
+                ble_ports: List[str] = []
+                try:
+                    import asyncio
+                    from bleak import BleakScanner
+                    from drivers.nivona.ble_transport import (
+                        NIVONA_BLE_SERVICE_UUID,
+                        NIVONA_BLE_MANUFACTURER_ID,
+                    )
+                    from drivers.jura.ble_transport import (
+                        JURA_BLE_ADV_SERVICE_SHORT,
+                        JURA_BLE_MANUFACTURER_ID,
+                        JURA_BLE_SERVICE_DEFAULT,
+                    )
+
+                    async def _scan_all_ble() -> List[str]:
+                        found: List[str] = []
+                        devices = await BleakScanner.discover(timeout=3.5, return_adv=True)
+                        for addr, (dev, adv) in devices.items():
+                            uuids = [u.lower() for u in (adv.service_uuids or [])]
+                            mfr_data = adv.manufacturer_data or {}
+                            name = (dev.name or adv.local_name or "").strip()
+                            name_low = name.lower()
+                            if (
+                                NIVONA_BLE_SERVICE_UUID in uuids
+                                or NIVONA_BLE_MANUFACTURER_ID in mfr_data
+                            ):
+                                label = name or "Nivona BLE"
+                                found.append(f"ble://{addr} ({label})")
+                            elif (
+                                JURA_BLE_SERVICE_DEFAULT in uuids
+                                or JURA_BLE_ADV_SERVICE_SHORT in uuids
+                                or JURA_BLE_MANUFACTURER_ID in mfr_data
+                                or "bluefrog" in name_low
+                                or "tt214h" in name_low
+                                or "smart connect" in name_low
+                            ):
+                                label = name or "Jura Smart Connect"
+                                found.append(f"ble://jura:{addr} ({label})")
+                        return found
+
+                    for p_label in asyncio.run(_scan_all_ble()):
+                        if p_label not in ble_ports:
+                            ble_ports.append(p_label)
+                except Exception:
+                    pass
+                ble_ports.append("ble://demo (Nivona BLE Demo)")
+                ble_ports.append("ble://jura:demo (Jura Smart Connect BLE Demo)")
+                self._send_json(ble_ports)
+                return True
             ports = serial_io.list_serial_ports()
             self._send_json(ports)
             return True
@@ -97,7 +148,9 @@ class GetRoutesMixin:
                     eff_mfr = manufacturer
                     if eff_mfr == "auto":
                         p_up = port.upper()
-                        if "NIVONA" in p_up:
+                        if p_up.startswith("BLE://JURA:"):
+                            eff_mfr = "jura"
+                        elif p_up.startswith("BLE://") or any(tok in p_up for tok in ("NIVONA", "NICR", "NIVO")):
                             eff_mfr = "nivona"
                         elif "LAMANTI-KL" in p_up or "KALERM" in p_up:
                             eff_mfr = "lamanti-kl"
@@ -106,19 +159,66 @@ class GetRoutesMixin:
                         elif getattr(_wstate._active_session, "detected_vendor", None):
                             eff_mfr = str(getattr(_wstate._active_session, "detected_vendor")).lower()
 
-                    _sess_art = (
-                        (_wstate._active_session.telemetry or {}).get("article_number")
-                        or (_wstate._active_session.profile or {}).get("article_number")
-                    )
+                    _sess_telem_obj = getattr(_wstate._active_session, "telemetry", None)
+                    _sess_telem = _sess_telem_obj if isinstance(_sess_telem_obj, dict) else {}
+                    _sess_prof = _wstate._active_session.profile if isinstance(getattr(_wstate._active_session, "profile", None), dict) else {}
+                    _sess_art = _sess_telem.get("article_number") or _sess_prof.get("article_number")
+                    if not _sess_art and _sess_telem_obj is not None and not isinstance(_sess_telem_obj, dict):
+                        _ident_obj = getattr(_sess_telem_obj, "identification", None) or getattr(_wstate._active_session, "identification", None)
+                        if _ident_obj is not None:
+                            _cand_art = str(getattr(_ident_obj, "article_number", "") or "").strip()
+                            if _cand_art and _cand_art.upper() not in ("N/A", "UNKNOWN", "NONE"):
+                                _sess_art = _cand_art
                     data = sc.query_live_sensors(
                         port_name=norm_port,
                         conn=_wstate._active_session.conn,
-                        profile=_wstate._active_session.profile,
-                        is_legacy=_wstate._active_session.is_legacy_cleartext,
+                        profile=_sess_prof or None,
+                        is_legacy=bool(getattr(_wstate._active_session, "is_legacy_cleartext", False)),
                         fast_poll=fast_poll,
                         manufacturer=eff_mfr,
                         article_number=_sess_art,
                     )
+                    _conn = _wstate._active_session.conn
+                    _conn_vendor = getattr(_conn, "_detected_vendor", None)
+                    _cached_spec_sess = getattr(_conn, "_cached_spectra_session", None)
+                    _res_vendor = None
+                    if isinstance(data, dict):
+                        _res_vendor = data.get("vendor") or (data.get("capabilities") or {}).get("vendor")
+                    _eff_detected = str(_res_vendor or _conn_vendor or "").strip().lower()
+                    if not _conn_vendor and _eff_detected:
+                        try:
+                            setattr(_conn, "_detected_vendor", _eff_detected)
+                            _conn_vendor = _eff_detected
+                        except Exception:
+                            pass
+
+                    if _cached_spec_sess is not None or (_eff_detected and _eff_detected not in ("jura", "auto")):
+                        from spectra_engine import SpectraSession
+                        if not isinstance(_wstate._active_session, SpectraSession):
+                            _promoted = _cached_spec_sess if isinstance(_cached_spec_sess, SpectraSession) else None
+                            if _promoted is None:
+                                _promoted = SpectraSession(
+                                    port_name=norm_port,
+                                    manufacturer=_eff_detected or "nivona",
+                                    conn=_conn,
+                                )
+                                try:
+                                    setattr(_conn, "_cached_spectra_session", _promoted)
+                                except Exception:
+                                    pass
+                            _promoted._owns_conn = True
+                            try:
+                                _wstate._active_session.conn = None
+                            except Exception:
+                                pass
+                            _wstate._active_session = _promoted
+                        else:
+                            _wstate._active_session._owns_conn = True
+                    elif _conn_vendor and not getattr(_wstate._active_session, "detected_vendor", None):
+                        try:
+                            setattr(_wstate._active_session, "detected_vendor", _conn_vendor)
+                        except Exception:
+                            pass
 
                     if isinstance(data, dict):
                         data.setdefault("timestamp", time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -247,21 +347,61 @@ class GetRoutesMixin:
                     pass
                 return True
 
-            score, _ = compute_advisor_health(summary, {})
-            if is_cs:
-                checklist = [
-                    ("Vizuální kontrola silikonových hadiček a mosazných spojek", True),
-                    ("Kontrola tepelných pojistek a kontinuity (TB1: 0,1 Ω, TB2: 0,1 Ω)", True),
-                    ("Provedení odvápnění a ověření impulzů průtokoměru", True),
-                    ("Očištění kontaktů mikrospínače odkapní misky", True),
-                ]
+            score, _ = compute_advisor_health(summary, summary.get("live_sensors") or {})
+            _telem_d = summary.get("telemetry") if isinstance(summary.get("telemetry"), dict) else {}
+            _ls_d = summary.get("live_sensors") if isinstance(summary.get("live_sensors"), dict) else {}
+            _ls_telem_d = _ls_d.get("telemetry") if isinstance(_ls_d.get("telemetry"), dict) else {}
+            _vendor_low = str(summary.get("vendor") or summary.get("manufacturer") or "jura").strip().lower()
+            _is_dual_heater = bool(
+                _telem_d.get("is_dual_heater")
+                if "is_dual_heater" in _telem_d
+                else _ls_telem_d.get("is_dual_heater", _vendor_low == "jura")
+            )
+            if _vendor_low == "nivona":
+                if is_cs:
+                    checklist = [
+                        ("Vizuální kontrola tlakových hadiček a těsnění spařovací jednotky", True),
+                        ("Kontrola tepelné pojistky termobloku (TB1: 0,1 Ω) a NTC čidla", True),
+                        ("Provedení odvápnění, proplachu napěňovače a ověření průtokoměru", True),
+                        ("Vyčištění vyjímatelné spařovací jednotky a kontaktů odkapní misky", True),
+                    ]
+                else:
+                    checklist = [
+                        ("Visual inspection of pressure hoses & brew unit O-ring seals", True),
+                        ("Primary thermoblock thermal cutoff continuity (TB1: 0.1Ω) & NTC check", True),
+                        ("Descaling cycle, frother rinse & flowmeter verification", True),
+                        ("Clean removable brew group rails & drip tray contact sensors", True),
+                    ]
+            elif not _is_dual_heater:
+                if is_cs:
+                    checklist = [
+                        ("Vizuální kontrola silikonových hadiček a mosazných spojek", True),
+                        ("Kontrola tepelné pojistky a kontinuity primárního termobloku (TB1: 0,1 Ω)", True),
+                        ("Provedení odvápnění a ověření impulzů průtokoměru", True),
+                        ("Očištění kontaktů mikrospínače odkapní misky", True),
+                    ]
+                else:
+                    checklist = [
+                        ("Visual inspection of silicone pressure lines & brass fittings", True),
+                        ("Primary thermoblock thermal cutoff continuity (TB1: 0.1Ω)", True),
+                        ("Descaling cycle execution & flowmeter verification", True),
+                        ("Clean microswitch contact leaves on rear chassis", True),
+                    ]
             else:
-                checklist = [
-                    ("Visual inspection of silicone pressure lines & brass fittings", True),
-                    ("Safety thermal cutoff continuity (TB1: 0.1Ω, TB2: 0.1Ω)", True),
-                    ("Descaling cycle execution & flowmeter verification", True),
-                    ("Clean microswitch contact leaves on rear chassis", True),
-                ]
+                if is_cs:
+                    checklist = [
+                        ("Vizuální kontrola silikonových hadiček a mosazných spojek", True),
+                        ("Kontrola tepelných pojistek a kontinuity (TB1: 0,1 Ω, TB2: 0,1 Ω)", True),
+                        ("Provedení odvápnění a ověření impulzů průtokoměru", True),
+                        ("Očištění kontaktů mikrospínače odkapní misky", True),
+                    ]
+                else:
+                    checklist = [
+                        ("Visual inspection of silicone pressure lines & brass fittings", True),
+                        ("Safety thermal cutoff continuity (TB1: 0.1Ω, TB2: 0.1Ω)", True),
+                        ("Descaling cycle execution & flowmeter verification", True),
+                        ("Clean microswitch contact leaves on rear chassis", True),
+                    ]
             ai_summary_data = None
             if include_ai:
                 try:
@@ -351,31 +491,72 @@ class GetRoutesMixin:
                     ext = "json"
             else:
                 with _session_lock:
-                    # Resolve active session or fallback session for telemetry
+                    # Resolve active session or detect vendor session for telemetry export
                     session = _wstate._active_session if (_wstate._active_session and _canonical_port(_wstate._current_port) == norm_port) else None
+                    owns_export_sess = False
                     if session is None:
-                        session = sc.JuraStatsSession(port_name=norm_port)
+                        export_conn = None
+                        det_drv = None
+                        det_ident = None
+                        det_vendor = "jura"
+                        try:
+                            export_conn = serial_io.JuraSerialConnection(norm_port)
+                            from drivers import detect_driver
+                            det_drv, det_ident = detect_driver(export_conn)
+                            if det_drv is not None and det_ident is not None:
+                                det_vendor = (det_drv.vendor or "jura").strip().lower()
+                        except Exception:
+                            det_drv = None
+                            det_ident = None
+                            det_vendor = "jura"
 
-                    if fmt == "csv":
-                        content = session.export_csv()
-                        mime = "text/csv; charset=utf-8"
-                        ext = "csv"
-                    elif fmt in ("text", "txt"):
-                        content = session.export_text_report()
-                        mime = "text/plain; charset=utf-8"
-                        ext = "txt"
-                    else:
-                        content = session.export_json()
-                        mime = "application/json; charset=utf-8"
-                        ext = "json"
+                        if det_vendor != "jura" and det_drv is not None and export_conn is not None:
+                            from spectra_engine import SpectraSession
+                            session = SpectraSession(port_name=norm_port, manufacturer=det_vendor, conn=export_conn)
+                            session._owns_conn = True
+                            session.driver = det_drv
+                            session.identification = det_ident
+                            try:
+                                session.run_interrogation()
+                            except Exception:
+                                pass
+                            owns_export_sess = True
+                        else:
+                            if export_conn is not None:
+                                try:
+                                    export_conn.close()
+                                except Exception:
+                                    pass
+                            session = sc.JuraStatsSession(port_name=norm_port)
+                            owns_export_sess = True
 
-                    filename = build_export_filename(
-                        "export",
-                        session.model_family or "appliance",
-                        timestamp,
-                        ext,
-                        prefix=prefix,
-                    )
+                    try:
+                        if fmt == "csv":
+                            content = session.export_csv()
+                            mime = "text/csv; charset=utf-8"
+                            ext = "csv"
+                        elif fmt in ("text", "txt"):
+                            content = session.export_text_report()
+                            mime = "text/plain; charset=utf-8"
+                            ext = "txt"
+                        else:
+                            content = session.export_json()
+                            mime = "application/json; charset=utf-8"
+                            ext = "json"
+
+                        filename = build_export_filename(
+                            "export",
+                            session.model_family or "appliance",
+                            timestamp,
+                            ext,
+                            prefix=prefix,
+                        )
+                    finally:
+                        if owns_export_sess:
+                            try:
+                                session.close()
+                            except Exception:
+                                pass
 
             try:
                 arc_meta = {}
@@ -389,12 +570,34 @@ class GetRoutesMixin:
                         "serial_number": str(arc_ident.get("serial_number") or ""),
                     }
                 else:
+                    _s_telem = getattr(session, "telemetry", None)
+                    _s_telem_dict = _s_telem if isinstance(_s_telem, dict) else {}
+                    _s_ident = getattr(session, "identification", None) or (
+                        getattr(_s_telem, "identification", None)
+                        if _s_telem is not None and not isinstance(_s_telem, dict)
+                        else None
+                    )
+                    _s_art = _s_telem_dict.get("article_number")
+                    if not _s_art and _s_ident is not None:
+                        _cand_art = str(getattr(_s_ident, "article_number", "") or getattr(_s_ident, "raw_ident", "") or "").strip()
+                        if _cand_art and _cand_art.upper() not in ("N/A", "UNKNOWN", "NONE"):
+                            _s_art = _cand_art
+                    _s_serial = _s_telem_dict.get("serial_number")
+                    if not _s_serial and _s_ident is not None:
+                        _cand_sn = str(getattr(_s_ident, "serial_number", "") or "").strip()
+                        if _cand_sn and _cand_sn.upper() not in ("N/A", "UNKNOWN", "NONE"):
+                            _s_serial = _cand_sn
+                    _s_vendor = (
+                        getattr(session, "detected_vendor", None)
+                        or (getattr(_s_telem, "vendor", None) if _s_telem is not None and not isinstance(_s_telem, dict) else None)
+                        or "Jura"
+                    )
                     arc_meta = {
-                        "manufacturer": str(getattr(session, "detected_vendor", None) or "Jura"),
+                        "manufacturer": str(_s_vendor),
                         "model_name": str(getattr(session, "model_family", "") or ""),
                         "ef_code": str(getattr(session, "ef_code", "") or ""),
-                        "article_number": str((getattr(session, "telemetry", {}) or {}).get("article_number") or ""),
-                        "serial_number": str((getattr(session, "telemetry", {}) or {}).get("serial_number") or ""),
+                        "article_number": str(_s_art or ""),
+                        "serial_number": str(_s_serial or ""),
                         "total_cups": int(getattr(session, "total_cups", 0) or 0),
                     }
                 report_archive.archive_report_async(
@@ -544,7 +747,6 @@ class GetRoutesMixin:
             with _session_lock:
                 try:
                     from spectra_mapper.guided_probe import DEFAULT_PROBE_COMPONENTS
-                    import profiles_db
 
                     ef_code = ""
                     model_name = ""

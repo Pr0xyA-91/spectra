@@ -112,7 +112,7 @@ function EepromMatrixView({
             <span>Filter:</span>
           </span>
           {[
-            { id: 'all', label: `All (${registers.length || 512})` },
+            { id: 'all', label: `All (${registers.length || summary?.total_words || 512})` },
             { id: 'mapped', label: '🟢 Mapped' },
             { id: 'theoretical', label: '🟠 Theor.' },
             { id: 'unknown', label: '🔴 Unknown' },

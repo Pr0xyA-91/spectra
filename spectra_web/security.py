@@ -9,9 +9,6 @@ import threading
 import unicodedata
 from typing import Dict, Any, Optional, Tuple, List
 
-import serial_io
-import profiles_db
-import updater
 from version import __version__, __build__, __edition__
 
 from spectra_web import state as _wstate
@@ -488,6 +485,8 @@ def is_valid_port(port: str) -> bool:
     if p.startswith("/dev/tty") or p.startswith("/dev/pts/") or p.startswith("/dev/serial/"):
         return not any(ch in p for ch in [";", "&", "|", "`", "$", "..", "\x00", "\n", "\r"])
     if re.fullmatch(r"(?:\\\\\.\\)?COM\d{1,3}(?:\s+\([^;\r\n\x00`|$<>&]{1,200}\))?", p, re.IGNORECASE) and ".." not in p:
+        return True
+    if re.fullmatch(r"ble://(?:jura:)?[A-Za-z0-9:_-]{2,64}(?:\s+\([^;\r\n\x00`|$<>&]{1,200}\))?", p, re.IGNORECASE) and ".." not in p:
         return True
     if "DEMO" in p.upper() or p.lower() in ("mock", "demo"):
         return True

@@ -38,9 +38,108 @@ class JuraDriver(BaseApplianceDriver):
         has_actuator_tests=True
     )
 
-    def probe(self, conn: Any) -> Optional[ApplianceIdentification]:
-        """Probe for Jura cleartext (TY:) or Smart Connect (@T0) presence."""
+    @staticmethod
+    def _is_jura_ble(conn: Any) -> bool:
+        return bool(getattr(conn, "is_jura_ble", False) and hasattr(conn, "jura_ble_read_about"))
+
+    def _ble_probe(self, conn: Any) -> Optional[ApplianceIdentification]:
+        """Probe Jura Smart Connect BLE dongle via unencoded ABOUT_MACHINE (5a401531)."""
+        if not self._is_jura_ble(conn):
+            return None
+        about = conn.jura_ble_read_about() or {}
+        if not about:
+            return None
+        mach_ver = (about.get("machine_version") or "").strip()
+        art_num = about.get("article_number")
+        serial_num = about.get("serial_number")
+        prod_date = about.get("production_date")
+
+        profile = profiles_db.find_profile(mach_ver) if mach_ver else {}
+        model_name = (
+            profile.get("model_family")
+            or (f"Jura ({mach_ver})" if mach_ver else None)
+            or (f"Jura Smart Connect (Art. {art_num})" if art_num else "Jura Smart Connect BLE")
+        )
+        ident = ApplianceIdentification(
+            vendor="Jura",
+            model=model_name,
+            serial_number=str(serial_num) if serial_num is not None else None,
+            article_number=str(art_num) if art_num else None,
+            firmware_version=mach_ver or f"BlueFrog {about.get('bf_version', '')}".strip(),
+            production_date=prod_date,
+            protocol_name="Jura Smart Connect BLE (BlueFrog)",
+            raw_ident=mach_ver or f"Art.{art_num}",
+        )
         try:
+            setattr(conn, "_cached_jura_ble_ident", ident)
+            setattr(conn, "_detected_vendor", "jura")
+        except Exception:
+            pass
+        return ident
+
+    def _read_live_sensors_ble(self, conn: Any) -> Dict[str, Any]:
+        """Read live MACHINE_STATUS bitmask over Jura Smart Connect BLE."""
+        ident = getattr(conn, "_cached_jura_ble_ident", None) or self._ble_probe(conn)
+        profile = profiles_db.find_profile(ident.raw_ident or "") if (ident and ident.raw_ident) else {}
+        profile_alerts = profile.get("alerts") if isinstance(profile, dict) else None
+        try:
+            st = conn.jura_ble_read_status(profile_alerts=profile_alerts)
+        except TypeError:
+            st = conn.jura_ble_read_status()
+        st = st or {
+            "active_bits": [],
+            "alerts": [],
+            "readiness": "Unknown",
+            "raw_status_hex": "",
+        }
+        readiness = st.get("readiness", "Ready")
+        is_ready = readiness == "Ready"
+        from datetime import datetime
+        return {
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "port": getattr(conn, "port_name", "ble://jura"),
+            "online": True,
+            "vendor": "Jura",
+            "model": ident.model if ident else "Jura Smart Connect BLE",
+            "protocol": "Jura Smart Connect BLE (BlueFrog)",
+            "readiness": readiness,
+            "status": "READY" if is_ready else "ATTENTION",
+            "switches": [
+                {
+                    "id": "machine_ready",
+                    "name": "Machine Ready",
+                    "ok": is_ready,
+                    "status": "Ready" if is_ready else readiness,
+                    "badge": "READY" if is_ready else "ATTENTION",
+                }
+            ],
+            "sensors": [
+                {
+                    "id": "ble_machine_status",
+                    "name": "Smart Connect Machine Status",
+                    "value": len(st.get("active_bits", [])),
+                    "unit": "alerts",
+                    "status": readiness,
+                    "ok": len(st.get("active_bits", [])) == 0,
+                    "details": f"raw=0x{st.get('raw_status_hex', '')} active_bits={st.get('active_bits', [])}",
+                }
+            ],
+            "telemetry": {
+                "machine_state_badge": "READY" if is_ready else "ATTENTION",
+                "readiness": readiness,
+            },
+            "alerts": list(st.get("alerts", [])),
+            "ble_status": st,
+            "has_as_shunt": False,
+        }
+
+    def probe(self, conn: Any) -> Optional[ApplianceIdentification]:
+        """Probe for Jura BLE Smart Connect, cleartext (TY:), or wired Smart Connect (@T0)."""
+        try:
+            # 0. Jura Smart Connect BLE (BlueFrog / TT214H)
+            if self._is_jura_ble(conn):
+                return self._ble_probe(conn)
+
             # 1. Plain ASCII optical probe (skip if connection is already known Smart Connect)
             if not getattr(conn, "_is_smart_connect", False):
                 ty_resp = conn.query_ascii("TY:", timeout=1.0)
@@ -123,7 +222,9 @@ class JuraDriver(BaseApplianceDriver):
         return None
 
     def read_live_sensors(self, conn: Any, fast_poll: bool = False) -> Dict[str, Any]:
-        """Query live hardware sensors using the verified Jura engine."""
+        """Query live hardware sensors using the verified Jura engine (BLE or serial)."""
+        if self._is_jura_ble(conn):
+            return self._read_live_sensors_ble(conn)
         res = sc.query_live_sensors(
             port_name=conn.port_name if hasattr(conn, "port_name") else "unknown",
             conn=conn,
@@ -139,7 +240,108 @@ class JuraDriver(BaseApplianceDriver):
         conn: Any,
         progress_cb: Optional[Callable[[float, str], None]] = None
     ) -> ApplianceTelemetry:
-        """Perform full machine statistics extraction via JuraStatsSession."""
+        """Perform full machine statistics extraction via Jura Smart Connect BLE or JuraStatsSession."""
+        if self._is_jura_ble(conn):
+            if progress_cb:
+                progress_cb(0.15, "Reading Jura Smart Connect ABOUT_MACHINE...")
+            about = conn.jura_ble_read_about() or {}
+            ident = self._ble_probe(conn) or ApplianceIdentification(
+                vendor="Jura",
+                model="Jura Smart Connect BLE",
+                protocol_name="Jura Smart Connect BLE (BlueFrog)",
+            )
+            if progress_cb:
+                progress_cb(0.35, "Requesting Jura BLE lifetime product statistics...")
+            stats = conn.jura_ble_read_statistics(mode=0x0001) or {
+                "total_products": 0,
+                "product_counts": {},
+            }
+
+            profile = profiles_db.find_profile(ident.raw_ident or "") if ident.raw_ident else {}
+            maint_entries: List[MaintenanceMetric] = []
+            if hasattr(conn, "jura_ble_read_maintenance"):
+                if progress_cb:
+                    progress_cb(0.65, "Requesting Jura BLE maintenance counters & percentages...")
+                c_names = profile.get("maintenance_counters") if isinstance(profile, dict) else None
+                p_names = profile.get("maintenance_percentages") if isinstance(profile, dict) else None
+                raw_maint = conn.jura_ble_read_maintenance(
+                    counter_names=c_names,
+                    percent_names=p_names,
+                ) or []
+                for m in raw_maint:
+                    maint_entries.append(
+                        MaintenanceMetric(
+                            name=str(m.get("name", "Maintenance")),
+                            count=int(m.get("count", 0)),
+                            percent=m.get("percent"),
+                        )
+                    )
+
+            if progress_cb:
+                progress_cb(0.88, "Reading Jura BLE live machine status...")
+            ls = self._read_live_sensors_ble(conn)
+
+            raw_prods = profile.get("products", []) if isinstance(profile, dict) else []
+            prod_by_code: Dict[int, Dict[str, Any]] = {}
+            if isinstance(raw_prods, list):
+                for item in raw_prods:
+                    if isinstance(item, dict) and item.get("code") is not None:
+                        try:
+                            c_int = int(item["code"], 16) if isinstance(item["code"], str) else int(item["code"])
+                            prod_by_code[c_int] = item
+                        except (ValueError, TypeError):
+                            pass
+            elif isinstance(raw_prods, dict):
+                for k, v in raw_prods.items():
+                    try:
+                        c_int = int(k, 16) if isinstance(k, str) else int(k)
+                        prod_by_code[c_int] = v if isinstance(v, dict) else {"name": str(v)}
+                    except (ValueError, TypeError):
+                        pass
+
+            beverages: List[BeverageCounter] = []
+            for code_idx, count in sorted(stats.get("product_counts", {}).items()):
+                # Skip zero-count slots that aren't defined in the machine profile
+                if count == 0 and code_idx not in prod_by_code:
+                    continue
+                hex_code = f"{code_idx:02X}"
+                p_info = prod_by_code.get(code_idx, {})
+                label = p_info.get("name") or f"Product 0x{hex_code}"
+                beverages.append(
+                    BeverageCounter(
+                        code=hex_code,
+                        name=label,
+                        count=int(count),
+                        is_double=bool(p_info.get("is_double", False)),
+                    )
+                )
+
+            total_products = int(stats.get("total_products", 0))
+            if progress_cb:
+                progress_cb(1.0, "Jura Smart Connect BLE extraction complete.")
+            return ApplianceTelemetry(
+                vendor="Jura",
+                model=ident.model,
+                identification=ident,
+                total_cups=total_products,
+                total_preparations=total_products,
+                beverages=beverages,
+                maintenance=maint_entries,
+                switches=ls.get("switches", []),
+                sensors=ls.get("sensors", []),
+                error_counters={},
+                operational_metrics={
+                    "protocol": ident.protocol_name,
+                    "bf_version": about.get("bf_version", ""),
+                    "article_number": about.get("article_number"),
+                    "machine_number": about.get("machine_number"),
+                    "production_date": about.get("production_date"),
+                    "readiness": ls.get("readiness", "Ready"),
+                },
+                active_alerts=ls.get("alerts", []),
+                raw_telemetry={"about": about, "statistics": stats, "live_sensors": ls},
+            )
+
         session = sc.JuraStatsSession(
             port_name=conn.port_name if hasattr(conn, "port_name") else "/dev/ttyUSB0",
             baudrate=conn.baudrate if hasattr(conn, "baudrate") else 9600

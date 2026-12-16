@@ -1,24 +1,24 @@
 {
-  "build": "20261213.1413",
-  "main_build": "20261213.1413",
-  "windows_build": "20261213.1413",
-  "published_at": "2026-12-14T15:15:32Z",
-  "release_notes": "- feat(probe): live IC/CS sensor_map sync, Contribute Sensor Map button, and WE6 15114 spec\n- fix(profiles,library): tie offsets & sensor overrides to model number first with software-version fallback\n- fix,feat(parser,models,mapper): parse prefix-less legacy Jura TXT beverages, add 13526 ENA 9 OT (EF515) spec & article-first mapper lookup\n- release(prep): bump Build 20261213.1413, update docs & EN/CS release notes\n- feat(mapper,protocol,ui): add guided hardware probe, fix Smart Connect reads & portal CSV picker\n- feat(models,release): integrate EF516M IMPRESSA XS9 Classic spec & bump Build 20261209.0955",
+  "build": "20261216.1413",
+  "main_build": "20261216.1413",
+  "windows_build": "20261216.1413",
+  "published_at": "2026-12-16T14:47:23Z",
+  "release_notes": "- chore(hygiene): remove proprietary tool/adapter comments and use synthetic test placeholders\n- chore(release): prepare Build 20261216.1413 (Nivona EFSP + Nivona/Jura BLE + USB/BLE UI)\n- fix(jura-ble): live-verified TT214H BlueFrog offsets, async stats polling, maintenance counters & BLE conn reuse\n- docs: refresh README, specs, architecture, EN/CS guides, Interactive Tour, and 46 WebP screenshots for Build 20261215.1435 + BLE\n- feat(ble): read Nivona HR 500..504 fault counters & bundle out-of-the-box BLE deps\n- feat(ui): add USB/BLE wireless switch and /api/ports?ble=1 scanner",
   "assets": {
     "spectra_update.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_update.exe",
-      "sha256": "5e303d8c676c60e4342a69b1926c1633dfdef4f92ffe5b21cd4bc3c348116e70",
-      "size": 7171584
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261216.1413/spectra_update.exe",
+      "sha256": "d1698fa586d1d52b06d87ddb0f84c861bdebbe534605ebf5ab31e06b93d4f76b",
+      "size": 7229952
     },
     "spectra_setup.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_setup.exe",
-      "sha256": "3aa5dde4ea67b22d0777cea5d57f940774d73e7e9db705430cab633bebe21592",
-      "size": 18102272
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261216.1413/spectra_setup.exe",
+      "sha256": "90beea82fc53cf5566033072a9ab92989d2661e45cf072c1b7d914cfe4d618e4",
+      "size": 18160640
     },
     "spectra_linux.tar.gz": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261213.1413/spectra_linux.tar.gz",
-      "sha256": "e2e31d8c774ff4e53f4f765c9a2e7fa2139513e4b51ca23a15af26d332798149",
-      "size": 10026958
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261216.1413/spectra_linux.tar.gz",
+      "sha256": "c34d1c155ce3fc9b5c3bac4d5cef5d2c6852a57e6f1543dcd77bda94c0f8fd40",
+      "size": 9911694
     }
   }
 }

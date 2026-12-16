@@ -4,8 +4,10 @@ Unit and Integration Tests for SPECTRA Multi-Manufacturer Architecture
 Validates Jura, Nivona, Lamanti-KL (Kalerm), and Lamanti-JN (Jetinno) drivers.
 """
 
-import unittest
 import struct
+import tempfile
+import unittest
+from typing import List
 
 from drivers.base import (
     ApplianceCapabilities,
@@ -15,7 +17,15 @@ from drivers.base import (
     ApplianceTelemetry
 )
 from drivers.jura.driver import JuraDriver
-from drivers.nivona.driver import NivonaDriver, NIVONA_MODEL_CATALOG, NIVONA_ERROR_CODES
+from drivers.nivona.driver import (
+    NivonaDriver,
+    NIVONA_MODEL_CATALOG,
+    NIVONA_ERROR_CODES,
+    build_efsp_telegram,
+    verify_efsp_checksum,
+    parse_efsp_program_version,
+    parse_efsp_ef573_eeprom_block1,
+)
 from drivers.lamanti_kl.driver import (
     LamantiKLDriver,
     calculate_modbus_crc,
@@ -258,6 +268,487 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
                     self.assertIn("Cleaning", names)
                     self.assertIn("Descaling", names)
                     self.assertIn("Rinsing", names)
+
+    def test_nivona_efsp_binary_protocol(self):
+        """Verify EFSP binary framing, checksums, and EF573 EEPROM Block 1 decoding."""
+        # 1. Framing & checksum vectors for Nivona RJ12 binary protocol
+        self.assertEqual(build_efsp_telegram(ord("V"), has_checksum=False), b"SVE")
+        self.assertEqual(build_efsp_telegram(ord("F")), bytes.fromhex("53 46 B9 45"))
+        self.assertEqual(build_efsp_telegram(ord("E"), ord("L")), bytes.fromhex("53 45 4C 6E 45"))
+        self.assertEqual(build_efsp_telegram(ord("E"), ord("R"), b"\x00"), bytes.fromhex("53 45 52 00 68 45"))
+        self.assertTrue(verify_efsp_checksum(bytes.fromhex("53 46 B9 45")))
+        self.assertFalse(verify_efsp_checksum(bytes.fromhex("53 46 BA 45")))
+
+        # 2. ProgramVersion parser
+        self.assertEqual(parse_efsp_program_version(b"0573D022D12"), ("0573", "D022D12"))
+        self.assertIsNone(parse_efsp_program_version(b"bad"))
+
+        # 3. Synthetic EFSP NICR 758 (EF573) end-to-end mock
+        block1 = bytearray(256)
+        block1[0x64:0x68] = bytes([100, 80, 85, 2])
+        struct.pack_into("<I", block1, 0x6C, 7362)   # espresso
+        struct.pack_into("<I", block1, 0x70, 478)    # coffee
+        struct.pack_into("<I", block1, 0x90, 1136)   # steam
+        struct.pack_into("<I", block1, 0xA0, 9449)   # total intakes
+        struct.pack_into("<I", block1, 0xA4, 27)     # times cleaned
+        struct.pack_into("<I", block1, 0xAC, 16683)  # times flushed
+        block1[0xC5] = 28                            # NTC faults
+        block1[0xC6] = 109                           # BU faults
+
+        parsed = parse_efsp_ef573_eeprom_block1(bytes(block1))
+        self.assertEqual(parsed["beverages"]["espresso"], 7362)
+        self.assertEqual(parsed["maintenance"]["times_flushed"], 16683)
+        self.assertEqual(parsed["faults"]["brew_unit"], 109)
+
+        class MockEfspPort:
+            is_demo = False
+            is_open = True
+
+            def __init__(self):
+                self._rx = b""
+
+            def drain_rx(self):
+                self._rx = b""
+
+            def write(self, data: bytes) -> int:
+                if data == b"SVE":
+                    self._rx = b"0573D022D12"
+                elif data == build_efsp_telegram(ord("F")):
+                    self._rx = build_efsp_telegram(ord("F"), data=b"NICR-788-CE----\x00")
+                elif data == build_efsp_telegram(ord("E"), ord("L")):
+                    self._rx = build_efsp_telegram(ord("E"), ord("L"), data=b"758573000000000-----")
+                elif data == build_efsp_telegram(ord("E"), ord("R"), b"\x01"):
+                    self._rx = build_efsp_telegram(ord("E"), ord("R"), data=b"\x01" + bytes(block1))
+                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x01"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([1, 0x02, 0x9B]))  # 66.7 C
+                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x0A"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([10, 0x13, 0x7B]))  # 4.99 V
+                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x0B"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([11, 0x62, 0xF5]))  # 25.33 V
+                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x0C"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([12, 0x00, 0xE4]))  # 228 V
+                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x0B"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([11, 1]))  # Tank OK
+                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x07"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([7, 1]))   # Tray OK
+                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x03"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([3, 1]))   # Brew Group OK
+                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x09"):
+                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([9, 0]))   # Chute Open
+                else:
+                    self._rx = build_efsp_telegram(ord("N"))  # NACK
+                return len(data)
+
+            def read(self, max_bytes: int = 1024, timeout_sec: float = 0.5) -> bytes:
+                out, self._rx = self._rx[:max_bytes], self._rx[max_bytes:]
+                return out
+
+        conn = MockEfspPort()
+        drv = NivonaDriver()
+        ident = drv.probe(conn)
+        self.assertIsNotNone(ident)
+        self.assertEqual(ident.model, "Nivona CafeRomatica 758")
+        self.assertIn("EFSP Binary", ident.protocol_name)
+
+        telem = drv.read_telemetry(conn)
+        bev = {b.code: b.count for b in telem.beverages}
+        mnt = {m.name: m.count for m in telem.maintenance}
+        sw = {s["id"]: s for s in telem.switches}
+        self.assertEqual(bev["espresso"], 7362)
+        self.assertEqual(mnt["Flushing Cycles"], 16683)
+        self.assertEqual(telem.operational_metrics["intakes_total"], 9449)
+        self.assertEqual(telem.operational_metrics["brew_unit_faults"], 109)
+        self.assertTrue(sw["water_tank"]["ok"])
+        self.assertTrue(sw["drip_tray"]["ok"])
+        self.assertTrue(sw["brew_group"]["ok"])
+        self.assertFalse(sw["powder_chute"]["ok"])
+        self.assertEqual(sw["powder_chute"]["badge"], "OPEN")
+        self.assertFalse(sw["machine_ready"]["ok"])
+
+        # Auto-detection via query_live_sensors(manufacturer="auto") on a hardware-like conn
+        import stats_collector as sc
+        conn.demo_vendor = "hardware"
+        conn.is_open = True
+        live_auto = sc.query_live_sensors("/dev/ttyUSB0", conn=conn, manufacturer="auto")
+        self.assertEqual(getattr(conn, "_detected_vendor", None), "nivona")
+        self.assertEqual(live_auto["telemetry"]["heater_coffee_c"], 66.7)
+
+        # SpectraSession summary & export compatibility for web/CLI
+        sess = SpectraSession(port_name="/dev/ttyUSB0", manufacturer="nivona", conn=conn)
+        sess.run_interrogation()
+        summary = sess.get_structured_summary()
+        self.assertEqual(summary["vendor"], "Nivona")
+        self.assertEqual(summary["machine_model"], "Nivona CafeRomatica 758")
+        self.assertIn("spectra_build", summary)
+        self.assertEqual(summary["live_sensors"]["telemetry"]["heater_coffee_c"], 66.7)
+        self.assertIn("Nivona CafeRomatica 758", sess.export_text_report())
+        self.assertIn("Espresso", sess.export_csv())
+        self.assertIn("Nivona CafeRomatica 758", sess.export_json())
+
+    def test_demo_nivona_efsp_end_to_end(self):
+        """Verify DEMO / SIMULATION (Nivona NICR768) runs EFSP binary end-to-end across all SPECTRA engines."""
+        import spectra_probe
+        import stats_collector as sc
+        from spectra_mapper.engine import MemoryMapperEngine
+
+        conn = serial_io.JuraSerialConnection("DEMO / SIMULATION (Nivona NICR768)")
+        try:
+            self.assertTrue(conn.is_demo)
+            self.assertEqual(conn.demo_vendor, "nivona")
+            self.assertIsNone(conn.mock_machine)
+            self.assertIsNotNone(conn._nivona_mock)
+            self.assertTrue(conn.set_baudrate(38400))
+            self.assertEqual(conn.baudrate, 38400)
+            self.assertTrue(conn.set_baudrate(9600))
+            self.assertEqual(conn.baudrate, 9600)
+
+            drv, ident = detect_driver(conn)
+            self.assertIsInstance(drv, NivonaDriver)
+            self.assertIsNotNone(ident)
+            self.assertEqual(ident.vendor, "Nivona")
+            self.assertEqual(ident.model, "Nivona CafeRomatica 768")
+            self.assertIn("EFSP", ident.protocol_name)
+            self.assertIsNotNone(ident.serial_number)
+            self.assertTrue(ident.serial_number.startswith("768"))
+            self.assertIn("SIM-RANDOM", ident.serial_number)
+
+            sess = SpectraSession(
+                port_name="DEMO / SIMULATION (Nivona NICR768)",
+                manufacturer="auto",
+                conn=conn,
+            )
+            self.assertTrue(sess.run_interrogation())
+            summary = sess.get_structured_summary()
+            self.assertEqual(summary["vendor"], "Nivona")
+            self.assertEqual(summary["machine_model"], "Nivona CafeRomatica 768")
+            self.assertGreater(summary["total_cups"], 0)
+            self.assertEqual(len(summary["beverages"]), 11)
+            self.assertGreater(len(summary["maintenance"]), 0)
+
+            live = sc.query_live_sensors(
+                "DEMO / SIMULATION (Nivona NICR768)",
+                conn=conn,
+                manufacturer="auto",
+            )
+            self.assertEqual(live["capabilities"]["topology"], "nivona_single")
+            self.assertEqual(live["telemetry"]["heater_coffee_c"], 92.5)
+            self.assertEqual(live["readiness"], "Ready")
+
+            sve = NivonaDriver().efsp_query_readonly(conn, "SVE")
+            self.assertTrue(sve["ok"])
+            self.assertEqual(sve["program_version"], "0573D022D12")
+            sel = NivonaDriver().efsp_query_readonly(conn, "SEL")
+            self.assertTrue(sel["ok"])
+            self.assertIn("SIM-RANDOM", sel["serial_number"])
+            seq = NivonaDriver().efsp_query_readonly(conn, "SEQ")
+            self.assertTrue(seq["ok"])
+            self.assertIn("SIM-PCB-RANDOM", seq["pcb_serial"])
+
+            with tempfile.TemporaryDirectory() as tmp_models_dir:
+                mapper = MemoryMapperEngine(conn, models_dir=tmp_models_dir)
+                self.assertEqual(mapper.protocol_mode, "efsp")
+                self.assertIn("SIM-RANDOM", mapper.serial_number)
+                eeprom = mapper.sweep_eeprom()
+                self.assertEqual(len(eeprom), 2048)
+                self.assertEqual(len(mapper.raw_efsp_blocks), 16)
+
+            bundle = spectra_probe.capture_machine_bundle(conn)
+            self.assertEqual(bundle["manufacturer"], "Nivona")
+            self.assertEqual(bundle["protocol"], "efsp_binary")
+            self.assertEqual(len(bundle["eeprom_blocks_hex"]), 16)
+            self.assertEqual(len(bundle["eeprom_words"]), 2048)
+            self.assertIn("SIM-RANDOM", bundle["identity"]["serial_number"])
+        finally:
+            conn.close()
+
+    def test_detect_driver_38400_baud_fallback(self):
+        """Verify detect_driver sweeps 38400 baud on miss and restores 9600 if nothing responds."""
+
+        class MockBaudHardwarePort:
+            def __init__(self, respond_at_baud: int = 0) -> None:
+                self.port_name = "/dev/ttyUSB0"
+                self.baudrate = 9600
+                self.is_demo = False
+                self.is_open = True
+                self.respond_at_baud = respond_at_baud
+                self.baud_history: List[int] = []
+                self._rx = b""
+                self._mock = serial_io.MockNivonaEFSPMachine()
+
+            def set_baudrate(self, baudrate: int) -> bool:
+                self.baudrate = int(baudrate)
+                self.baud_history.append(self.baudrate)
+                self._rx = b""
+                self._mock.reset_rx()
+                return True
+
+            def drain_rx(self) -> None:
+                self._rx = b""
+
+            def write(self, data: bytes) -> int:
+                if self.respond_at_baud and self.baudrate == self.respond_at_baud:
+                    self._rx += self._mock.process_bytes(data)
+                return len(data)
+
+            def read(self, max_bytes: int = 1024, timeout_sec: float = 0.5) -> bytes:
+                out = self._rx[:max_bytes]
+                self._rx = self._rx[max_bytes:]
+                return out
+
+            def query_ascii(self, cmd: str, timeout: float = 0.5):
+                return None
+
+        # 1. Miss at all baudrates restores original 9600 baudrate and returns (None, None)
+        silent_conn = MockBaudHardwarePort(respond_at_baud=0)
+        drv_miss, ident_miss = detect_driver(silent_conn)
+        self.assertIsNone(drv_miss)
+        self.assertIsNone(ident_miss)
+        self.assertIn(38400, silent_conn.baud_history)
+        self.assertEqual(silent_conn.baudrate, 9600)
+
+        # 2. Responder active only at 38400 baud succeeds and keeps connection at 38400
+        fast_conn = MockBaudHardwarePort(respond_at_baud=38400)
+        drv_hit, ident_hit = detect_driver(fast_conn)
+        self.assertIsInstance(drv_hit, NivonaDriver)
+        self.assertIsNotNone(ident_hit)
+        self.assertEqual(ident_hit.vendor, "Nivona")
+        self.assertEqual(ident_hit.model, "Nivona CafeRomatica 768")
+        self.assertEqual(fast_conn.baudrate, 38400)
+        self.assertIn(38400, fast_conn.baud_history)
+        self.assertEqual(fast_conn.baud_history[-1], 38400)
+
+    def test_nivona_ble_protocol_vectors_and_framing(self):
+        """Verify Nivona BLE H* RC4 cipher, HU verifier, frame builder/parser, and HX decoder."""
+        from drivers.nivona.ble_transport import (
+            build_ble_frame,
+            decode_hx_status,
+            derive_hu_verifier,
+            parse_ble_frame,
+            parse_ble_address,
+        )
+
+        # Verified HU request vector: seed FA 48 D1 7B -> verifier 7E 6E
+        seed = bytes.fromhex("FA48D17B")
+        self.assertEqual(derive_hu_verifier(seed, 0, 4), bytes.fromhex("7E6E"))
+        hu_payload = seed + bytes.fromhex("7E6E")
+        self.assertEqual(
+            build_ble_frame(b"HU", hu_payload, session_key=b"", encrypt=True),
+            bytes.fromhex("534855E580D0367981BC45"),
+        )
+        self.assertEqual(
+            build_ble_frame(b"HU", hu_payload, session_key=b"", encrypt=False),
+            bytes.fromhex("534855FA48D17B7E6EE845"),
+        )
+
+        # Parse round-trip + ACK/NACK
+        cmd, body, ok = parse_ble_frame(bytes.fromhex("534855E580D0367981BC45"), encrypted=True)
+        self.assertTrue(ok)
+        self.assertEqual(cmd, b"HU")
+        self.assertEqual(body, hu_payload)
+        self.assertEqual(parse_ble_frame(b"SA\xbeE"), (b"A", b"", True))
+        self.assertEqual(parse_ble_frame(b"SN\xb1E"), (b"N", b"", True))
+
+        # HX decoding (Ready vs Alert bitmask)
+        hx_ready = decode_hx_status(struct.pack(">hhhh", 8, 0, 0, 0))
+        self.assertEqual(hx_ready["readiness"], "Ready")
+        self.assertEqual(hx_ready["active_messages"], [])
+        hx_alert = decode_hx_status(struct.pack(">hhhh", 11, 0, 1 | 8, 0))
+        self.assertIn("Fill Water Tank", hx_alert["active_messages"])
+        self.assertIn("Insert Brew Unit", hx_alert["active_messages"])
+
+        # Port normalization for ble:// labels
+        self.assertEqual(
+            serial_io.normalize_port_name("ble://AA:BB:CC:DD:EE:FF (758573SIMRANDOM-----)"),
+            "ble://AA:BB:CC:DD:EE:FF",
+        )
+        self.assertEqual(
+            parse_ble_address("ble://AA:BB:CC:DD:EE:FF (Nivona)"),
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+    def test_nivona_ble_demo_driver_end_to_end(self):
+        """Verify ble://demo connects, auto-detects NivonaDriver, reads telemetry/live sensors, and guards writes."""
+        conn = serial_io.JuraSerialConnection("ble://demo")
+        try:
+            self.assertTrue(conn.is_ble)
+            self.assertTrue(conn.is_demo)
+            self.assertTrue(conn.is_open)
+            self.assertEqual(conn.vendor, "nivona")
+
+            drv, ident = detect_driver(conn)
+            self.assertIsInstance(drv, NivonaDriver)
+            self.assertIsNotNone(ident)
+            self.assertEqual(ident.vendor, "Nivona")
+            self.assertEqual(ident.model, "Nivona CafeRomatica 758")
+            self.assertIn("BLE H*", ident.protocol_name)
+            self.assertIn("SIMRANDOM", ident.serial_number or "")
+
+            telem = drv.read_telemetry(conn)
+            bev = {b.code: b.count for b in telem.beverages}
+            mnt = {m.name: m.count for m in telem.maintenance}
+            self.assertEqual(bev["espresso"], 1420)
+            self.assertEqual(bev["cappuccino"], 412)
+            self.assertEqual(mnt["Times Cleaned"], 14)
+            self.assertEqual(mnt["Decalcified (Descalings)"], 11)
+            self.assertEqual(telem.operational_metrics["intakes_total"], 2764)
+            self.assertEqual(telem.operational_metrics["water_hardness"], 2)
+            self.assertEqual(telem.operational_metrics["descale_pct"], 42)
+            # System fault counters via BLE HR 500..504 (parity with EFSP EEPROM 0x01C4..0x01C8)
+            self.assertEqual(telem.error_counters["No-Heat Faults"], 0)
+            self.assertEqual(telem.error_counters["NTC Sensor Faults"], 2)
+            self.assertEqual(telem.error_counters["Brew Unit Faults"], 5)
+            self.assertEqual(telem.error_counters["Motor Valve Faults"], 0)
+            self.assertEqual(telem.error_counters["System Errors"], 0)
+            self.assertEqual(telem.operational_metrics["ntc_faults"], 2)
+            self.assertEqual(telem.operational_metrics["brew_unit_faults"], 5)
+            alert_names = [a["name"] for a in telem.active_alerts]
+            self.assertIn("NTC Sensor Faults: 2", alert_names)
+            self.assertIn("Brew Unit Faults: 5", alert_names)
+
+            live = drv.read_live_sensors(conn)
+            self.assertTrue(live["online"])
+            self.assertEqual(live["readiness"], "Ready")
+            self.assertEqual(live["hx_status"]["process"], 8)
+            self.assertEqual(live["telemetry"]["machine_state_badge"], "READY")
+            self.assertEqual(live["capabilities"]["ef_code"], "EF573")
+            self.assertTrue(len(live["switches"]) >= 5)
+
+            # Safe read-only BLE command injector + strict refusal of writes/brew
+            hv = drv.ble_query_readonly(conn, "HV")
+            self.assertTrue(hv["ok"])
+            self.assertEqual(hv["value"], "0573D022D12")
+            hr = drv.ble_query_readonly(conn, "HR 200")
+            self.assertTrue(hr["ok"])
+            self.assertEqual(hr["value"], 1420)
+            for forbidden in ("HW 101 2", "HE 00", "HB 1 test", "HN 1", "HZ 0"):
+                res = drv.ble_query_readonly(conn, forbidden)
+                self.assertFalse(res["ok"])
+                self.assertIn("Refused", res["error"])
+        finally:
+            conn.close()
+            self.assertFalse(conn.is_open)
+
+    def test_jura_ble_protocol_vectors_and_parsers(self):
+        """Verify Jura Smart Connect BLE S-box cipher, heartbeat vector, date/status/stats parsers."""
+        from drivers.jura.ble_transport import (
+            build_heartbeat_payload,
+            decode_jura_ble_payload,
+            encode_jura_ble_payload,
+            jura_ble_crypt,
+            parse_about_machine,
+            parse_jura_ble_address,
+            parse_jura_ble_date,
+            parse_machine_status,
+            parse_maintenance_counters,
+            parse_maintenance_percentages,
+            parse_statistics_data,
+        )
+
+        # Verified Jutta-Proto heartbeat vector: key=0x2A, 0x007F80 -> 0x2A7F80 -> 0x77656D
+        hb = build_heartbeat_payload(0x2A)
+        self.assertEqual(hb, bytes.fromhex("77656D"))
+        self.assertEqual(jura_ble_crypt(hb, 0x2A), bytes.fromhex("2A7F80"))
+
+        # Encode/decode key verification
+        enc = encode_jura_ble_payload(bytes.fromhex("000001FFFF"), 0x5C)
+        dec = decode_jura_ble_payload(enc, 0x5C, verify_key_byte=True)
+        self.assertEqual(dec, bytes.fromhex("5C0001FFFF"))
+        self.assertIsNone(decode_jura_ble_payload(enc, 0x2A, verify_key_byte=True))
+
+        # Packed 16-bit date decoder
+        prod_raw = ((2023 - 1990) << 9) | (6 << 5) | 15
+        self.assertEqual(parse_jura_ble_date(prod_raw), "2023-06-15")
+        self.assertIsNone(parse_jura_ble_date(0))
+
+        # Machine status bitmask decoder (ignores trailing dongle state byte at index 19)
+        raw_ready_20 = bytearray(20)
+        raw_ready_20[0] = 0x2A
+        raw_ready_20[19] = 0x08
+        st_ok = parse_machine_status(bytes(raw_ready_20))
+        self.assertEqual(st_ok["readiness"], "Ready")
+        self.assertEqual(st_ok["active_bits"], [])
+        self.assertEqual(st_ok["dongle_state_byte"], 0x08)
+        st_alert = parse_machine_status(bytes([0x2A, 0x03, 0x00]))
+        self.assertEqual(st_alert["active_bits"], [0, 1])
+        self.assertEqual(st_alert["alerts"][0]["name"], "Insert Drip Tray")
+        self.assertEqual(st_alert["alerts"][1]["name"], "Fill Water Tank")
+
+        # 56-byte ABOUT_MACHINE parser (live TT214H BlueFrog offset 28/36 layout)
+        about_buf = bytearray(56)
+        about_buf[0] = 0x2A
+        about_buf[1] = 5
+        about_buf[2] = 8
+        struct.pack_into("<HHHHH", about_buf, 4, 15585, 12345, 9999, prod_raw, prod_raw)
+        about_buf[28:36] = b"V05.08F\x00"
+        about_buf[36:52] = b"EF1092M V01.07\x00\x00"
+        parsed_about = parse_about_machine(bytes(about_buf))
+        self.assertEqual(parsed_about["bf_version"], "V05.08F")
+        self.assertEqual(parsed_about["machine_version"], "EF1092M V01.07")
+        self.assertEqual(parsed_about["article_number"], 15585)
+
+        # Maintenance counters (mode 0x0004) & percentages (mode 0x0008)
+        mc = parse_maintenance_counters(struct.pack(">6H", 1, 10, 0, 536, 5029, 14))
+        self.assertEqual([m["count"] for m in mc], [1, 10, 0, 536, 5029, 14])
+        mp = parse_maintenance_percentages(bytes([100, 0xFF, 100]))
+        self.assertEqual(mp, {"Cleaning": 100, "FilterChange": None, "Decalc": 100})
+
+        # 3-byte big-endian STATISTICS_DATA parser with 0x00FFFF sentinel skipping
+        sample_stats = bytes.fromhex("00014E00000000002700009800FFFF000003")
+        parsed_stats = parse_statistics_data(sample_stats)
+        self.assertEqual(parsed_stats["total_products"], 0x14E)
+        self.assertEqual(parsed_stats["product_counts"], {1: 0, 2: 0x27, 3: 0x98, 5: 3})
+        self.assertNotIn(4, parsed_stats["product_counts"])
+
+        # Port normalization for ble://jura:<addr>
+        self.assertEqual(
+            serial_io.normalize_port_name("ble://jura:AA:BB:CC:DD:EE:FF (TT214H BlueFrog)"),
+            "ble://jura:AA:BB:CC:DD:EE:FF",
+        )
+        self.assertEqual(
+            parse_jura_ble_address("ble://jura:AA:BB:CC:DD:EE:FF (BlueFrog)"),
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+    def test_jura_ble_demo_driver_end_to_end(self):
+        """Verify ble://jura:demo routes to JuraDriver, reads telemetry/status, and guards UART writes."""
+        conn = serial_io.JuraSerialConnection("ble://jura:demo")
+        try:
+            self.assertTrue(conn.is_ble)
+            self.assertTrue(conn.is_jura_ble)
+            self.assertTrue(conn.is_demo)
+            self.assertEqual(conn.vendor, "jura")
+
+            drv, ident = detect_driver(conn)
+            self.assertIsInstance(drv, JuraDriver)
+            self.assertIsNotNone(ident)
+            self.assertEqual(ident.vendor, "Jura")
+            self.assertIn("Smart Connect BLE", ident.protocol_name)
+            self.assertEqual(ident.production_date, "2023-06-15")
+
+            telem = drv.read_telemetry(conn)
+            self.assertEqual(telem.vendor, "Jura")
+            self.assertEqual(telem.total_cups, 1248)
+            counts_by_code = {b.code: b.count for b in telem.beverages}
+            self.assertEqual(counts_by_code["01"], 410)
+            self.assertEqual(counts_by_code["02"], 520)
+            self.assertNotIn("04", counts_by_code)
+            maint_by_name = {m.name: (m.count, m.percent) for m in telem.maintenance}
+            self.assertEqual(maint_by_name["Cleaning"], (12, 85))
+            self.assertEqual(maint_by_name["FilterChange"], (8, None))
+            self.assertEqual(maint_by_name["Decalc"], (3, 60))
+
+            live = drv.read_live_sensors(conn)
+            self.assertTrue(live["online"])
+            self.assertEqual(live["readiness"], "Ready")
+            self.assertEqual(live["alerts"], [])
+
+            # UART read-only probe works for TY: and refuses destructive writes
+            self.assertEqual(conn.jura_ble_uart_probe("TY:"), b"ty:EF536M V02.01\r\n")
+            for forbidden in ("WE:0000,0000", "FA:01", "AN:20", "@TW:00"):
+                self.assertIsNone(conn.jura_ble_uart_probe(forbidden))
+        finally:
+            conn.close()
+            self.assertFalse(conn.is_open)
 
 
 if __name__ == "__main__":

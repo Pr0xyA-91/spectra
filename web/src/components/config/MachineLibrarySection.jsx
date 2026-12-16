@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Database, Upload, RefreshCw, Search, ShieldCheck, Download, Sparkles } from 'lucide-react';
 
 export default function MachineLibrarySection({

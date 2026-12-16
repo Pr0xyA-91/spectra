@@ -12,8 +12,32 @@ Python distributions (which lack a default OpenSSL cert bundle) by combining:
 import os
 import ssl
 import subprocess
-from typing import Callable, Optional, Set
+from typing import Callable, Iterable, Optional, Set, Tuple
 from urllib.parse import urlparse
+
+
+def validate_download_url(
+    url: str,
+    allowed_hosts: Iterable[str],
+    *,
+    allow_subdomains: bool = True,
+) -> Tuple[bool, str]:
+    """Ensure download/update URLs use HTTPS and a host in allowed_hosts."""
+    try:
+        parsed = urlparse((url or "").strip())
+    except Exception:
+        return False, "Invalid download URL."
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return False, f"Blocked non-HTTPS download URL: {url!r}"
+    host = parsed.hostname.lower().rstrip(".")
+    allowed_norm = [str(h).lower().rstrip(".") for h in allowed_hosts]
+    if allow_subdomains:
+        ok = any(host == d or host.endswith("." + d) for d in allowed_norm)
+    else:
+        ok = host in allowed_norm
+    if not ok:
+        return False, f"Blocked untrusted download host: {host}"
+    return True, "OK"
 
 
 def get_ssl_context() -> ssl.SSLContext:

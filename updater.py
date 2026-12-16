@@ -565,13 +565,12 @@ _ALLOWED_DOWNLOAD_HOSTS = {
 
 def _validate_download_url(url: str) -> str:
     """Validate that update download URLs use HTTPS on trusted GitHub hosts."""
-    from urllib.parse import urlparse
+    from tls_utils import validate_download_url
 
-    parsed = urlparse((url or "").strip())
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or host not in _ALLOWED_DOWNLOAD_HOSTS:
+    ok, _ = validate_download_url(url, _ALLOWED_DOWNLOAD_HOSTS, allow_subdomains=False)
+    if not ok:
         raise UpdateError(f"Untrusted update download URL rejected: {url}")
-    return url.strip()
+    return (url or "").strip()
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):

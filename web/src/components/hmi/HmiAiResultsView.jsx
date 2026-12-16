@@ -1,4 +1,3 @@
-import React from 'react';
 import { Sparkles, X } from 'lucide-react';
 
 export function HmiAiResultsView({

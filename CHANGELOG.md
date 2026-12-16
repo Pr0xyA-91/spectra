@@ -7,14 +7,45 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
 
 ## 📦 Public Release Delta Summary (Since Last Public Sync)
 
-> Comparing **`Build 20261213.1413`** against the previous public snapshots:
+> Comparing **`Build 20261216.1413`** against the previous public snapshots:
 > - **Linux (`public/main`)**: Last synced at **`Build 20261209.0955`**
 > - **Windows (`public/windows`)**: Last synced at **`Build 20261209.0955`**
 >
-> **Summary of Major Capabilities & Fixes in Build 20261213.1413**:
-> 1. **Guided Hardware Probe (`08 // MEM MAPPER` → `03 // GUIDED HARDWARE PROBE`)**: Interactive multi-cycle sensor discovery wizard (`spectra_mapper/guided_probe.py`, `GuidedProbeView.jsx`) that prompts technicians to physically actuate machine components (drip tray, water tank, covers, optional EEPROM latches), validates consistent bit/word transitions over 3+ cycles, runs a live confirmation test, supports `Skip` and `Not Tracked` tagging, integrates optional Local AI synthesis, and saves/exports shareable `sensor_map` & `capabilities` profiles (including a hardware-verified Jura X8 `EF560M` drip-tray sensor map).
-> 2. **Modern Smart Connect (`@`-Protocol) Interrogation Fixes (`jura_protocol.py`, `spectra_stats/session.py`, `spectra_stats/live_sensors.py`, `profiles_data.json`)**: Enforced command-prefix reply validation against unsolicited `@T2:`/`@t0` frames, decoded 4-hex article numbers from `@T3:`, captured `@TF:` live switches pushed in reply to `@t3`, expanded product counter sweeps to 16 banks (`0..63`) with `1.2 s` timeouts and bounded `@T0/@T1` session auto-rewake, aligned `@TG:43` to canonical 6-word maintenance slots, decoded `@TG:C0` `0xFF` as `0%` (Action required), and added Jura X4 (`EF1105`) double-cup product codes.
-> 3. **Linux XDG Portal File Picker Fix (`ExportCaptureModal.jsx`, `DiagnosticAdvisorTab.jsx`)**: Added explicit CSV/text MIME types (`text/csv`, `text/plain`, `application/vnd.ms-excel`) alongside file extensions on `<input type="file" accept="...">` so Linux WebKitGTK XDG Desktop Portal choosers (Folio, GNOME Files) display `.csv` and `.txt` files reliably.
+> **Summary of Major Capabilities & Fixes Since Build 20261209.0955**:
+> 1. **Nivona RJ12 Binary Protocol (EFSP) Full-Suite Parity & Live Verification (`drivers/nivona/driver.py`, `serial_io.py`, `machine_library.py`)**: Live-verified framed binary protocol (`0x53 'S' ... 0x45 'E'`, `9600 8N1` with `38400` baud fallback) on Nivona NICR 758 (`0573` / `EF573`), expanded catalog coverage to **42 Nivona models** (**224** total cataloged models with **182** Jura + **16** verified specs), added offline `MockNivonaEFSPMachine` (`SIM-RANDOM`), and wired full EFSP parity across Web UI, Digital Twin, Oscilloscope, read-only Command Injector (with Jura 4:1 & write refusal), 2048-word Memory Mapper & Guided Probe, 16-block Capture Bundles, CLI (`--sensors`, `--diff`, `--list-models`), Local AI diagnostics, and `contrib/` CSV export + restore safety guards.
+> 2. **Wireless BLE Transports (`drivers/nivona/ble_transport.py`, `drivers/jura/ble_transport.py`, `WorkspaceHeader.jsx`, `routes_get.py`)**: Added live-verified **Nivona BLE (`H*` binary transport)** (`ble://<addr>` / `ble://demo`, Just-Works pairing, RC4 `HU/HV/HX/Hp/HR/HA` + `HR 500..504` fault counters, strict write/brew refusal), live-verified **Jura Smart Connect BLE (BlueFrog TT214H)** read-only GATT transport (`ble://jura:<addr>` / `ble://jura:demo`, `5a401523-...`, 8 s `P_MODE` keepalive, `ABOUT_MACHINE`, `MACHINE_STATUS`, async `STATISTICS` lifetime beverages + maintenance counters & percentages, BLE connection reuse), top-bar **`USB` | `BLE`** mode toggle, `GET /api/ports?ble=1` scanner, `DISCONNECT` button, and out-of-the-box bundled `bleak` support on Linux & Windows.
+> 3. **Multi-Manufacturer Auto-Detection (`drivers/__init__.py`, `spectra_engine.py`, `cli.py`, `spectra_web/`)**: Wired `detect_driver()` across the Web API, live sensors, and CLI with `38400` baud fallback.
+> 4. **Guided Hardware Probe (`08 // MEM MAPPER` → `03 // GUIDED HARDWARE PROBE`)**: Interactive multi-cycle sensor discovery wizard (`spectra_mapper/guided_probe.py`, `GuidedProbeView.jsx`) with live testing, `Skip` / `Not Tracked`, optional Local AI synthesis, and shareable `sensor_map` & `capabilities` export.
+> 5. **Modern Smart Connect (`@`-Protocol) Fixes & XDG File Picker**: Strict command-prefix reply validation, `@T3:` 4-hex article decoding, `@TF:` switch capture, 16-bank sweeps (`0..63`), canonical `@TG:43` / `@TG:C0` decoding, Jura X4 (`EF1105`) codes, and explicit CSV/text MIME types on Linux WebKitGTK file pickers.
+
+---
+
+## [Build 20261216.1413] — 2026-12-16
+
+### 📡 Wireless Bluetooth LE Transports & Top-Bar USB/BLE Switch
+- **Nivona BLE `H*` Binary Transport (`drivers/nivona/ble_transport.py`, `drivers/nivona/driver.py`, `serial_io.py`)**:
+  - Added live-verified **Nivona BLE `H*` binary transport** (`ble://<addr>` and offline `ble://demo` via `MockNivonaBleConnection` with `SIM-RANDOM` placeholder serials), achieving a 100% 1-to-1 telemetry match against wired RJ12 ground truth on a physical NICR 758 (`EF573`).
+  - Implements RC4 session encryption, `HU` session setup + verifier, `HV`/`HX`/`Hp`/`HR`/`HA` command frames, 20-byte MTU notify reassembly, automatic Just-Works pairing, **`HR 500..504` system fault counters**, and strict read-only `ble_query_readonly` enforcement refusing all write or brew commands.
+- **Jura Smart Connect BLE (BlueFrog TT214H) Transport (`drivers/jura/ble_transport.py`, `drivers/jura/driver.py`, `serial_io.py`, `spectra_web/handler.py`)**:
+  - Added **live-verified** read-only GATT transport for Jura Smart Connect BLE dongles (verified on a physical Jura E8 `EF1092M V01.07` + `TT214H BlueFrog` `V05.08F`, plus offline `ble://jura:demo` via `MockJuraBleConnection`), targeting service `5a401523-...` (and short ADV UUID `00001523` / mfg ID `0x00AB`) with BLE-specific S-boxes (`BLE_SBOX_N1`/`N2`), 8 s `P_MODE` keepalive, 56-byte `ABOUT_MACHINE` (`5a401531`), profile-mapped `MACHINE_STATUS` (`5a401524`), async-polled `STATISTICS_CMD`/`DATA` (`5a401533`/`1534`) for lifetime beverages (`0x0001`), maintenance cycle counters (`0x0004`), and maintenance percentages (`0x0008`), BLE connection reuse across live polling & interrogation, and read-only `UART_TX`/`RX` probing with strict write refusal.
+- **USB / BLE Wireless Switch & Out-of-the-Box BLE Packaging (`WorkspaceHeader.jsx`, `useHardwareTelemetry.js`, `routes_get.py`, `run.sh`, `run_ui.sh`, `pyproject.toml`, `requirements.txt`, `src_launcher/build.sh`)**:
+  - Added a top-bar **`USB` | `BLE`** transport toggle, `GET /api/ports?ble=1` BLE scanner (`BleakScanner.discover()`), and explicit **`DISCONNECT`** button in the workstation header.
+  - Bundled `bleak` out of the box on both Linux (`pyproject.toml`, `requirements.txt`, `run.sh` / `run_ui.sh`) and Windows (`spectra.exe` / `spectra_setup.exe` / `spectra_update.exe` embedded Python 3.12 runtime with verified `winrt-*` wheels).
+
+---
+
+## [Build 20261215.1435] — 2026-12-15
+
+### 🔌 Nivona RJ12 Binary Protocol (EFSP) Full-Suite Parity & Multi-Manufacturer Auto-Detection
+- **Live-Verified Nivona RJ12 Binary Protocol (`drivers/nivona/driver.py`, `serial_io.py`)**:
+  - Added full support for the framed Nivona RJ12 binary protocol (`0x53 'S' ... 0x45 'E'`, `9600 8N1` with automatic `38400` baud fallback), verified live on a physical Nivona NICR 758 (`0573` / `EF573`).
+  - Expanded catalog coverage to **42 Nivona models** (bringing `machine_library.list_machines()` to **224** cataloged models: **182** Jura + **42** Nivona) and added `MockNivonaEFSPMachine` (`SIM-RANDOM` placeholder serial) for offline demo and regression testing.
+- **Full Built-In Tool Parity (`web/`, `spectra_mapper/`, `spectra_ai.py`, `cli.py`, `gui.py`, `gui_widgets.py`, `contrib/`)**:
+  - Wired Nivona EFSP binary framing across all built-in tools: Web UI KPIs & telemetry tabs, Digital Twin Schematic, Canvas Oscilloscope, read-only EFSP Command Injector (with Jura 4:1 and mutating write refusal), 2048-word / 16-block Memory Mapper & Guided Probe, 16-block Capture Bundles, CLI (`--sensors`, `--diff`, `--list-models`), Local AI diagnostics, legacy GTK3 UI, and `contrib/` CSV export + write-guarded restore helpers.
+- **Multi-Manufacturer Auto-Detection (`drivers/__init__.py`, `spectra_engine.py`, `spectra_stats/live_sensors.py`, `spectra_web/`, `cli.py`)**:
+  - Wired `detect_driver()` across the Web API, live sensor polling, and CLI session startup with automatic `38400` baud fallback across Jura, Nivona, Lamanti-KL (Kalerm), and Lamanti-JN (Jetinno).
+- **Verified Model Catalog & Test Expansion (`docs/models/`, `tests/`)**:
+  - Expanded verified hardware specs in `docs/models/` to **16** JSON files (adding `EF513` F505/XF50, `EF515`, `EF516M`, `EF532M` E6/E60/WE6, `EF534M`, `EF566M` GIGA 6, and `EF631M`) and test coverage to **43** Python test suites (`tests/test_*.py`).
 
 ---
 
@@ -152,7 +183,7 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
   - Updated `SpectraHeartbeatWatchdog` loops in `spectra_app.py` to pause termination while `_active_hw_ops > 0` and raised the idle timeout from `7.0s` to `18.0s`.
 - **Clean Serial Disconnect & Noise Recovery (`memory_mapper.py`, `spectra_probe.py`, `web_server.py`)**:
   - Wrapped `/api/mapper/*` endpoints in structured `try/except` handlers (clearing stale sessions cleanly on disconnect) and made `sweep_eeprom()` / `sweep_block()` abort immediately on closed ports instead of spinning through 512 fallback `RE:` retries; added `ValueError` recovery in `spectra_probe.sweep_eeprom()` on noisy `RT:` frames.
-- **Czech Changelog Deliverable**: Added [CHANGELOG_CS.md](./CHANGELOG_CS.md) and SPECTRA-themed [CHANGELOG_CS.pdf](./CHANGELOG_CS.pdf) covering `Build 20261102.1738` through `Build 20261116.1639`.
+- **Czech Changelog Deliverable**: Added [CHANGELOG_CS.md](./CHANGELOG_CS.md) covering `Build 20261102.1738` through `Build 20261116.1639`.
 
 ---
 

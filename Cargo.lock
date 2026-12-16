@@ -2308,7 +2308,6 @@ dependencies = [
  "serde_json",
  "spectra-core",
  "spectra-hal",
- "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -2339,7 +2338,6 @@ dependencies = [
  "pyo3",
  "spectra-core",
  "spectra-hal",
- "thiserror 2.0.21",
  "tokio",
 ]
 

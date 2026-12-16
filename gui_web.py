@@ -10,7 +10,6 @@ from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Any, Dict, Optional
 
 from version import __version__, __build__, __edition__
-import web_server
 from spectra_web import (
     SpectraApiHandler,
     SpectraThreadingHTTPServer,
