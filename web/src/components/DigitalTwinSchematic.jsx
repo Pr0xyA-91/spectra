@@ -10,7 +10,6 @@ function DigitalTwinSchematic({
   theme,
   lang = 'en',
   liveData,
-  statsData,
 }) {
   const isCs = lang === 'cs';
   const [selectedNodeId, setSelectedNodeId] = useState('tb1');
@@ -58,6 +57,7 @@ function DigitalTwinSchematic({
   const beansSw = findSw('bean_hopper');
   const groundsSw = findSw('grounds_container');
   const brewGroupSw = findSw('brew_group');
+  const powderChuteSw = findSw('powder_chute');
   const doorSw = findSw('door_switch') || findSw('cabinet_door');
   const cupSw = findSw('cup_detector');
   const readySw = findSw('machine_ready');
@@ -73,6 +73,7 @@ function DigitalTwinSchematic({
   const trayDoorOpen = Boolean(traySw?.door_open && !trayOk);
   const trayStatus = traySw?.status ?? '';
   const trayBadge = traySw?.badge ?? '';
+  const trayDetails = traySw?.details ?? '';
 
   const beansHas = Boolean(beansSw);
   const beansOkSw = beansSw ? beansSw.ok !== false : null;
@@ -91,6 +92,12 @@ function DigitalTwinSchematic({
   const brewGroupStatus = brewGroupSw?.status ?? '';
   const brewGroupBadge = brewGroupSw?.badge ?? '';
   const brewGroupDetails = brewGroupSw?.details ?? '';
+
+  const powderChuteHas = Boolean(powderChuteSw);
+  const powderChuteOk = powderChuteSw ? powderChuteSw.ok !== false : true;
+  const powderChuteStatus = powderChuteSw?.status ?? '';
+  const powderChuteBadge = powderChuteSw?.badge ?? '';
+  const powderChuteDetails = powderChuteSw?.details ?? '';
 
   const doorHas = Boolean(doorSw);
   const doorOk = doorSw ? doorSw.ok !== false : true;
@@ -122,9 +129,10 @@ function DigitalTwinSchematic({
   const beansOk = hasTelem && telem.beans_ok != null ? telem.beans_ok : null;
   const isLocalBeanDisplay = Boolean(beansSw?.details?.includes('Monitored Locally'));
 
-  const supportsCoffeeTemp = caps.has_coffee_temp !== undefined ? Boolean(caps.has_coffee_temp) : tb1Temp != null;
   const supportsSteamTemp = caps.has_steam_temp !== undefined ? Boolean(caps.has_steam_temp) : tb2Temp != null;
   const supportsFlow = caps.has_flowmeter !== undefined ? Boolean(caps.has_flowmeter) : (!isSmartConnect && hasLiveFrame);
+  const hasFlowmeterCap = caps.has_flowmeter !== false;
+  const hasGroundsCap = caps.has_grounds_sensor !== false;
   const supportsBuEncoder = caps.has_bu_encoder !== undefined ? Boolean(caps.has_bu_encoder) : (!isSmartConnect && buPos != null);
   const supportsValve = caps.has_valve_state !== undefined ? Boolean(caps.has_valve_state) : (!isSmartConnect && !isNivona && !isKalerm && !isJetinno && hasLiveFrame);
 
@@ -177,53 +185,57 @@ function DigitalTwinSchematic({
   };
 
   if (!isJetinno) {
+    const flowExposed = !isSmartConnect && hasFlowmeterCap;
     nodes.flowmeter = {
       id: 'flowmeter',
       label: isCs ? 'PRŮTOKOMĚR' : 'FLOWMETER',
       icon: '🌊',
-      supported: !isSmartConnect,
-      status: isSmartConnect
-        ? (isCs ? 'NEEXPONOVÁNO (@TF:)' : 'NOT EXPOSED (@TF:)')
+      supported: flowExposed,
+      status: !flowExposed
+        ? (isCs ? 'NEEXPONOVÁNO' : 'NOT EXPOSED')
         : !hasLiveFrame && hasTelem
         ? (isCs ? 'BEZ ODEZVY' : 'NO FRAME')
         : flowRate != null
         ? (flowRate > 0 ? (isCs ? 'ČERPÁNÍ' : 'PUMPING') : (isCs ? 'NEČINNÝ' : 'IDLE'))
         : (isCs ? 'POHOTOVOST' : 'STANDBY'),
-      primary: isSmartConnect
-        ? '---'
+      primary: !flowExposed
+        ? 'N/A'
         : supportsFlow && flowRate != null
         ? `${flowRate.toFixed(1)} ml/s`
         : '--- ml/s',
-      details: isSmartConnect
-        ? (isCs ? 'Protokol Smart Connect @TF: neposkytuje živé impulzy průtokoměru.' : 'Smart Connect @TF: alert frame does not expose live flowmeter pulses.')
+      details: !flowExposed
+        ? (isCs ? 'Aktivní protokol neexponuje živé impulzy průtokoměru.' : 'Active protocol does not expose live flowmeter pulses.')
         : flowRate != null
         ? (isCs ? `Průtok turbínkou: ${flowRate.toFixed(2)} ml/s | Objem dávky: ${(flowVolume ?? 0).toFixed(1)} ml (${flowPulses ?? 0} imp.).` : `Turbine flow: ${flowRate.toFixed(2)} ml/s | Cycle volume: ${(flowVolume ?? 0).toFixed(1)} ml (${flowPulses ?? 0} pulses).`)
         : (isCs ? 'Impulzní průtokoměr v pohotovosti.' : 'Impulse turbine flowmeter standby.'),
       hardware: isKalerm
         ? (isCs ? 'Kalerm turbínový průtokoměr (~2,2 imp/ml) | Modbus registr 0x0003' : 'Kalerm impulse turbine (~2.2 pulses/ml) | Modbus input reg 0x0003')
         : (isCs ? 'Digmesa Hallův průtokoměr (~2,37 imp/ml)' : 'Digmesa Hall-effect impulse flowmeter (~2.37 pulses/ml)'),
-      badge: isSmartConnect
+      badge: !flowExposed
         ? naBadge
         : !hasLiveFrame && hasTelem
         ? noFrameBadge
         : flowRate != null
         ? (flowRate > 0 ? (isCs ? 'AKTIVNÍ' : 'ACTIVE') : (isCs ? 'KLID' : 'IDLE'))
         : (isCs ? 'POHOT.' : 'STANDBY'),
-      ok: isSmartConnect ? true : (hasLiveFrame || !hasTelem),
+      ok: !flowExposed ? true : (hasLiveFrame || !hasTelem),
       x: 185,
       y: 70,
     };
   }
 
+  const pumpExposed = isJetinno ? (pressureBar != null || !hasTelem) : (!isSmartConnect && hasFlowmeterCap);
   nodes.pump = {
     id: 'pump',
     label: isJetinno ? (isCs ? 'ČERPADLO / TLAK' : 'BREW PUMP') : (isCs ? 'ČERPADLO' : 'PUMP'),
     icon: '⚡',
-    supported: isJetinno ? (pressureBar != null || !hasTelem) : !isSmartConnect,
+    supported: pumpExposed,
     status: isSmartConnect
       ? (isCs ? 'NEEXPONOVÁNO (@TF:)' : 'NOT EXPOSED (@TF:)')
       : isJetinno
       ? (pressureBar != null ? (isCs ? 'TLAK MĚŘEN' : 'MONITORED') : (hasTelem ? (isCs ? 'BEZ ODEZVY' : 'NO FRAME') : (isCs ? 'POHOTOVOST' : 'STANDBY')))
+      : !hasFlowmeterCap
+      ? (isCs ? 'NEEXPONOVÁNO' : 'NOT EXPOSED')
       : !hasLiveFrame && hasTelem
       ? (isCs ? 'BEZ ODEZVY' : 'NO FRAME')
       : flowRate != null
@@ -233,11 +245,15 @@ function DigitalTwinSchematic({
       ? '---'
       : isJetinno
       ? (pressureBar != null ? `${pressureBar.toFixed(1)} bar` : '--- bar')
+      : !hasFlowmeterCap
+      ? 'N/A'
       : flowRate != null
       ? (flowRate > 0 ? (isCs ? 'AKTIVNÍ' : 'ACTIVE') : (isCs ? 'KLID' : 'IDLE'))
       : '---',
     details: isSmartConnect
       ? (isCs ? 'Stav čerpadla není dostupný v rámci @TF:.' : 'Pump actuation state is not exposed in @TF: status frames.')
+      : !hasFlowmeterCap && !isJetinno
+      ? (isCs ? 'Aktivní protokol neposkytuje zpětnou vazbu průtoku / chodu čerpadla.' : 'Active protocol does not expose live pump / flow feedback.')
       : isJetinno
       ? (isCs ? 'Piezoelektrický převodník tlaku výdeje espressa.' : 'Piezoelectric brew pressure transducer on high-pressure pump circuit.')
       : (isCs ? 'Vibrační / rotační čerpadlo řízené triakem z hlavní desky.' : 'Triac-switched brew pump driven by main logic board.'),
@@ -248,12 +264,14 @@ function DigitalTwinSchematic({
       ? naBadge
       : isJetinno
       ? (pressureBar != null ? `${pressureBar.toFixed(1)} BAR` : (hasTelem ? noFrameBadge : (isCs ? 'POHOT.' : 'STANDBY')))
+      : !hasFlowmeterCap
+      ? naBadge
       : !hasLiveFrame && hasTelem
       ? noFrameBadge
       : flowRate != null
       ? (flowRate > 0 ? (isCs ? 'ČERPÁ' : 'PUMPING') : (isCs ? 'KLID' : 'IDLE'))
       : (isCs ? 'POHOT.' : 'STANDBY'),
-    ok: isSmartConnect ? true : (hasLiveFrame || !hasTelem),
+    ok: !pumpExposed ? true : (hasLiveFrame || !hasTelem),
     x: isJetinno ? 185 : 310,
     y: 70,
   };
@@ -398,20 +416,22 @@ function DigitalTwinSchematic({
       isCs ? 'Optická závora výdejní zóny' : 'Optical IR beam in dispense bay',
       isCs ? 'Detekce přítomnosti kelímku ve výdejním prostoru.' : 'Infrared cup presence detection in dispense area.'
     );
-    nodes.grounds = makeSwitchNode(
-      'grounds',
-      isCs ? 'ODPAD KÁVY' : 'PUCK BIN',
-      '🗑️',
-      320,
-      195,
-      groundsHas,
-      groundsOk,
-      groundsStatus,
-      groundsBadge,
-      groundsDetails,
-      isCs ? 'Počitadlo + optická kontrola odpadního koše' : 'Grounds capacity counter & optical switch',
-      isCs ? 'Kontrola zaplnění zásobníku na kávovou sedlinu.' : 'Spent coffee puck bin level monitor.'
-    );
+    if (hasGroundsCap) {
+      nodes.grounds = makeSwitchNode(
+        'grounds',
+        isCs ? 'ODPAD KÁVY' : 'PUCK BIN',
+        '🗑️',
+        320,
+        195,
+        groundsHas,
+        groundsOk,
+        groundsStatus,
+        groundsBadge,
+        groundsDetails,
+        isCs ? 'Počitadlo + optická kontrola odpadního koše' : 'Grounds capacity counter & optical switch',
+        isCs ? 'Kontrola zaplnění zásobníku na kávovou sedlinu.' : 'Spent coffee puck bin level monitor.'
+      );
+    }
     nodes.tray = makeSwitchNode(
       'tray',
       isCs ? 'ODPADNÍ MISKA' : 'WASTE TRAY',
@@ -483,20 +503,22 @@ function DigitalTwinSchematic({
       isCs ? 'Optický enkodér + vačkový mikrospínač (Modbus bit 3)' : 'Optical encoder + cam home switch (Modbus bit 3)',
       isCs ? 'Poloha spařovací jednotky Kalerm.' : 'Kalerm brew group home/active position.'
     );
-    nodes.grounds = makeSwitchNode(
-      'grounds',
-      isCs ? 'ODPAD KÁVY' : 'GROUNDS BOX',
-      '🗑️',
-      435,
-      195,
-      groundsHas,
-      groundsOk,
-      groundsStatus,
-      groundsBadge,
-      groundsDetails,
-      isCs ? 'Mikrospínač zásobníku sedliny (Modbus bit 2)' : 'Used puck container microswitch (Modbus bit 2)',
-      isCs ? 'Kontrola vložení a naplnění zásobníku sedliny.' : 'Grounds box presence & fill state.'
-    );
+    if (hasGroundsCap) {
+      nodes.grounds = makeSwitchNode(
+        'grounds',
+        isCs ? 'ODPAD KÁVY' : 'GROUNDS BOX',
+        '🗑️',
+        435,
+        195,
+        groundsHas,
+        groundsOk,
+        groundsStatus,
+        groundsBadge,
+        groundsDetails,
+        isCs ? 'Mikrospínač zásobníku sedliny (Modbus bit 2)' : 'Used puck container microswitch (Modbus bit 2)',
+        isCs ? 'Kontrola vložení a naplnění zásobníku sedliny.' : 'Grounds box presence & fill state.'
+      );
+    }
     nodes.tray = makeSwitchNode(
       'tray',
       isCs ? 'ODKAPNÍ MISKA' : 'DRIP TRAY',
@@ -512,11 +534,37 @@ function DigitalTwinSchematic({
       isCs ? 'Kontrola zasunutí odkapní misky.' : 'Drip tray insertion switch.'
     );
   } else if (isNivona) {
+    const showPowderChute = Boolean(powderChuteSw);
+    const showGrounds = hasGroundsCap;
+    const xMap = showPowderChute && showGrounds
+      ? { chute: 60, bu: 185, grounds: 310, tray: 435, state: 565 }
+      : showPowderChute && !showGrounds
+      ? { chute: 120, bu: 265, tray: 415, state: 560 }
+      : !showPowderChute && showGrounds
+      ? { bu: 140, grounds: 280, tray: 420, state: 560 }
+      : { bu: 185, tray: 375, state: 565 };
+
+    if (showPowderChute) {
+      nodes.powder_chute = makeSwitchNode(
+        'powder_chute',
+        isCs ? 'NÁSYPKA KÁVY' : 'POWDER CHUTE',
+        '🥄',
+        xMap.chute,
+        195,
+        powderChuteHas,
+        powderChuteOk,
+        powderChuteStatus,
+        powderChuteBadge,
+        powderChuteDetails,
+        isCs ? 'Mikrospínač víka násypky mleté kávy' : 'Pre-ground coffee chute lid microswitch',
+        isCs ? 'Kontrola zavření krytu násypky mleté kávy.' : 'Pre-ground coffee bypass chute lid switch.'
+      );
+    }
     nodes.bu = makeSwitchNode(
       'bu',
       isCs ? 'SPAŘ. JEDN.' : 'BREW GROUP',
       '⚙️',
-      185,
+      xMap.bu,
       195,
       brewGroupHas,
       brewGroupOk,
@@ -526,33 +574,49 @@ function DigitalTwinSchematic({
       isCs ? 'Mikrospínač vyjímatelné spařovací jednotky' : 'Removable brew unit presence interlock',
       isCs ? 'Kontrola usazení a zamčení spařovací jednotky.' : 'Removable brew group lock switch.'
     );
-    nodes.grounds = makeSwitchNode(
-      'grounds',
-      isCs ? 'ODPAD KÁVY' : 'GROUNDS DRAWER',
-      '🗑️',
-      310,
-      195,
-      groundsHas,
-      groundsOk,
-      groundsStatus,
-      groundsBadge,
-      groundsDetails,
-      isCs ? 'Mikrospínač nádobky na sedlinu' : 'Used puck drawer microswitch',
-      isCs ? 'Kontrola vložení nádobky na kávovou sedlinu.' : 'Coffee grounds drawer switch.'
-    );
+    if (showGrounds) {
+      nodes.grounds = makeSwitchNode(
+        'grounds',
+        isCs ? 'ODPAD KÁVY' : 'GROUNDS DRAWER',
+        '🗑️',
+        xMap.grounds,
+        195,
+        groundsHas,
+        groundsOk,
+        groundsStatus,
+        groundsBadge,
+        groundsDetails,
+        isCs ? 'Mikrospínač nádobky na sedlinu' : 'Used puck drawer microswitch',
+        isCs ? 'Kontrola vložení nádobky na kávovou sedlinu.' : 'Coffee grounds drawer switch.'
+      );
+    }
     nodes.tray = makeSwitchNode(
       'tray',
       isCs ? 'ODKAPNÍ MISKA' : 'DRIP TRAY',
       '📥',
-      435,
+      xMap.tray,
       195,
       trayHas,
       trayOk,
       trayStatus,
       trayBadge,
-      '',
+      trayDetails,
       isCs ? 'Vodivostní kontakty misky' : 'Conductive drip tray contacts',
       isCs ? 'Kontrola přítomnosti odkapní misky.' : 'Drip tray contact sensor.'
+    );
+    nodes.state = makeSwitchNode(
+      'state',
+      isCs ? 'STAV STROJE' : 'MACHINE STATE',
+      '☕',
+      xMap.state,
+      195,
+      readyHas,
+      readyOk,
+      readyStatus,
+      readyBadge,
+      readyDetails,
+      isCs ? 'Vyhodnocení z živých vstupů EFSP / Nivona' : 'Synthesized from live EFSP / Nivona inputs',
+      isCs ? 'Souhrnný stav připravenosti kávovaru.' : 'Overall live machine readiness status.'
     );
   } else {
     // Jura Single, Jura Dual, and Jura Smart Connect
@@ -684,6 +748,7 @@ function DigitalTwinSchematic({
     trayOk,
     trayStatus,
     trayBadge,
+    trayDetails,
     beansHas,
     beansOkSw,
     beansStatus,
@@ -699,6 +764,12 @@ function DigitalTwinSchematic({
     brewGroupStatus,
     brewGroupBadge,
     brewGroupDetails,
+    powderChuteSw,
+    powderChuteHas,
+    powderChuteOk,
+    powderChuteStatus,
+    powderChuteBadge,
+    powderChuteDetails,
     doorHas,
     doorOk,
     doorStatus,
@@ -726,6 +797,8 @@ function DigitalTwinSchematic({
     beansOk,
     isLocalBeanDisplay,
     supportsFlow,
+    hasFlowmeterCap,
+    hasGroundsCap,
     supportsSteamTemp,
     supportsValve,
     supportsBuEncoder,
@@ -756,7 +829,9 @@ function DigitalTwinSchematic({
       case 'jura_smart_connect':
         return 'JURA SMART CONNECT (@TF:)';
       case 'nivona_single':
-        return 'NIVONA ASCII';
+        return String(protocol || '').toLowerCase().includes('efsp')
+          ? 'NIVONA EFSP'
+          : 'NIVONA ASCII';
       case 'kalerm_dual':
         return 'KALERM MODBUS DUAL';
       case 'jetinno_vending':
@@ -827,14 +902,14 @@ function DigitalTwinSchematic({
                   d="M 110 85 L 140 85"
                   stroke="#38BDF8"
                   strokeWidth="2.5"
-                  strokeDasharray={flowRate > 0 ? '4,4' : 'none'}
-                  className={flowRate > 0 ? 'animate-pulse' : ''}
+                  strokeDasharray={supportsFlow && flowRate > 0 ? '4,4' : 'none'}
+                  className={supportsFlow && flowRate > 0 ? 'animate-pulse' : ''}
                 />
                 <path
                   d="M 235 85 L 265 85"
                   stroke="#38BDF8"
                   strokeWidth="2.5"
-                  strokeDasharray={flowRate > 0 ? '4,4' : 'none'}
+                  strokeDasharray={supportsFlow && flowRate > 0 ? '4,4' : 'none'}
                 />
                 <path d="M 360 85 L 390 85" stroke="#F43F5E" strokeWidth="2.5" />
                 {(NODES.valve || NODES.tb2) && (

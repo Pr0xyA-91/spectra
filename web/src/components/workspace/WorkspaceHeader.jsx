@@ -5,6 +5,8 @@ import {
   Pause,
   RefreshCw,
   Radio,
+  Bluetooth,
+  Usb,
   Download,
   FileText,
   Sparkles,
@@ -29,6 +31,9 @@ function WorkspaceHeader({
   onOpenOffsetDb,
   selectedPort,
   availablePorts,
+  connectionMode = 'usb',
+  isScanningPorts = false,
+  onSwitchConnectionMode,
   onSelectPort,
   onRefreshPorts,
   onQuerySensors,
@@ -136,13 +141,50 @@ function WorkspaceHeader({
 
       {/* Right: Hardware Port Controls & Report Actions */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        {/* Serial Port Dropdown */}
-        <div className="flex items-center space-x-1 bg-black/40 px-2 py-1 rounded border border-gray-800">
-          <Radio className="w-3.5 h-3.5 text-gray-400" />
+        {/* Wired (USB) / Wireless (BLE) Mode Switch */}
+        {onSwitchConnectionMode && (
+          <div
+            className="flex items-center bg-black/50 p-0.5 rounded border border-gray-800 font-mono text-[10px]"
+            title="Switch between Wired USB/Serial and Wireless Bluetooth LE (Nivona / Jura Smart Connect)"
+          >
+            <button
+              type="button"
+              onClick={() => onSwitchConnectionMode('usb')}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded font-bold transition-colors ${
+                connectionMode === 'usb'
+                  ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-600/60'
+                  : 'text-gray-400 hover:text-gray-200 border border-transparent'
+              }`}
+            >
+              <Usb className="w-3 h-3" />
+              <span>USB</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchConnectionMode('ble')}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded font-bold transition-colors ${
+                connectionMode === 'ble'
+                  ? 'bg-sky-900/70 text-sky-300 border border-sky-500/70'
+                  : 'text-gray-400 hover:text-gray-200 border border-transparent'
+              }`}
+            >
+              <Bluetooth className="w-3 h-3" />
+              <span>BLE</span>
+            </button>
+          </div>
+        )}
+
+        {/* Serial / BLE Port Dropdown */}
+        <div className={`flex items-center space-x-1 bg-black/40 px-2 py-1 rounded border ${connectionMode === 'ble' ? 'border-sky-800/70' : 'border-gray-800'}`}>
+          {connectionMode === 'ble' ? (
+            <Bluetooth className={`w-3.5 h-3.5 ${isScanningPorts ? 'text-sky-400 animate-pulse' : 'text-sky-400'}`} />
+          ) : (
+            <Radio className="w-3.5 h-3.5 text-gray-400" />
+          )}
           <select
             value={selectedPort}
             onChange={(e) => onSelectPort(e.target.value)}
-            className="bg-transparent text-gray-200 text-xs font-mono outline-none cursor-pointer max-w-[200px]"
+            className="bg-transparent text-gray-200 text-xs font-mono outline-none cursor-pointer max-w-[220px]"
           >
             {availablePorts.map((p) => (
               <option key={p} value={p} className="bg-gray-900 text-gray-200">
@@ -150,8 +192,13 @@ function WorkspaceHeader({
               </option>
             ))}
           </select>
-          <button onClick={onRefreshPorts} title={t('refreshPortsTitle')} className="text-gray-400 hover:text-white ml-1">
-            <RefreshCw className="w-3 h-3" />
+          <button
+            onClick={onRefreshPorts}
+            disabled={isScanningPorts}
+            title={connectionMode === 'ble' ? 'Scan Bluetooth LE machines' : t('refreshPortsTitle')}
+            className="text-gray-400 hover:text-white ml-1 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${isScanningPorts ? 'animate-spin text-sky-400' : ''}`} />
           </button>
         </div>
 

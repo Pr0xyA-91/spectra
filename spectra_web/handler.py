@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, unquote
 from typing import Dict, Any, Optional, Tuple, Set
 
+import serial_io
 import stats_collector as sc
 from version import __version__, __build__, __edition__
 
@@ -218,25 +219,78 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
         data: Dict[str, Any]
         err_occurred = False
         with long_hardware_operation(), _session_lock:
+            conn = None
+            reused_ble_conn = False
             try:
-                if _wstate._active_session is not None:
+                # Reuse an already-open BLE connection on the same port instead of closing
+                # and immediately reconnecting (which triggers BlueFrog GATT UNLIKELY_ERROR 14).
+                if (
+                    _wstate._active_session is not None
+                    and _canonical_port(_wstate._current_port) == norm_port
+                    and getattr(_wstate._active_session, "conn", None) is not None
+                    and getattr(_wstate._active_session.conn, "is_open", False)
+                    and getattr(_wstate._active_session.conn, "is_ble", False)
+                ):
+                    conn = _wstate._active_session.conn
+                    reused_ble_conn = True
+                else:
+                    if _wstate._active_session is not None:
+                        try:
+                            _wstate._active_session.close()
+                        except Exception:
+                            pass
+                        _wstate._active_session = None
+                    conn = serial_io.JuraSerialConnection(norm_port)
+                detected_vendor = "jura"
+                detected_drv = None
+                detected_ident = None
+                try:
+                    from drivers import detect_driver
+                    detected_drv, detected_ident = detect_driver(conn)
+                    if detected_ident is not None and detected_drv is not None:
+                        detected_vendor = (detected_drv.vendor or "jura").strip().lower()
+                except Exception:
+                    detected_vendor = "jura"
+                    detected_drv = None
+                    detected_ident = None
+
+                try:
+                    setattr(conn, "_detected_vendor", detected_vendor)
+                except Exception:
+                    pass
+
+                if (detected_vendor != "jura" or getattr(conn, "is_jura_ble", False)) and detected_drv is not None:
+                    from spectra_engine import SpectraSession
+                    sess = SpectraSession(port_name=norm_port, manufacturer=detected_vendor, conn=conn)
+                    sess._owns_conn = True
+                    sess.driver = detected_drv
+                    sess.identification = detected_ident
                     try:
-                        _wstate._active_session.close()
+                        setattr(conn, "_cached_spectra_session", sess)
                     except Exception:
                         pass
-                    _wstate._active_session = None
+                    sess.run_interrogation()
+                    data = sess.get_structured_summary()
+                else:
+                    sess = sc.JuraStatsSession(port_name=norm_port)
+                    sess.conn = conn
+                    sess.detected_vendor = "jura"
+                    sess.run_interrogation()
+                    data = sess.get_structured_summary()
 
-                sess = sc.JuraStatsSession(port_name=norm_port)
-                sess.run_interrogation()
-                data = sess.get_structured_summary()
                 _wstate._active_session = sess
                 _wstate._current_port = norm_port
             except Exception as e:
+                if conn is not None and _wstate._active_session is None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
                 err_occurred = True
                 data = {"error": str(e)}
 
         if not err_occurred and isinstance(data, dict):
-            score, cards = compute_advisor_health(data, {})
+            score, cards = compute_advisor_health(data, data.get("live_sensors") or {})
             data["health_score"] = score
             data["advisor_cards"] = cards
             with _session_lock:

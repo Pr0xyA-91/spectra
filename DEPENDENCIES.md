@@ -8,8 +8,8 @@ Comprehensive dependency specifications, runtime requirements, and driver compat
 
 | Edition | Primary Target | Runtime Requirements | Mandatory Dependencies | Optional Dependencies | Primary UI |
 | :--- | :--- | :---: | :--- | :--- | :--- |
-| **`spectra` (`main`)** | Linux (Multi-Manufacturer & Rust Hybrid) | `Python >= 3.10`<br>`Rust >= 1.80` *(for native crates)* | **None** *(Zero pip packages for core)* | `PyGObject` (GTK3 desktop UI)<br>`pyserial >= 3.5` (UART fallback)<br>`cargo` (Rust hybrid build)<br>`keyring` (secure credential vault storage)<br>`gh` CLI (optional token source) | 5-Paradigm Web Workstation / GTK3 Desktop / CLI |
-| **`spectra-win` (`windows`)** | Windows 10 / 11 (Multi-Manufacturer & Rust Hybrid) | `Python >= 3.10` *(embedded in installer)* | `pyserial >= 3.5` *(bundled in setup/launcher)* | `keyring` (Windows Credential Manager)<br>`gh` CLI (optional token source) | Browser Web Workstation / Standalone Launcher / CLI |
+| **`spectra` (`main`)** | Linux (Multi-Manufacturer & Rust Hybrid) | `Python >= 3.10`<br>`Rust >= 1.80` *(for native crates)* | **None** *(Zero pip packages for wired USB core)*<br>`bleak >= 3.0.0` *(auto-provisioned in `.venv` by `run.sh` / `run_ui.sh` for wireless BLE)* | `PyGObject` (GTK3 desktop UI)<br>`pyserial >= 3.5` (UART fallback)<br>`cargo` (Rust hybrid build)<br>`keyring` (secure credential vault storage)<br>`gh` CLI (optional token source) | 5-Paradigm Web Workstation / GTK3 Desktop / CLI |
+| **`spectra-win` (`windows`)** | Windows 10 / 11 (Multi-Manufacturer & Rust Hybrid) | `Python >= 3.10` *(embedded in installer)* | `pyserial >= 3.5`, `bleak >= 3.0.0` *(bundled in setup/launcher)* | `keyring` (Windows Credential Manager)<br>`gh` CLI (optional token source) | Browser Web Workstation / Standalone Launcher / CLI |
 
 ---
 
@@ -32,6 +32,12 @@ Built from the ground up for high reliability in Linux field environments, deskt
     * `crates/spectra-core`: Zero-allocation state machine, `@`-cipher, and EEPROM mapper.
     * `crates/spectra-agent`: Tauri v2 async backend & WebSocket daemon.
     * `crates/spectra-py`: PyO3 native extension (`spectra_py.so`).
+* **Wireless BLE Diagnostics (`drivers/nivona/ble_transport.py`, `drivers/jura/ble_transport.py`)**:
+  * Uses `bleak >= 3.0.0` (`dbus-fast` on Linux BlueZ, `winrt-*` on Windows, `pyobjc` on macOS), declared in `requirements.txt` and `pyproject.toml`.
+  * `./run.sh` and `./run_ui.sh` automatically detect system `python-bleak` or bootstrap a local `.venv` (`--system-site-packages`) so BLE works out of the box without breaking system GTK3/WebKitGTK.
+  * System package installation (optional alternative to `.venv`):
+    * **Arch / Manjaro / Omarchy**: `sudo pacman -S python-bleak bluez bluez-utils`
+    * **Debian / Ubuntu / Raspberry Pi OS**: `sudo apt install python3-bleak bluez`
 * **Desktop GTK3 GUI (`gui.py`)**:
   * Optional: Uses system PyGObject (`python3-gi`, `gir1.2-gtk-3.0`).
   * Package manager installation:

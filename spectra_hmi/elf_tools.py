@@ -2,14 +2,11 @@
 """SPECTRA HMI ELF32/APK/MCU binary inspection, ARM32 codec, and language-pack extraction."""
 
 import os
-import sys
 import re
 import mmap
 import struct
 import base64
 import hashlib
-import subprocess
-import json
 import zipfile
 import unicodedata
 from dataclasses import dataclass

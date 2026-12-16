@@ -2,158 +2,162 @@
 
 ---
 
-## 1. The Interrogation State Machine
+## 1. Multi-Manufacturer Detection & Interrogation State Machine
 
-The interrogation process in [stats_collector.py](../../stats_collector.py) automatically identifies the machine, determines its addressing width, queries its memory, and extracts its operational metrics:
+Connection probing begins in `drivers/__init__.py` (`detect_driver()`) or `JuraStatsSession` (`spectra_stats/session.py`), adapting automatically to wired USB-UART, RJ12, ADB, or Bluetooth LE links:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PortOpen: Open /dev/ttyUSB0 (9600 8N1)
+    [*] --> OpenTransport: Select USB (/dev/ttyUSB*, COM*) or BLE (ble://...)
     
-    PortOpen --> ProbeASCII: Send TY:\r\n
+    OpenTransport --> CheckBLE: Is port ble:// ?
+    CheckBLE --> JuraBLE: ble://jura:<addr> (ABOUT_MACHINE 5a401531 + 8s P_MODE)
+    CheckBLE --> NivonaBLE: ble://<addr> (HU Setup + HV/HX/HR/HA RC4)
+    CheckBLE --> DetectWired: Wired Serial / Optical / ADB
     
-    state ProbeASCII {
-        [*] --> CheckReply
-        CheckReply --> ModeA_Detected: Response starts with 'ty:'
-        CheckReply --> ModeB_Probe: Timeout / Empty Response
+    state DetectWired {
+        [*] --> Probe9600: Probe at 9600 8N1
+        Probe9600 --> NivonaEFSP: NivonaDriver SVE -> '0573...' (SF, SEL)
+        Probe9600 --> JuraASCII: JuraDriver TY: -> 'ty:EF...'
+        Probe9600 --> JuraSmartConnect: JuraDriver @T0 -> '@t0' (0x5B / 0xDB 4:1)
+        Probe9600 --> KalermModbus: LamantiKLDriver Modbus RTU
+        Probe9600 --> JetinnoBin: LamantiJNDriver 0xFE/0xFA
+        Probe9600 --> AltBaudSweep: No reply -> try 38400 / 115200 8N1
+        AltBaudSweep --> NivonaEFSP: Match at 38400
+        AltBaudSweep --> KalermModbus: Match at 115200
+        AltBaudSweep --> JetinnoBin: Match at 115200
     }
     
-    state ModeA_TopTronic {
-        ModeA_Detected --> ResolveProfile: Match EF Code in profiles_db
-        ResolveProfile --> QueryPower: Send IC:\r\n (Power Rating)
-        QueryPower --> CheckAddrWidth: Evaluate address_width (2 vs 4)
-        
-        CheckAddrWidth --> Sweep8Bit: address_width == 2 (e.g. Z5, ENA, C60)<br/>RT:00..RT:30 + RT:E0
-        CheckAddrWidth --> Sweep16Bit: address_width == 4 (e.g. XJ5, S8, Z6)<br/>RT:0000..RT:0030
-        
-        Sweep8Bit --> QueryDisplay: Send TY$:\r\n (Display Firmware)
-        Sweep16Bit --> QueryDisplay: Send TY$:\r\n (Display Firmware)
-        
-        QueryDisplay --> ReadIdentWords: Read RE:30/0030 (Appliance No),<br/>RE:31/0031 (Serial Word),<br/>RE:32/0032 (Production Date)
-        ReadIdentWords --> MapBeverages: Map Single & Double Drinks
-    }
-    
-    state ModeB_SmartConnect {
-        ModeB_Probe --> HandshakeT0: Send @T0 (4:1 Wire Encoded)
-        HandshakeT0 --> HandshakeT1: Received @t0 -> Send @T1
-        HandshakeT1 --> HandshakeT2: Received @t1 -> Send @t2:
-        HandshakeT2 --> HandshakeT3: Received @T2 -> Send @T3
-        HandshakeT3 --> ReadSmartTelemetry: Query @TR:32,xx (Beverage Counters),<br/>@TG:43 (Maintenance), @TF: (Alerts)
-    }
-    
-    MapBeverages --> ReadSensors: Query Live Sensors (HZ:, AS:)
-    ReadSmartTelemetry --> ReadSensors
-    
-    ReadSensors --> SynthesizeIdentifiers: Compute GS1 Serial & GTIN-14 EAN
-    SynthesizeIdentifiers --> GenerateSummary: Build Structured Diagnostics Report
-    GenerateSummary --> [*]: Interrogation Complete
+    JuraASCII --> JuraSweep: 8-bit (RT:00..F0) or 16-bit (RT:0000..01F0) + TY$: + RE:
+    JuraSmartConnect --> SmartSweeps: @T1 -> @t2: -> @T3: then @TR:32,xx / @TG: / @TF:
+    JuraBLE --> JuraBLEStats: STATISTICS_CMD/DATA (1533/1534) + MACHINE_STATUS (1524)
+    NivonaEFSP --> NivonaBlocks: SER 0..15 (256B blocks) + SMA/SMI live IO
+    NivonaBLE --> NivonaBLERead: HR 200..221, 101..106, 600..641, 500..504 + HX
+    KalermModbus --> BuildTelemetry
+    JetinnoBin --> BuildTelemetry
+
+    JuraSweep --> BuildTelemetry
+    SmartSweeps --> BuildTelemetry
+    JuraBLEStats --> BuildTelemetry
+    NivonaBlocks --> BuildTelemetry
+    NivonaBLERead --> BuildTelemetry
+
+    BuildTelemetry --> ResolveCatalog: machine_library (Override > Synced > Bundled)
+    ResolveCatalog --> [*]: Return Structured Diagnostic Summary
 ```
 
 ---
 
-## 2. Telemetry Parsing & Digital Twin Event Pipeline
+## 2. React Web UI, `spectra-agent` Gateway & Live Polling Pipeline
 
-During live operation, SPECTRA polls the coffee machine at high frequency to update the Digital Twin schematic and strip charts:
+In normal desktop execution, the React workspace (`web/src/components/workspace/useHardwareTelemetry.js`) communicates with the Python REST sidecar (`spectra_web/`) through the Rust `spectra-agent` HTTP/1.1 reverse proxy (`crates/spectra-agent/src/http_gateway.rs`):
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant UI as GTK3 Main GUI Loop
-    participant Worker as Background Telemetry Thread
-    participant Link as JuraSerialConnection
-    participant MCU as Machine Logic Board
+    participant UI as React UI (useHardwareTelemetry)
+    participant Agent as Rust spectra-agent (:8080/dyn)
+    participant API as Python Sidecar (spectra_web/)
+    participant Link as serial_io / Bleak / HAL
+    participant HW as Coffee Appliance
 
-    UI->>Worker: Start Live Polling Loop (10 Hz)
-    loop Every 100ms - 250ms
-        Worker->>Link: query_ascii("HZ:")
-        Link->>MCU: HZ:\r\n (Optical)
-        MCU-->>Link: hz:<Bitfields>\r\n
-        Link-->>Worker: Raw HZ Telemetry String
-        
-        opt When Optical Hopper Sensor Present
-            Worker->>Link: query_ascii("AS:")
-            Link->>MCU: AS:\r\n
-            MCU-->>Link: as:<ADC_Frames>\r\n
-            Link-->>Worker: Raw AS Telemetry String
-        end
-        
-        Worker->>Worker: Parse HZ (NTC °C, Encoder Ticks, Flowrate, Switches)
-        Worker->>Worker: Calculate AS Delta: (ON_ADC - OFF_ADC)
-        Worker->>Worker: Compare AS Delta against Calibrated Threshold & Hysteresis
-        
-        Worker->>UI: GLib.idle_add(update_ui_state, parsed_data)
-        UI->>UI: Redraw Cairo Vector Digital Twin Canvas
-        UI->>UI: Append New Sample to Strip Chart Oscilloscope
+    Note over UI,API: Transport Mode Selection (USB vs. BLE)
+    alt USB Mode (default)
+        UI->>Agent: GET /api/ports
+        Agent->>API: Proxy GET /api/ports
+        API->>Link: list_serial_ports()
+        API-->>UI: ["/dev/ttyUSB0...", "DEMO / SIMULATION"]
+    else BLE Mode
+        UI->>Agent: GET /api/ports?ble=1
+        Agent->>API: Proxy GET /api/ports?ble=1
+        API->>Link: BleakScanner.discover(3.5s)
+        API-->>UI: ["ble://<addr> (Nivona)", "ble://jura:<addr>", ...demos]
+    end
+
+    Note over UI,HW: Continuous 1.1s Live Telemetry Loop
+    loop Every 1100 ms (when polling active, single in-flight guard)
+        UI->>Agent: GET /api/sensors?port=...&fast=1
+        Agent->>API: Proxy GET /api/sensors (60s cap)
+        API->>Link: Acquire _session_lock
+        Link->>HW: HZ:/AS: or EFSP SMA/SMI or BLE HX/STATUS
+        HW-->>Link: Raw telemetry frame
+        Link-->>API: Decoded sensors, switches & NTC °C
+        API-->>UI: JSON telemetry + capabilities
+        UI->>UI: Update KPI Ribbon, DigitalTwinSchematic & OscilloscopeStripChart
     end
 ```
 
----
-
-## 3. Serial Number, Appliance Code & EAN Synthesis
-
-Jura machines store serial number components in non-volatile registers. SPECTRA reassembles these into standard GS1 barcodes:
-
-```mermaid
-flowchart LR
-    subgraph EEPROM["Persistent EEPROM Registers"]
-        R30["Register 0x30 / 0x0030<br/>Appliance Number (e.g. 1001 / 0x03E9)"]
-        R31["Register 0x31 / 0x0031<br/>Serial Word (e.g. 4 / 0x0004)"]
-        R32["Register 0x32 / 0x0032<br/>Production Date Bitfield (e.g. 0x282F)"]
-        RART["Profile Database<br/>Article Number (e.g. 13356)"]
-    end
-
-    subgraph Decoding["Decoder Algorithms"]
-        DDATE["decode_jura_date()<br/>0x282F ⟹ 2010-01-15"]
-        DAPP["Zero-Pad Appliance No.<br/>1001 ⟹ '001001'"]
-        DEAN["GS1 Modulo-10 Check Digit<br/>0761091713356 ⟹ Check Digit '7'"]
-    end
-
-    subgraph Identifiers["Synthesized Industry Standards"]
-        SN["GS1 Serial Number (AI 21)<br/>'20100115001001'"]
-        AC["Appliance Code<br/>'03E9282F'"]
-        EAN["Full GS1 Composite EAN-13 / GTIN-14<br/>(01)07610917133567(21)20100115001001"]
-    end
-
-    R32 --> DDATE
-    R30 --> DAPP
-    DDATE --> SN
-    DAPP --> SN
-    
-    R30 --> AC
-    R32 --> AC
-
-    RART --> DEAN
-    DEAN --> EAN
-    SN --> EAN
-```
-
-### GS1 Check Digit Calculation (Modulo 10)
-To construct the official 14-digit GTIN, the base string `07610917` + 5-digit zero-padded article number (13 digits total) is passed to `calculate_gs1_check_digit()`:
-1. Starting from the rightmost digit, alternate multiplying each digit by 3 and 1.
-2. Sum the products.
-3. The check digit is the amount needed to round the sum up to the nearest multiple of 10:
-   $$\text{CheckDigit} = (10 - (\text{Sum} \pmod{10})) \pmod{10}$$
+* **`spectra-agent` Security & Timeouts**: Enforces `Content-Security-Policy`, `Host` / `Origin` / `Sec-Fetch-Site` checks, and `SPECTRA_SIDECAR_NONCE`. Standard routes use a 60 s upstream response cap, while `/api/ai/*`, `/api/stats`, `/api/mapper/sweep`, `/api/offsets/calibrate`, `/api/export`, and `/api/hmi/*` routes have **no hard gateway timeout** so slower operations never drop mid-flight.
+* **Single In-Flight Guard**: `useHardwareTelemetry.js` prevents overlapping `/api/sensors` requests when a serial or BLE link responds slowly, and `spectra_web` serializes physical port access via `_session_lock` so interrogation sweeps never collide with live polling.
 
 ---
 
-## 4. Developer Memory Mapper: Differential Inspection Engine
+## 3. Identifier Synthesis (Jura GS1 & Nivona Serial Resolution)
 
-The Memory Mapper enables non-invasive discovery of unknown registers during brewing or testing:
+1. **Jura Top-Tronic**: Combines EEPROM `0x30`/`0x0030` (Appliance Number), `0x31`/`0x0031` (Serial Word), `0x32`/`0x0032` (packed 16-bit Production Date: `Year = 1990 + (val >> 9)`, `Month = (val >> 5) & 0x0F`, `Day = val & 0x1F`), and the profile's 5-digit Article Number (`07610917` + article + Modulo-10 GS1 check digit via `calculate_gs1_check_digit()`) to synthesize AI `(01)` GTIN-14 and AI `(21)` serial identifiers.
+2. **Nivona EFSP / BLE**: Reads `SEL` (wired) or `HA` / Device Info (BLE) serial string; the leading 3 digits (e.g., `758...` $\to$ `0758`) resolve the exact CafeRomatica model in `NIVONA_MODEL_CATALOG`, falling back to `SF` ident and `SVE` `EF` type code.
+
+---
+
+## 4. Guided Hardware Probe (`08 // MEM MAPPER`) & Differential Mapper
+
+`spectra_mapper/guided_probe.py` + `spectra_mapper/engine.py` allow technicians to discover unknown digital switches, analog thresholds, or EEPROM latch words deterministically without write commands:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> InitialSweep: Full EEPROM Sweep (16 or 32 blocks)
-    InitialSweep --> CaptureBaseline: Technician captures Baseline Reference Snapshot
+    [*] --> StartProbe: POST /api/mapper/probe/start (select component & cycles)
+    StartProbe --> CalibrateNoise: POST /api/mapper/probe/calibrate_noise (idle baseline samples)
     
-    state ActiveTesting {
-        CaptureBaseline --> PerformAction: Technician presses beverage button (e.g. Espresso)
-        PerformAction --> ContinuousWatch: Watch Loop polls EEPROM (1-2 Hz)
-        ContinuousWatch --> ComputeDiff: Calculate Diff: current_eeprom vs. baseline_snapshot
-        ComputeDiff --> IsolateBitFlips: Extract flipped bits (0 ⟹ 1 or 1 ⟹ 0)
-        IsolateBitFlips --> UpdateGrid: Flash modified registers in GUI grid with Pulse Animation
+    state ActuationCycles {
+        CalibrateNoise --> PollLive: Technician actuates / restores component (3-4 cycles)
+        PollLive --> CaptureWindow: POST /api/mapper/probe/poll & /capture\n(IC:, HZ:, CS:, AS:, RE:0028, @TF:, optional latch words)
+        CaptureWindow --> IsolateDelta: Filter idle noise bits & isolate exact toggled bit or ADC threshold
+        IsolateDelta --> PollLive: Next cycle
     }
-    
-    UpdateGrid --> MapRegisterDialog: Technician inspects register in Matrix
-    MapRegisterDialog --> WriteSpecJSON: Immediately persist name, description, unit & status
-    WriteSpecJSON --> ContinuousWatch
+
+    IsolateDelta --> LiveTest: GET /api/mapper/probe/live_test (real-time verification)
+    LiveTest --> AiSynthesis: Optional POST /api/mapper/probe/ai_analyze
+    AiSynthesis --> PersistMap: POST /api/mapper/probe/save -> custom_sensor_mappings & exportable sensor_map
+    PersistMap --> [*]
 ```
+
+In parallel, `MemoryMapperEngine` supports full EEPROM sweeps (`RT:` on Jura, `SER 0..15` on Nivona), reference baseline capture, bit-flip diffing, and immediate persistence into `docs/models/<EF>_*.json`.
+
+---
+
+## 5. Opt-In Default-OFF Local AI (`llama.cpp`) & Slow-CPU UX Flow
+
+SPECTRA keeps Local AI strictly **OFF** at boot (`_ai_enabled = False`). When enabled in `CONFIG -> Local AI`:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant UI as React UI (SpectraWorkspace + AiStatusBar)
+    participant Agent as Rust spectra-agent
+    participant AI as spectra_ai.py + llama_service.py
+    participant Engine as llama-server b12927 (127.0.0.1:11435)
+
+    UI->>Agent: POST /api/ai/toggle (enable=true)
+    Agent->>AI: Proxy toggle
+    AI->>Engine: Spawn llama-server (try Vulkan --ngl auto, fallback CPU --ngl 0)
+    Engine-->>AI: /health OK
+
+    UI->>Agent: POST /api/advisor/ai_triage (or /api/ai/*)
+    Agent->>AI: Proxy with uncapped upstream timeout
+    AI->>Engine: Stream /v1/chat/completions
+
+    loop Every 750-1000 ms while task active
+        UI->>Agent: GET /api/ai/status
+        Agent->>AI: Read _task_state (percent, tok_per_sec, elapsed_seconds)
+        AI-->>UI: Update global AiStatusBar
+        alt elapsed_seconds >= 240s (4-min soft limit)
+            UI->>UI: Show non-blocking AiSlowLimitModal
+            Note over UI: User may click Continue (keep streaming)<br/>or Turn AI Off (immediate cancel + server stop)
+        end
+    end
+
+    Engine-->>AI: Final completion
+    AI-->>UI: Structured AI response (auto-unload if configured)
+```
+
+* **Resilient Cancellation**: Clicking **Turn AI Off** in `AiStatusBar` or `AiSlowLimitModal` increments `_cancel_epoch`, aborts the active task, and terminates `llama-server` immediately to reclaim 100% of RAM/VRAM.

@@ -88,7 +88,7 @@ export default function App() {
             body: payload,
           }).catch(() => {});
         }
-      } catch (e) {
+      } catch {
         // Ignore during teardown
       }
     };
@@ -240,7 +240,7 @@ export default function App() {
           lastLogId = latestLogId;
           setDebugSummary(data);
         }
-      } catch (e) {}
+      } catch {}
     };
 
     checkCounts();

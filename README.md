@@ -4,7 +4,7 @@
   <img src="docs/brand/spectra_banner.svg" alt="SPECTRA Diagnostic Suite" width="100%">
 </p>
 
-[![Build: 20261213.1413](https://img.shields.io/badge/build-20261213.1413-FCEE09?style=flat&labelColor=0E0E12)](https://github.com/Pr0xyA-91/spectra)
+[![Build: 20261215.1435](https://img.shields.io/badge/build-20261215.1435-FCEE09?style=flat&labelColor=0E0E12)](https://github.com/Pr0xyA-91/spectra)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-00F0FF?style=flat&labelColor=0E0E12)](https://www.python.org/downloads/)
 [![Rust: 1.80+](https://img.shields.io/badge/rust-1.80+-FF6B00?style=flat&labelColor=0E0E12)](https://www.rust-lang.org/)
 [![GUI: Native Shell | Web | CLI](https://img.shields.io/badge/GUI-Native%20Shell%20%7C%20Web%20%7C%20CLI-00FF66?style=flat&labelColor=0E0E12)](crates/spectra-shell)
@@ -13,8 +13,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-FCEE09?style=flat&labelColor=0E0E12)](LICENSE)
 
 > [!NOTE]
-> **Project Status: Build 20261213.1413 (Phase 3 Rust Hybrid Gateway & Multi-Manufacturer Suite)** — Unified Diagnostic Platform.
-> **SPECTRA** is a read-only-safe appliance hardware telemetry and logic board diagnostic suite supporting **Jura** (174 profiles + 10 verified specs), **Nivona** (38 models), **Lamanti-KL / Kalerm** (13 models), and **Lamanti-JN / Jetinno** (9 models). It combines a single-window native Rust desktop shell (`spectra-shell`), an embedded Rust HTTP/1.1 gateway (`spectra-agent`), deterministic Rust protocol/math codecs (`spectra-core` + `spectra-hal` + `spectra-py`), a 9-tab bilingual (**EN / CS**) Cyberpunk workstation, an opt-in default-OFF **Direct `llama.cpp` Local AI** engine with **Google Gemma 3 & Gemma 4** GGUF models, **Ed25519-signed Offset DB Sync**, a **SQLite WAL + FTS5 Report Archive**, a **Cross-Platform Self-Updater**, and an **ELF/APK/MCU Firmware Inspector**.
+> **Project Status: Build 20261215.1435 (+ Dec 16 BLE & UI Updates — Phase 3 Rust Hybrid Gateway & Multi-Manufacturer Suite)** — Unified Wired & Wireless Diagnostic Platform.
+> **SPECTRA** is a read-only-safe appliance hardware telemetry and logic board diagnostic suite covering **224 cataloged Jura & Nivona models** (**182 Jura** — **172** factory profiles + **16** verified specs — and **42 Nivona**), plus **Lamanti-KL / Kalerm** (**13** models) and **Lamanti-JN / Jetinno** (**9** models). It combines a single-window native Rust desktop shell (`spectra-shell`), an embedded Rust HTTP/1.1 gateway (`spectra-agent`), deterministic Rust protocol/math codecs (`spectra-core` + `spectra-hal` + `spectra-py`), wired **USB/RJ12 UART** + wireless **Bluetooth LE (`bleak`)** transports (**Nivona `H*` BLE** & **Jura Smart Connect BLE**) with multi-manufacturer `detect_driver()` auto-detection, a 9-tab bilingual (**EN / CS**) Cyberpunk workstation, an opt-in default-OFF **Direct `llama.cpp` (`b12927`) Local AI** engine with **Google Gemma 3 & Gemma 4** GGUF models, **Ed25519-signed Offset DB Sync**, a **SQLite WAL + FTS5 Report Archive**, a **Cross-Platform Self-Updater**, and an **ELF/APK/MCU Firmware Inspector**.
 
 ---
 
@@ -24,7 +24,7 @@
 - **[Uživatelská příručka — Čeština (`docs/USER_GUIDE_CS.md`)](docs/USER_GUIDE_CS.md)** — Beginner-friendly Czech operator guide (*Jednoduchá uživatelská příručka*).
 - **[Architecture & Internals Handbook (`docs/architecture/README.md`)](docs/architecture/README.md)** — System overview, hardware/protocol timing, dual-MCU architecture, and interrogation state machines.
 - **[Jura EEPROM & Sub-Bus Memory Map (`docs/JURA_MEMORY_MAP.md`)](docs/JURA_MEMORY_MAP.md)** — Register-level hardware protocol reference (`RT:`, `RE:`, `HZ:`, `CS:`, `AS:`, `$:` display sub-bus).
-- **[Verified Model Hardware Specifications (`docs/models/README.md`)](docs/models/README.md)** — Hardware-verified Jura EF/EEPROM specifications (`EF509M`, `EF513`, `EF518`, `EF518M`, `EF529M`, `EF532M`, `EF535M`, `EF560M`, `EF634`).
+- **[Verified Model Hardware Specifications (`docs/models/README.md`)](docs/models/README.md)** — 16 hardware-verified Jura EF/EEPROM specifications (`EF509M`, `EF513` F505/XF50, `EF515`, `EF516M`, `EF518M`, `EF529M`, `EF532M` E6/E60/WE6, `EF534M`, `EF535M`, `EF560M`, `EF566M` GIGA 6, `EF631M`, `EF634`).
 - **[Field Capture & J.O.E. Correlation Guide (`docs/FIELD_CAPTURE_GUIDE.md`)](docs/FIELD_CAPTURE_GUIDE.md)** — Capturing anonymized dumps and correlating counters for new models.
 - **[Dependencies & Runtime Reference (`DEPENDENCIES.md`)](DEPENDENCIES.md)** — Zero-dependency Linux stdlib core, optional packages, Rust toolchain, and WebView requirements.
 - **[Release Changelog (`CHANGELOG.md`)](CHANGELOG.md)** & **[Czech Changelog (`CHANGELOG_CS.md`)](CHANGELOG_CS.md)** — Full build history tracked by `Build YYYYMMDD.HHMM`.
@@ -45,8 +45,8 @@ Legacy coffee service tools were built around 32-bit Windows, lacked support for
 
 | Manufacturer | Driver Module | Protocols & Transport | Catalog Coverage |
 |---|---|---|---|
-| **Jura** | [`drivers/jura/`](drivers/jura) | Plain-ASCII Optical/Service 4:1 UART (`0x5B` default carrier + `0xDB` fallback, `9600 8N1`, `8 ms` / `16 ms` pacing), Display Sub-Bus (`$:`, `EF518D` / `FlashDisplayZeta`), Encrypted Smart Connect `@`-Protocol (`@T0`→`@T1`→`@t2`→`@T3`→`@t3`, `@TR:32`, `@TF:`) | **174** machine profiles (`profiles_data.json`) + **10** verified specs (`docs/models/`) |
-| **Nivona** | [`drivers/nivona/`](drivers/nivona) | Eugster/Frismag AG ASCII UART (`9600 8N1`) | **38** models (CafeRomatica `NICR 5xx`–`10xx`, `NIVO 8101/8103`) |
+| **Jura** | [`drivers/jura/`](drivers/jura) | Plain-ASCII Optical/Service 4:1 UART (`0x5B` default carrier + `0xDB` fallback, `9600 8N1`, `8 ms` / `16 ms` pacing), Display Sub-Bus (`$:`, `EF518D` / `FlashDisplayZeta`), Encrypted Smart Connect `@`-Protocol (`@T0`→`@T1`→`@t2`→`@T3`→`@t3`, `@TR:32`, `@TF:`), & **Smart Connect BLE (BlueFrog)** read-only GATT (`ble://jura:<addr>`, `5a401523-...`, 8 s `P_MODE` keepalive, `ABOUT_MACHINE`, `MACHINE_STATUS`, `STATISTICS`, read-only `UART_TX`/`RX` probe with write refusal) | **182** cataloged Jura models (**172** factory profiles in `profiles_data.json` + **16** verified specs in `docs/models/`) |
+| **Nivona** | [`drivers/nivona/`](drivers/nivona) | **Nivona RJ12 binary protocol** (EFSP binary framing `0x53 'S' ... 0x45 'E'`, `9600 8N1` with `38400` baud fallback, live-verified on `NICR 758` / `EF573`), Eugster/Frismag ASCII UART, & live-verified **BLE `H*` binary transport** (`ble://<addr>`, Just-Works pairing, RC4 `HU`/`HV`/`HX`/`Hp`/`HR`/`HA` + `HR 500..504` fault counters, strict write/brew refusal) | **42** models (CafeRomatica `NICR 5xx`–`10xx`, `NIVO 8101/8103`) |
 | **Lamanti-KL (Kalerm)** | [`drivers/lamanti_kl/`](drivers/lamanti_kl) | Modbus RTU (`9600` / `115200 8N1`, CRC-16) + Android ADB `/dev/ttyS*` bridge & LVGL ELF32 HMI inspection | **13** models (`E30`–`E60L`, `X680`–`X685`, `O10/O20`, `K90/K95`, `KLM1601/2601`) |
 | **Lamanti-JN (Jetinno)** | [`drivers/lamanti_jn/`](drivers/lamanti_jn) | Jetinno IO Board binary framing (`0xFE` / `0xFA`, CCITT CRC-16, `9600` / `115200 8N1`) | **9** commercial HORECA models (`JLTT`, `JL24`, `JL28`, `JL50`, `JL300`, `JL500`) |
 
@@ -61,7 +61,7 @@ Legacy coffee service tools were built around 32-bit Windows, lacked support for
 - **Single-Window Native Desktop App (`spectra-shell`)**: Launches cleanly via `tao` + `wry` (WebView2 on Windows, WebKitGTK 4.1 on Linux) with zero stray console windows, native `.ico` RGBA window & taskbar branding, persistent `window_state.json` geometry, 128-bit `SPECTRA_SIDECAR_NONCE` sidecar authentication, and `--pure-rust` standalone mode.
 - **Bilingual Cyberpunk Workstation (`EN / CS`) & Built-In Help**:
   - High-contrast dark industrial lab UI (`#070709` obsidian canvas, `#0E0E12` chamfered `.clip-cyber` surfaces, `#FCEE09` Hazard Yellow & `#00F0FF` Neon Cyan telemetry accents, `JetBrains Mono` typography, and dynamic viewport auto-scaling).
-  - Full **English & Czech (`Čeština`)** localization, live **Activity Status Pill**, 9-card **1.1s Live Telemetry KPI Ribbon**, 7-step **Interactive Onboarding Tour**, in-app **Illustrated User Guide (`HELP`)**, **Debug Console (`Ctrl+Shift+D` / `F12`)**, and **In-App GitHub Issue Reporter (`ISSUE`)**.
+  - Full **English & Czech (`Čeština`)** localization, top-bar **`USB` | `BLE`** wireless mode switch (`GET /api/ports?ble=1` scanner + `DISCONNECT` button + bundled `bleak` support), multi-manufacturer `detect_driver()` auto-detection (with `38400` baud fallback), live **Activity Status Pill**, 9-card **1.1s Live Telemetry KPI Ribbon**, 7-step **Interactive Onboarding Tour**, in-app **Illustrated User Guide (`HELP`)**, **Debug Console (`Ctrl+Shift+D` / `F12`)**, and **In-App GitHub Issue Reporter (`ISSUE`)**.
 - **9-Tab Diagnostic Workstation**:
   - `01 // OVERVIEW`: Executive Appliance Health Scorecard (0–100%), Diagnostic Health Advisor, 1-click Service Certificate, beverage mix analytics, **Local AI Bench Triage**, **Customer Handoff Summary**, **Visual Photo Triage**, and inline **CSV / Multi-Image J.O.E. Offset Calibrator**.
   - `02 // SENSORS & OSCILLOSCOPE`: Device-aware interactive **Digital Twin P&ID Schematic** (6 vendor/heater topologies), HTML5 Canvas `TB1`/`TB2` temperature & flow **Oscilloscope** with **AI Telemetry Curve Anomaly Analysis**, `AS:` NTC shunt self-test, microswitches & fault registers, and collapsible **Raw Frame Inspector** with delta highlighting.
@@ -69,12 +69,12 @@ Legacy coffee service tools were built around 32-bit Windows, lacked support for
   - `04 // MAINTENANCE`: Cleanings, descalings, CLARIS filter status, grinder cycles, and wear progress gauges.
   - `05 // ALERTS`: Active physical/hydraulic lockouts separated from historical EEPROM fault latches (`RE:0028`, `0x01B0`–`0x01B6`).
   - `06 // IDENTITY`: 14-digit GS1 factory serial/barcode, production date, article number, EF code, electrical specs, raw `HZ:` frame, and Display Sub-MCU (`EF518D` / `FlashDisplayZeta`) detection.
-  - `07 // COMMAND INJECTOR`: Serialized read-safe UART command terminal (`TY:`, `HZ:`, `RT:`, `RE:`, `$:`) with anchored read-only grammar enforcement.
-  - `08 // MEM MAPPER` `DEV`: Read-only 512-word EEPROM register matrix, differential snapshot heatmap, **AI Explain Diff**, raw sensor bitfield comparator, **`03 // GUIDED HARDWARE PROBE`** (multi-cycle interactive sensor discovery, live test, optional latch probe, Local AI synthesis & shareable `sensor_map` export), and inline model spec mapper.
+  - `07 // COMMAND INJECTOR`: Serialized read-safe UART & EFSP binary command terminal (`TY:`, `HZ:`, `RT:`, `RE:`, `$:`, `@TR:`, Nivona EFSP read-only commands) with anchored read-only grammar enforcement plus Jura 4:1 and write/brew refusal.
+  - `08 // MEM MAPPER` `DEV`: Read-only 512/2048-word EEPROM register matrix (supporting 16-block Nivona EFSP captures), differential snapshot heatmap, **AI Explain Diff**, raw sensor bitfield comparator, **`03 // GUIDED HARDWARE PROBE`** (multi-cycle interactive sensor discovery, live test, optional latch probe, Local AI synthesis & shareable `sensor_map` export), and inline model spec mapper.
   - `09 // FIRMWARE INSPECTOR`: Multi-format `ELF32`, `APK`, and `MCU .bin` analyzer (ARM32 `MOVW`/`MOVT` pointer codec), 3-tier offline semantic localization auditor, Phrase Explorer, and non-destructive lab patcher.
 - **Default-OFF Direct `llama.cpp` Local AI (`CONFIG -> Local AI`)**:
   - Starts strictly **OFF** (`0 MB RAM` / `0% CPU`) on every launch and tears down cleanly on disable or app exit.
-  - Uses pinned **direct `llama.cpp` (`llama-server b12927`)** on loopback `127.0.0.1:11435` with automatic **Vulkan → CPU fallback**, `--flash-attn on`, `q8_0` KV-cache quantization, and SHA-256-verified downloads (no Ollama required).
+  - Uses pinned **direct `llama.cpp` (`llama-server b12927`)** on loopback `127.0.0.1:11435` with automatic **Vulkan → CPU fallback**, `--flash-attn on`, `q8_0` KV-cache quantization, **Speed Benchmark**, opt-in **Deep Reasoning** toggle (`1024`-token budget, OFF by default), soft 4-minute slow-CPU warning modal with **Cancel / Continue**, and SHA-256-verified downloads (no Ollama required).
   - Curated **Google Gemma 3 & Gemma 4** GGUF catalog (`spectra_hmi/ai_manifest.json`) across 5 hardware tiers:
     - **Lightweight / Edge**: `gemma3:1b` (text), `gemma3:4b` (vision), `gemma4:e2b` (vision, 128K ctx)
     - **Workshop / Workstation**: `gemma4:e4b` (vision, 128K ctx), `gemma4:26b` (MoE 4B active, 256K ctx), `gemma4:31b` (dense flagship, 256K ctx)
@@ -123,8 +123,10 @@ cargo run -p spectra-shell -- --pure-rust
 # Compare live EEPROM against a verified baseline spec or previous JSON dump
 ./run.sh --cli -p /dev/ttyUSB0 --diff EF518
 
-# Run with simulated demo machine (S8, E8, Z10, S8-SC — no hardware required)
+# Run with simulated demo machine (Jura S8/E8/Z10/S8-SC, Nivona NICR 768 EFSP, or BLE demos)
 ./run.sh --cli --demo --demo-model S8
+./run.sh --cli -p ble://demo
+./run.sh --cli -p ble://jura:demo
 
 # Export diagnostic report (.txt, .json, .csv)
 ./run.sh --cli -p /dev/ttyUSB0 -o diagnostic_report.txt
@@ -175,7 +177,8 @@ Connect the USB scanner to any USB port (`COMx` on Windows, `/dev/ttyUSB0` on Li
 
 ### Option B: 5V USB-to-UART Adapter (FTDI FT232R, CP2102, CH340)
 For machines with internal or external 4-pin service ports:
-- **Baud Rate**: `9600 Baud`, 8 Data Bits, No Parity, 1 Stop Bit (`9600 8-N-1`) — or `115200 8-N-1` for Kalerm/Jetinno commercial buses.
+- **Baud Rate**: `9600 Baud`, 8 Data Bits, No Parity, 1 Stop Bit (`9600 8-N-1`) — with automatic `38400 8-N-1` fallback for Nivona RJ12 binary adapters, or `115200 8-N-1` for Kalerm/Jetinno commercial buses.
+- **Wireless Bluetooth LE (No Cables Required)**: Toggle the top-bar **`USB` | `BLE`** switch to scan nearby **Nivona BLE (`ble://<addr>`)** and **Jura Smart Connect BlueFrog (`ble://jura:<addr>`)** machines via bundled `bleak` (with strict read-only GATT enforcement).
 - **Signal Logic**: 5V TTL UART.
 - **Pinout (typical 4-pin Jura service port)**:
   - Pin 1: `GND` $\rightarrow$ Adapter `GND`
@@ -220,8 +223,8 @@ sudo usermod -aG dialout "$USER"
 │   └── spectra-py/             # PyO3 0.29 native Python extension (spectra_py.so / .pyd)
 ├── drivers/                    # Unified multi-manufacturer driver suite
 │   ├── base.py                 # Common appliance driver & telemetry abstraction
-│   ├── jura/                   # Jura optical, sub-bus & Smart Connect driver
-│   ├── nivona/                 # Nivona CafeRomatica driver (38 models)
+│   ├── jura/                   # Jura optical, sub-bus, Smart Connect '@' & BLE (BlueFrog) driver
+│   ├── nivona/                 # Nivona RJ12 binary, ASCII & BLE H* driver (42 models)
 │   ├── lamanti_kl/             # Lamanti-KL (Kalerm) Modbus/ADB driver (13 models)
 │   └── lamanti_jn/             # Lamanti-JN (Jetinno) binary IO driver (9 models)
 ├── spectra_web/                # Local HTTP/REST API server package (routes, prefs, security)
@@ -247,7 +250,7 @@ sudo usermod -aG dialout "$USER"
 ├── memory_mapper.py            # Differential EEPROM mapper facade (-> spectra_mapper/)
 ├── hmi_inspector.py            # Firmware inspector facade (-> spectra_hmi/)
 ├── spectra_ai.py               # Default-OFF Local AI orchestrator (direct llama.cpp)
-├── machine_library.py          # 174-profile Jura catalog & 3-layer offset resolver
+├── machine_library.py          # 224-model Jura & Nivona catalog & 3-layer offset resolver
 ├── profiles_db.py              # Profile database manager & local override store
 ├── profiles_data.json          # Bundled Jura EF/Article machine profile database
 ├── offset_db_sync.py           # Pure-stdlib Ed25519-signed EEPROM offset DB synchronizer
@@ -260,13 +263,13 @@ sudo usermod -aG dialout "$USER"
 ├── gui.py / gui_widgets.py     # Legacy GTK 3 desktop GUI & Cairo widgets (Linux)
 ├── contrib/                    # Technician & community tools (spec dumper, calibration sync)
 ├── scripts/                    # 4-layer verification gate (verify_all.sh)
-├── tests/                      # 34 Python unittest suites (protocol, AI, archive, security)
+├── tests/                      # 43 Python unittest suites (protocol, BLE, AI, archive, security)
 ├── docs/                       # Operator manuals, architecture handbook, specs & visuals
 │   ├── USER_GUIDE.md           # Illustrated operator & technician guide (English)
 │   ├── USER_GUIDE_CS.md        # Operator user guide (Czech / Čeština)
 │   ├── architecture/           # System overview, protocol timing & state machines
 │   ├── brand/ & images/        # Canonical Obsidian Prism logo, banners & diagrams
-│   ├── models/                 # 10 verified Jura model hardware specs (.json / .md)
+│   ├── models/                 # 16 verified Jura model hardware specs (.json / .md)
 │   ├── JURA_MEMORY_MAP.md      # Master EEPROM & telemetry register map
 │   └── FIELD_CAPTURE_GUIDE.md  # Field telemetry capture workflow
 ├── CHANGELOG.md                # Release changelog (English)

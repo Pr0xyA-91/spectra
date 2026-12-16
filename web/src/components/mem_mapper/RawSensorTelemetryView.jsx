@@ -1,4 +1,3 @@
-import React from 'react';
 import {
   RefreshCw,
   Play,
@@ -9,6 +8,22 @@ import {
   Terminal,
   Database
 } from 'lucide-react';
+
+const FRAME_LABELS = {
+  HZ: 'HZ: (Operational State)',
+  AS: 'AS: (Coffee Heater NTC Diagnostic)',
+  CS: 'CS: (Component Triacs)',
+  IC: 'IC: (MCU Input Lines)',
+  RE_0028: 'RE:0028 (Fault Latch)',
+  SMA: 'SMA: (EFSP Analog Channels)',
+  SMI: 'SMI: (EFSP Digital Inputs)',
+  SVE: 'SVE: (EFSP Firmware Version)',
+  SF: 'SF: (EFSP Serial / Identity)',
+  SEL: 'SEL: (EFSP Error Log)',
+  SEQ: 'SEQ: (EFSP Equipment Info)',
+};
+
+const JURA_FRAME_ORDER = ['HZ', 'AS', 'CS', 'RE_0028', 'IC'];
 
 export default function RawSensorTelemetryView({
   theme,
@@ -62,26 +77,47 @@ export default function RawSensorTelemetryView({
 
         {/* Wire Raw Frame Strings with Copy Buttons */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-          {[
-            { label: 'HZ: (Operational State)', val: rawSensorData.frames?.HZ || '---' },
-            { label: 'AS: (Coffee Heater NTC Diagnostic)', val: rawSensorData.frames?.AS || '---' },
-            { label: 'CS: (Component Triacs)', val: rawSensorData.frames?.CS || '---' },
-            { label: 'RE:0028 (Fault Latch)', val: rawSensorData.frames?.RE_0028 || '---' },
-          ].map((f) => (
-            <div key={f.label} className="bg-black/60 p-2 rounded border border-zinc-800 flex items-center justify-between gap-2">
-              <div className="truncate">
-                <span className="text-[10px] text-zinc-400 uppercase block">{f.label}</span>
-                <span className="text-cyan-300 font-mono font-bold">{f.val}</span>
+          {(() => {
+            const entries = Object.entries(rawSensorData?.frames || {}).filter(
+              ([, v]) => v !== undefined && v !== null && String(v).trim() !== ''
+            );
+            const sorted = (
+              entries.length > 0
+                ? entries.sort(([a], [b]) => {
+                    const ia = JURA_FRAME_ORDER.indexOf(a);
+                    const ib = JURA_FRAME_ORDER.indexOf(b);
+                    if (ia !== -1 && ib !== -1) return ia - ib;
+                    if (ia !== -1) return -1;
+                    if (ib !== -1) return 1;
+                    return a.localeCompare(b);
+                  })
+                : [
+                    ['HZ', '---'],
+                    ['AS', '---'],
+                    ['CS', '---'],
+                    ['RE_0028', '---'],
+                  ]
+            ).map(([k, v]) => ({
+              key: k,
+              label: FRAME_LABELS[k] || `${k}: (Live Wire Frame)`,
+              val: String(v || '---'),
+            }));
+            return sorted.map((f) => (
+              <div key={f.key} className="bg-black/60 p-2 rounded border border-zinc-800 flex items-center justify-between gap-2">
+                <div className="truncate">
+                  <span className="text-[10px] text-zinc-400 uppercase block">{f.label}</span>
+                  <span className="text-cyan-300 font-mono font-bold">{f.val}</span>
+                </div>
+                <button
+                  onClick={() => onCopyText(f.val, f.label)}
+                  className="p-1 text-zinc-400 hover:text-white"
+                  title="Copy Raw Wire String"
+                >
+                  {copiedFrame === f.label ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
               </div>
-              <button
-                onClick={() => onCopyText(f.val, f.label)}
-                className="p-1 text-zinc-400 hover:text-white"
-                title="Copy Raw Wire String"
-              >
-                {copiedFrame === f.label ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
-            </div>
-          ))}
+            ));
+          })()}
         </div>
       </div>
 

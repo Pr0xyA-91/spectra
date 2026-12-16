@@ -76,20 +76,18 @@ pub fn matches_connected_machine(
 
     let det_ef = normalize_ef_code(detected_ef);
     let entry_ef = normalize_ef_code(ef_code);
-    if !det_ef.is_empty() && !entry_ef.is_empty() {
-        if entry_ef == det_ef || base_ef_token(&entry_ef) == base_ef_token(&det_ef) {
-            return true;
-        }
+    if !det_ef.is_empty()
+        && !entry_ef.is_empty()
+        && (entry_ef == det_ef || base_ef_token(&entry_ef) == base_ef_token(&det_ef))
+    {
+        return true;
     }
 
     let det_model = detected_model.trim().to_lowercase();
     let mf = model_family.trim().to_lowercase();
-    if !det_model.is_empty() && !mf.is_empty() {
-        if contains_whole_token(&det_model, &mf) || contains_whole_token(&mf, &det_model) {
-            return true;
-        }
-    }
-    false
+    !det_model.is_empty()
+        && !mf.is_empty()
+        && (contains_whole_token(&det_model, &mf) || contains_whole_token(&mf, &det_model))
 }
 
 #[cfg(test)]
@@ -134,7 +132,7 @@ mod tests {
         // Shared EF code disambiguated by article number (E6 15058 vs E60 15082)
         assert!(!matches_connected_machine(
             "EF532M",
-            &vec!["15082".to_string()],
+            &["15082".to_string()],
             "E60",
             "EF532M V01.31",
             "15058",
@@ -142,14 +140,14 @@ mod tests {
         ));
         assert!(matches_connected_machine(
             "EF532M",
-            &vec!["15058".to_string()],
+            &["15058".to_string()],
             "E6",
             "EF532M V01.31",
             "15058",
             "E6"
         ));
         // Token-bounded model matching: E6 must not match E60 or WE6
-        assert!(!matches_connected_machine("EF532M", &vec![], "E60", "", "", "E6"));
-        assert!(!matches_connected_machine("EF532M", &vec![], "WE6 (EA)", "", "", "E6"));
+        assert!(!matches_connected_machine("EF532M", &[], "E60", "", "", "E6"));
+        assert!(!matches_connected_machine("EF532M", &[], "WE6 (EA)", "", "", "E6"));
     }
 }

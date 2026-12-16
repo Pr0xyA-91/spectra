@@ -6,9 +6,24 @@ This directory contains verified, model-specific hardware specifications, EEPROM
 
 ## Model Index
 
-| Model Family / Commercial Name | Jura Logic Board Code | Display MCU Code | Jura Article No. | System Architecture | Specification File |
+| Model Family / Commercial Name | Logic Board (`ef_code`) | Display MCU | Article No. | Offsets / Features | Specification File(s) |
 | :--- | :---: | :---: | :---: | :--- | :--- |
-| **IMPRESSA XJ5 Professional GII** | `EF518M V02.20` | `EF518D V02.04` | `13705` / `13583` | Single TB, Optical Hopper, External Plumbing | [`EF518_IMPRESSA_XJ5.md`](EF518_IMPRESSA_XJ5.md) |
+| **A1** | `EF509M` | — | `15133` (+6) | Registers | [`EF509M_A1.json`](EF509M_A1.json), [`EF509M_A1.md`](EF509M_A1.md) |
+| **IMPRESSA F505** | `EF513 V01.18` | — | `15008` | Verified offsets | [`EF513_V01_18_IMPRESSA_F505.json`](EF513_V01_18_IMPRESSA_F505.json) |
+| **IMPRESSA XF50 EuP Classic** | `EF513 V01.18` | — | `13671` | Verified offsets | [`EF513_V01_18_IMPRESSA_XF50.json`](EF513_V01_18_IMPRESSA_XF50.json) |
+| **ENA 9 One Touch Metallic** | `EF515 V01.33` | — | `13526` | Verified offsets | [`EF515_V01_33_ENA_9_OT.json`](EF515_V01_33_ENA_9_OT.json) |
+| **IMPRESSA XS9 Classic** | `EF516M` | `EF516D` | `13725` | Verified offsets | [`EF516M_IMPRESSA_XS9.json`](EF516M_IMPRESSA_XS9.json) |
+| **IMPRESSA XJ5 Professional GII** | `EF518M` | `EF518D` | `13705` / `13583` / `13636` | Registers, Optical Hopper, External Plumbing | [`EF518M_IMPRESSA_XJ5_Professional_GII.json`](EF518M_IMPRESSA_XJ5_Professional_GII.json), [`EF518M_IMPRESSA_XJ5_Professional_GII.md`](EF518M_IMPRESSA_XJ5_Professional_GII.md), [`EF518_IMPRESSA_XJ5.md`](EF518_IMPRESSA_XJ5.md) |
+| **D4** | `EF529M` | — | `15221` / `15222` / `15223` | Registers | [`EF529M_D4.json`](EF529M_D4.json), [`EF529M_D4.md`](EF529M_D4.md) |
+| **E6** | `EF532M V01.31` | `EF532D V01.30` | `15058` | Verified offsets | [`EF532M_V01_31_E6.json`](EF532M_V01_31_E6.json) |
+| **E60** | `EF532M V01.31` | — | `15082` | Verified offsets | [`EF532M_V01_31_E60.json`](EF532M_V01_31_E60.json) |
+| **WE6 (EA)** | `EF532M V02.03` | — | `15417` | Verified offsets | [`EF532M_V02_03_WE6_EA.json`](EF532M_V02_03_WE6_EA.json) |
+| **WE6 Aroma G3 RFID Smart Connect** | `EF534M` | `EF534D V01.03` | `15114` | Verified offsets, `sensor_map`, `capabilities` | [`EF534M_WE6_Aroma_G3_RFID_Smart_Connect.json`](EF534M_WE6_Aroma_G3_RFID_Smart_Connect.json) |
+| **WE8** | `EF535M` | `EF533D` | `15420` (+3) | Registers | [`EF535M_WE8.json`](EF535M_WE8.json), [`EF535M_WE8.md`](EF535M_WE8.md) |
+| **X8** | `EF560M V01.02` | — | `15100` | Verified offsets, `sensor_map`, `capabilities` | [`EF560M_V01_02_X8.json`](EF560M_V01_02_X8.json) |
+| **GIGA 6** | `EF566M` | — | `15310` | Verified offsets | [`EF566M_GIGA6.json`](EF566M_GIGA6.json) |
+| **IMPRESSA J9.2 One Touch** | `EF631M` | — | `13765` | Verified offsets | [`EF631M_J9_2.json`](EF631M_J9_2.json) |
+| **ENA 7** | `EF634` | — | `13500` (+3) | Registers | [`EF634_ENA_7.json`](EF634_ENA_7.json), [`EF634_ENA_7.md`](EF634_ENA_7.md) |
 
 ---
 

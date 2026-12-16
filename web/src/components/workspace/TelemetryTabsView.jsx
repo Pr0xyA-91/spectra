@@ -92,9 +92,21 @@ export const BeveragesTabView = React.memo(function BeveragesTabView({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800/60">
-              {filteredBeverages.map((bev) => (
+              {filteredBeverages.map((bev) => {
+                const rawCode = bev?.code;
+                const hasNumericCode =
+                  rawCode !== '' &&
+                  rawCode != null &&
+                  typeof rawCode !== 'boolean' &&
+                  String(rawCode).trim() !== '' &&
+                  Number.isFinite(Number(rawCode));
+                const codeLabel = hasNumericCode
+                  ? `0x${Number(rawCode).toString(16).padStart(2, '0').toUpperCase()}`
+                  : String(rawCode || '--').toUpperCase();
+                const bevCat = bev?.type || bev?.category || '';
+                return (
                 <tr key={bev.code} className="hover:bg-white/5 transition-colors">
-                  <td className="py-2 px-3 text-gray-500">0x{Number(bev?.code ?? 0).toString(16).padStart(2, '0').toUpperCase()}</td>
+                  <td className="py-2 px-3 text-gray-500">{codeLabel}</td>
                   <td className="py-2 px-3 font-bold text-white">{txBeverageName(lang, bev.name)}</td>
                   <td className="py-2 px-3 text-amber-400 font-bold">{Number(bev?.count ?? 0).toLocaleString()}</td>
                   <td className="py-2 px-3 text-gray-300">
@@ -102,19 +114,20 @@ export const BeveragesTabView = React.memo(function BeveragesTabView({
                   </td>
                   <td className="py-2 px-3">
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      bev.type === 'Milk'
+                      bevCat === 'Milk'
                         ? 'bg-purple-950 text-purple-300 border border-purple-800'
-                        : bev.type === 'Water'
+                        : bevCat === 'Water'
                         ? 'bg-cyan-950 text-cyan-300 border border-cyan-800'
-                        : bev.is_double || bev.type === 'Double'
+                        : bev.is_double || bevCat === 'Double'
                         ? 'bg-amber-950 text-amber-300 border border-amber-800'
                         : 'bg-zinc-800 text-zinc-300 border border-zinc-700'
                     }`}>
-                      {txVal(lang, bev.type || (bev.is_double ? 'Double' : 'Single'))}
+                      {txVal(lang, bevCat || (bev.is_double ? 'Double' : 'Single'))}
                     </span>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -168,57 +181,112 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Wear Percentages */}
-          <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-3">
-            <div className="text-xs font-bold text-gray-400 uppercase font-mono">
-              {t('maintWearBarsTitle')}
+          {/* Wear Percentages or Nivona Real EFSP Counters */}
+          {statsData?.vendor === 'Nivona' || statsData?.telemetry?.decalc_counter !== undefined ? (
+            <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-2">
+              <div className="text-xs font-bold text-gray-400 uppercase font-mono mb-2">
+                NIVONA EFSP SERVICE &amp; CALIBRATION COUNTERS
+              </div>
+              <div className="space-y-1.5 font-mono text-xs">
+                {[
+                  {
+                    label: 'Descaling Counter',
+                    val: statsData?.telemetry?.decalc_counter,
+                    cls: 'text-amber-400',
+                  },
+                  {
+                    label: 'Brew Unit Cleaning Counter',
+                    val: statsData?.telemetry?.cleaning_counter_bu,
+                    cls: 'text-emerald-400',
+                  },
+                  {
+                    label: 'Foamer Cleaning Counter',
+                    val: statsData?.telemetry?.cleaning_counter_foamer,
+                    cls: 'text-emerald-400',
+                  },
+                  {
+                    label: 'Filter Quantity',
+                    val:
+                      statsData?.telemetry?.filter_qty_ml != null
+                        ? `${Number(statsData.telemetry.filter_qty_ml).toLocaleString()} ml`
+                        : undefined,
+                    cls: 'text-sky-400',
+                  },
+                  {
+                    label: 'Grinder Calibration Correction',
+                    val: statsData?.telemetry?.grinding_corr_pct,
+                    cls: 'text-cyan-300',
+                  },
+                  {
+                    label: 'Water Hardness Setting',
+                    val:
+                      statsData?.telemetry?.water_hardness != null
+                        ? `${statsData.telemetry.water_hardness}`
+                        : undefined,
+                    cls: 'text-white',
+                  },
+                ].map((row) => (
+                  <div key={row.label} className="flex justify-between py-1 border-b border-gray-800/60 last:border-0">
+                    <span className="text-gray-400">{row.label}:</span>
+                    <strong className={row.cls}>
+                      {row.val !== undefined && row.val !== null ? String(row.val) : '---'}
+                    </strong>
+                  </div>
+                ))}
+              </div>
             </div>
+          ) : (
+            <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-3">
+              <div className="text-xs font-bold text-gray-400 uppercase font-mono">
+                {t('maintWearBarsTitle')}
+              </div>
 
-            {/* Cleaning */}
-            <div className="space-y-1">
-              <div className="flex justify-between text-xs font-mono">
-                <span className="text-gray-300">{t('maintCoffeeClean')}</span>
-                <span className="text-emerald-400 font-bold">
-                  {cleanCount != null ? t('maintTotalCycles', { count: cleanCount }) : t('maintNominal')}
-                </span>
+              {/* Cleaning */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs font-mono">
+                  <span className="text-gray-300">{t('maintCoffeeClean')}</span>
+                  <span className="text-emerald-400 font-bold">
+                    {cleanCount != null ? t('maintTotalCycles', { count: cleanCount }) : t('maintNominal')}
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500"
+                    style={{ width: `${Math.min(100, Math.max(15, totalPreps ? (totalPreps % 180) / 1.8 : 25))}%` }}
+                  />
+                </div>
               </div>
-              <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-emerald-500"
-                  style={{ width: `${Math.min(100, Math.max(15, totalPreps ? (totalPreps % 180) / 1.8 : 25))}%` }}
-                />
-              </div>
-            </div>
 
-            {/* Descaling */}
-            <div className="space-y-1">
-              <div className="flex justify-between text-xs font-mono">
-                <span className="text-gray-300">{t('maintTbDescaling')}</span>
-                <span className="text-amber-400 font-bold">
-                  {decalcCount != null ? t('maintTotalCycles', { count: decalcCount }) : t('maintNominal')}
-                </span>
+              {/* Descaling */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs font-mono">
+                  <span className="text-gray-300">{t('maintTbDescaling')}</span>
+                  <span className="text-amber-400 font-bold">
+                    {decalcCount != null ? t('maintTotalCycles', { count: decalcCount }) : t('maintNominal')}
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-amber-500"
+                    style={{ width: `${Math.min(100, Math.max(20, totalPreps ? (totalPreps % 350) / 3.5 : 40))}%` }}
+                  />
+                </div>
               </div>
-              <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-amber-500"
-                  style={{ width: `${Math.min(100, Math.max(20, totalPreps ? (totalPreps % 350) / 3.5 : 40))}%` }}
-                />
-              </div>
-            </div>
 
-            {/* Filter */}
-            <div className="space-y-1">
-              <div className="flex justify-between text-xs font-mono">
-                <span className="text-gray-300">{t('maintClarisFilter')}</span>
-                <span className="text-sky-400 font-bold">
-                  {filterSw?.active ? t('maintFilterActive') : t('maintFilterBypass')}
-                </span>
-              </div>
-              <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                <div className="h-full bg-sky-500" style={{ width: filterSw?.active ? '60%' : '0%' }} />
+              {/* Filter */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs font-mono">
+                  <span className="text-gray-300">{t('maintClarisFilter')}</span>
+                  <span className="text-sky-400 font-bold">
+                    {filterSw?.active ? t('maintFilterActive') : t('maintFilterBypass')}
+                  </span>
+                </div>
+                <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+                  <div className="h-full bg-sky-500" style={{ width: filterSw?.active ? '60%' : '0%' }} />
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Maintenance Counters */}
           <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-2">
@@ -334,6 +402,54 @@ export const AlertsTabView = React.memo(function AlertsTabView({
               </span>
             </div>
           )}
+
+          {(() => {
+            const errEntries =
+              statsData?.error_counters && typeof statsData.error_counters === 'object'
+                ? Object.entries(statsData.error_counters)
+                : [];
+            const tel = statsData?.telemetry || {};
+            const nivonaFaults = [
+              { key: 'ntc_faults', label: 'NTC Sensor Faults', val: tel.ntc_faults },
+              { key: 'brew_unit_faults', label: 'Brew Unit Faults', val: tel.brew_unit_faults },
+              { key: 'no_heat_faults', label: 'No-Heat Faults', val: tel.no_heat_faults },
+              { key: 'motor_valve_faults', label: 'Motor / Valve Faults', val: tel.motor_valve_faults },
+              { key: 'system_errors', label: 'System Errors', val: tel.system_errors },
+            ].filter((r) => r.val !== undefined && r.val !== null);
+            const faultRows =
+              errEntries.length > 0
+                ? errEntries.map(([label, val]) => ({ key: label, label, val }))
+                : nivonaFaults;
+            if (faultRows.length === 0) return null;
+            return (
+              <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-2">
+                <div className="text-gray-400 font-bold uppercase text-[11px]">
+                  Recorded Hardware Fault Counters
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {faultRows.map((row) => {
+                    const num = Number(row.val);
+                    const hasFaults = Number.isFinite(num) && num > 0;
+                    return (
+                      <div
+                        key={row.key}
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded border ${
+                          hasFaults
+                            ? 'bg-amber-950/30 border-amber-700/60 text-amber-200'
+                            : 'bg-black/40 border-gray-800/80 text-gray-300'
+                        }`}
+                      >
+                        <span>{row.label}</span>
+                        <strong className={hasFaults ? 'text-amber-300' : 'text-emerald-400'}>
+                          {row.val}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-1">
             <div className="text-gray-400 font-bold">{t('alertsHistTitle')}</div>
@@ -452,10 +568,24 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
                 )}
               </span>
             </div>
-            <div className="flex justify-between py-1 border-b border-gray-800/60">
-              <span className="text-gray-400">{t('lblRawHz')}</span>
-              <strong className="text-gray-400 truncate max-w-[200px]">{liveData?.raw_status || '---'}</strong>
-            </div>
+            {!(
+              statsData?.vendor === 'Nivona' ||
+              String(statsData?.protocol_mode || liveData?.protocol || liveData?.capabilities?.protocol || '')
+                .toLowerCase()
+                .includes('efsp')
+            ) ? (
+              <div className="flex justify-between py-1 border-b border-gray-800/60">
+                <span className="text-gray-400">{t('lblRawHz')}</span>
+                <strong className="text-gray-400 truncate max-w-[200px]">{liveData?.raw_status || '---'}</strong>
+              </div>
+            ) : (
+              <div className="flex justify-between py-1 border-b border-gray-800/60">
+                <span className="text-gray-400">Vendor / Live Bus:</span>
+                <strong className="text-cyan-300 truncate max-w-[220px]">
+                  {statsData?.vendor || 'Nivona'} ({liveData?.raw_frames?.primary_cmd || 'EFSP'})
+                </strong>
+              </div>
+            )}
             <div className="flex justify-between py-1">
               <span className="text-gray-400">{t('lblActivePort')}</span>
               <strong className="text-white">{selectedPort}</strong>
@@ -505,11 +635,20 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
 export const CommandInjectorTabView = React.memo(function CommandInjectorTabView({
   theme,
   t,
+  liveData,
+  statsData,
   txCommand,
   setTxCommand,
   txResponseHistory,
   onTransmitCommand,
 }) {
+  const isEfsp =
+    String(liveData?.capabilities?.protocol || liveData?.protocol || '').toLowerCase().includes('efsp') ||
+    statsData?.vendor === 'Nivona';
+  const presetCmds = isEfsp
+    ? ['SVE', 'SF', 'SEL', 'SEQ', 'SER 01', 'SMA 01', 'SMI 0B', 'SMI 07', 'SMI 03', 'SMI 09']
+    : ['TY:', 'HZ:', 'AS:', 'CS:', 'IC:', 'RT:', 'RE:0028'];
+
   return (
     <div className="space-y-3">
       <div className={`p-4 border rounded ${theme.surfaceClass} space-y-3`}>
@@ -520,7 +659,7 @@ export const CommandInjectorTabView = React.memo(function CommandInjectorTabView
 
         {/* Quick Preset Buttons */}
         <div className="flex flex-wrap gap-1.5 text-xs font-mono">
-          {['TY:', 'HZ:', 'AS:', 'CS:', 'IC:', 'RT:', 'RE:0028'].map((cmd) => (
+          {presetCmds.map((cmd) => (
             <button
               key={cmd}
               onClick={() => onTransmitCommand(cmd)}
@@ -537,7 +676,11 @@ export const CommandInjectorTabView = React.memo(function CommandInjectorTabView
             type="text"
             value={txCommand}
             onChange={(e) => setTxCommand(e.target.value)}
-            placeholder={t('injectorPlaceholder')}
+            placeholder={
+              isEfsp
+                ? 'Enter read-only EFSP command (e.g. SVE, SER 01, SMA 01, SMI 0B)'
+                : t('injectorPlaceholder')
+            }
             className="flex-1 px-3 py-1.5 bg-black/40 border border-gray-800 rounded text-xs text-white font-mono outline-none"
           />
           <button

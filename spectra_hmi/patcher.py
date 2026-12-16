@@ -2,13 +2,11 @@
 """SPECTRA HMI laboratory binary patcher (safe zero-padding allocation & ARM movw/movt repointing)."""
 
 import os
-import re
 import stat
 import json
 import shutil
 import struct
 import hashlib
-import datetime
 import tempfile
 from typing import Dict, List, Tuple, Optional, Any
 

@@ -1,8 +1,8 @@
 # SPECTRA — Jednoduchá uživatelská příručka (Čeština)
 
-> **Platí pro:** SPECTRA Build `20261213.1413` (Windows & Linux)
+> **Platí pro:** SPECTRA Build `20261215.1435` (Windows & Linux)
 > **Pro koho je tento návod:** Pro servisní techniky i běžné uživatele kávovarů, kteří nechtějí řešit složité programátorské detaily. Návod vás krok za krokem provede základním používáním programu, zapnutím místní AI a opravou špatných počitadel nápojů.
-> **Podporované kávovary (234 modelů):** Jura (174 profilů), Nivona CafeRomatica (38), Kalerm / Lamanti-KL (13) a Jetinno / Lamanti-JN (9).
+> **Podporované kávovary:** **224 katalogizovaných modelů (182 Jura + 42 Nivona)** a navíc podpora ovladačů **Kalerm / Lamanti-KL** a **Jetinno / Lamanti-JN** (přes kabel i bezdrátové BLE).
 
 <p align="center">
   <img src="images/spectra_overview_workflow.svg" alt="Přehled pracovního okna SPECTRA" width="100%">
@@ -43,6 +43,18 @@ Kdykoli později můžete jazyk přepnout nebo průvodce znovu spustit takto:
 2. Hned nahoře pod nadpisem okna uvidíte přepínač **`Language / Jazyk`** — klikněte na **`Čeština (CS)`**. Celý program se okamžitě přepne do češtiny.
 3. V dolní části okna nastavení najdete také tlačítko **`🎓 Spustit interaktivního průvodce`** (a volbu, zda se má zobrazovat při startu).
 
+### Další režimy spuštění a příkazová řádka (CLI)
+- **Čistý Rust režim (`--pure-rust`):** `spectra-shell.exe --pure-rust` (Windows) nebo `cargo run -p spectra-shell -- --pure-rust` (Linux) spustí ultra-rychlou nativní aplikaci bez Python sidecaru.
+- **Příkazová řádka (`--cli`):**
+  ```bash
+  ./run.sh --cli --list-ports
+  ./run.sh --cli --list-models
+  ./run.sh --cli --demo --demo-model S8
+  ./run.sh --cli -p /dev/ttyUSB0 --sensors
+  ./run.sh --cli -p /dev/ttyUSB0 --diff EF518
+  ```
+  *(Na Windows použijte `spectra.exe --cli ...`.)*
+
 ---
 
 ## 2. Připojení kávovaru (a bezpečnost)
@@ -53,13 +65,14 @@ Kdykoli později můžete jazyk přepnout nebo průvodce znovu spustit takto:
 > - Používáte-li **originální optický skener JURA (N 010)**, připojení je světelné (optické) a bezpečné.
 > - Používáte-li **USB-UART kabel přímo do 4pinového konektoru na desce**, **VŽDY** mezi počítač a převodník zapojte **galvanický USB izolátor (např. ADuM3160 / ADuM4160)** a nikdy se nedotýkejte odkrytých pinů, když je kávovar v zásuvce! Červený napájecí drát `+5V` (pin 4) vůbec nepřipojujte.
 
-### Postup připojení
-1. Připojte USB skener nebo izolovaný kabel do počítače a druhý konec ke kávovaru.
-2. Zapněte kávovar (nemusí být nutně úplně nahřátý, ale musí být pod napětím / zapnutý).
-3. V levé části horní lišty vyberte v rozbalovacím seznamu port kávovaru (na Windows např. `COM3`, na Linuxu `/dev/ttyUSB0`). Pokud se port neukázal hned, klikněte na malou šipku obnovení vedle seznamu.
+### Postup připojení (USB kabel nebo bezdrátové BLE)
+1. **Kabelové připojení (`USB`):** Připojte optický skener Jura N 010, izolovaný USB–UART převodník nebo servisní kabel **Nivona RJ12** (binární rámcovaný protokol s automatickou detekcí rychlosti **`9600` / `38400` baud**, pamětí 2048 slov a 16blokovými diagnostickými balíčky). Zapněte kávovar a v horní liště ponechte přepínač **`USB`**, poté vyberte port (`COM3` na Windows, `/dev/ttyUSB0` na Linuxu).
+2. **Bezdrátové připojení (`BLE`):** V horní liště přepněte **`USB` | `BLE`** na **`BLE`** (skenuje `/api/ports?ble=1`):
+   - **Nivona BLE (`ble://<adresa>`):** Párování **Just-Works**, bezpečné čtení živé telemetrie, nápojů, údržby i počitadel závad (`HR 500..504`), přičemž výdej kávy a zápis jsou přísně blokovány.
+   - **Jura Smart Connect BLE (`ble://jura:<adresa>`):** Bezdrátový GATT přenos **BlueFrog** pouze pro čtení diagnostiky se striktním zákazem zápisu.
 
 ### Nemáte teď kávovar u sebe? Vyzkoušejte DEMO
-V seznamu portů vyberte **`DEMO / SIMULATION`**. Program bude fungovat s ukázkovým virtuálním kávovarem — můžete si bezpečně vyzkoušet všechna tlačítka, AI diagnostiku i opravu počitadel.
+SPECTRA obsahuje **11 kabelových demo modelů** (v režimu `USB`: např. `Jura Impressa XJ5`, `Z6`, `S8`, `S8 Smart Connect`, `WE8`, `E8`, `ENA 7`, `Z10`, `Nivona NICR768`, `Lamanti-KL X680C`, `Lamanti-JN JL300`) a **2 bezdrátové BLE demo profily** (v režimu `BLE`: `ble://demo` a `ble://jura:demo`). Vyberte libovolný z nich a klikněte na **`⚡ NAČÍST STROJ`**.
 
 ---
 
@@ -69,23 +82,26 @@ Po připojení portu se v horní části okna ihned začnou automaticky aktualiz
 - **Horizontální pruh 9 kartiček** ukazuje aktuální teplotu ohřívače, stav nádržky na vodu, odkapní misky, zásobníku zrn, průtok vody a celkový počet káv.
 
 ### Nejdůležitější tlačítka v horní liště
+- **`USB` | `BLE` přepínač & seznam portů** — přepíná hledání mezi kabelovými porty (`/api/ports`) a bezdrátovými Bluetooth LE stroji (`/api/ports?ble=1`).
 - **`OBNOVIT`** — okamžitě jednou načte aktuální stav senzorů.
 - **`SLEDUJI` / `SPUSTIT SLEDOVÁNÍ`** — zapíná nebo pozastavuje průběžné živé sledování teplot a spínačů (každou vteřinu).
-- **`⚡ NAČÍST STROJ`** — **nejdůležitější tlačítko!** Přečte z paměti kávovaru kompletní historii nápojů, počty čištění/odvápnění, sériové číslo a případné závady. *(Bez kliknutí na toto tlačítko zůstanou záložky Nápoje, Údržba a Přehled prázdné.)*
-- **`PROTOKOL` & `ARCHIV`** — vytvoří přehledný servisní protokol připravený k tisku nebo uložení do PDF pro zákazníka a uloží jej do lokálního fulltextového archivu protokolů (`SQLite`).
-- **`EXPORTOVAT`** — uloží naměřená data do souboru (`.json`, `.csv`, `.txt`) nebo vytvoří diagnostický balíček.
+- **`⚡ NAČÍST STROJ`** — **nejdůležitější tlačítko!** Přečte z paměti kávovaru kompletní historii nápojů (512 slov u Jura, 2048 slov / 16 bloků u Nivona), počty čištění/odvápnění, sériové číslo a případné závady.
+- **`ODPOJIT`** — bezpečně uvolní sériový nebo BLE port, zastaví živé sledování a umožní ponechat nebo vymazat načtená data.
+- **`PROTOKOL` & `EXPORTOVAT`** — vytvoří přehledný servisní protokol připravený k tisku / PDF (s automatickým uložením do lokálního fulltextového archivu `SQLite WAL + FTS5`) nebo uloží data do `.json`, `.csv`, `.txt` či kompletního diagnostického balíčku (včetně 16blokových balíčků Nivona).
 - **`AKTUALIZACE` (`UPDATE`) & `OFFSET DB`** — ověří dostupnost novější verze SPECTRA (s kontrolou SHA-256) nebo stáhne digitálně podepsané (Ed25519) aktualizace paměťových map kávovarů bez nutnosti přeinstalace programu.
 - **`AI: VYP` / `AI: ZAP`** — hlavní vypínač místní umělé inteligence (`llama.cpp` na `127.0.0.1:11435`, ve výchozím stavu vypnuto, aby šetřila paměť počítače).
-- **`NASTAVENÍ`** — otevírá okno nastavení (jazyk, stahování AI modelů, knihovna kávovarů, opravy počitadel, GitHub).
+- **`NASTAVENÍ`** — otevírá okno nastavení (jazyk, stahování AI modelů, knihovna **224 katalogizovaných kávovarů**, opravy počitadel, GitHub).
 
 ### Přehled hlavních záložek
 - **`01 // PŘEHLED`** — hlavní stránka: celkové hodnocení zdraví kávovaru (0–100), automatická doporučení (např. kdy odvápnit), kontrolní seznam pro technika, **AI diagnostika** a **oprava špatných počitadel**.
-- **`02 // SENZORY A OSCILOSKOP`** — přehledné schéma kávovaru (kliknutím na jakoukoli část zobrazíte detail), živý graf teploty v čase a seznam všech spínačů a bezpečnostních testů.
+- **`02 // SENZORY A OSCILOSKOP`** — **vícetopologické digitální dvojče** (přizpůsobí se modelům Jura Single/Dual/Smart Connect, Nivona RJ12/BLE, Kalerm a Jetinno), živý graf teploty v čase a seznam všech spínačů a bezpečnostních testů.
 - **`03 // NÁPOJE`** — tabulka všech druhů nápojů (Espresso, Káva, Cappuccino…) s přesnými počty a procentuálním podílem.
 - **`04 // ÚDRŽBA`** — přehled cyklů čištění, odvápnění a stavu vodního filtru CLARIS.
 - **`05 // VÝSTRAHY`** — aktuální blokace (chybějící miska, prázdná nádržka) a případné poruchy.
 - **`06 // IDENTITA`** — přesný název modelu, verze firmwaru a sériové číslo kávovaru.
-- *Záložky `07 // PŘÍKAZOVÁ KONZOLE`, `08 // MEM MAPPER` a `09 // INSPEKTOR FIRMWARU` jsou pokročilé nástroje pro vývojáře a servisní specialisty — při běžné práci je vůbec nemusíte otevírat.*
+- **`07 // PŘÍKAZOVÁ KONZOLE`** *(pokročilý nástroj)* — přímé čtecí příkazy pro Jura (`TY:`, `HZ:`, `CS:`, `IC:`, `RT:`) i binární čtecí příkazy Nivona (`SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`) s přísným odmítáním jakéhokoli zápisu.
+- **`08 // MEM MAPPER`** *(pokročilý nástroj)* — 512slovné (Jura) a 2048slovné (Nivona) mapy EEPROM ve 3 podzáložkách (**`01 // EEPROM REGISTER MATRIX`** včetně Diff a AI vysvětlení **`✦ Explain Diff`**, **`02 // RAW SENSOR WIRE TELEMETRY & MAPPER`** a **`03 // GUIDED HARDWARE PROBE`** pro interaktivní mapování spínačů a sdílení přes **`Contribute Sensor Map`**).
+- **`09 // INSPEKTOR FIRMWARU`** *(pokročilý nástroj)* — analýza HMI firmwaru (`.elf`, `.apk`, `.bin`) s automatickým skenováním složky **`~/Downloads`**, detekcí podpisů **`RSA-2048`** a 3 podzáložkami (**Audit Findings**, **3-Tier Offline AI Semantic Audit**, **Phrase / Pointer Explorer**).
 
 ---
 
@@ -95,7 +111,7 @@ Po připojení portu se v horní části okna ihned začnou automaticky aktualiz
   <img src="images/spectra_ai_and_offset_calibration.svg" alt="Lokální AI a oprava offsetů ve SPECTRA" width="100%">
 </p>
 
-SPECTRA používá **lokální umělou inteligenci (AI)** postavenou přímo na přenosném enginu **`llama.cpp`** (`127.0.0.1:11435` s automatickým využitím Vulkan GPU nebo CPU) a modelech **Google Gemma 3 / Gemma 4**.
+SPECTRA používá **lokální umělou inteligenci (AI)** postavenou přímo na přenosném enginu **`llama.cpp` (`llama-server b12927`)** (`127.0.0.1:11435` s automatickým využitím Vulkan GPU nebo CPU) a modelech **Google Gemma 3 / Gemma 4**.
 - **Nic se nikam neodesílá** — vaše data zůstávají u vás a AI funguje i bez internetu (jakmile jednou stáhnete model).
 - **Nepotřebujete nic instalovat ručně** (ani Ollama) — SPECTRA si ověřený engine i model (SHA-256) stáhne a nastaví sama do své vlastní složky.
 - **Ve výchozím stavu je AI vypnutá** (`0 MB RAM`), aby nezpomalovala slabší notebooky.
@@ -112,6 +128,11 @@ SPECTRA používá **lokální umělou inteligenci (AI)** postavenou přímo na 
 4. Program sám projde 3 kroky (stažení přenosného enginu `llama.cpp`, stažení a ověření modelu GGUF, spuštění na `127.0.0.1:11435`) a ukáže přehledný ukazatel průběhu v procentech.
 5. V rozbalovacím seznamu **`Výchozí AI model`** zkontrolujte, že je vybraný váš stažený model.
 6. Doporučujeme nechat zaškrtnutou volbu **`Automaticky uvolnit model z paměti RAM ihned po dokončení každé úlohy`** — počítač tak zůstane svižný.
+7. **Benchmark, ochrana slabších CPU a Deep Reasoning:**
+   - Tlačítkem **`Run Speed Benchmark`** změříte skutečnou rychlost (`tok/s`) a program automaticky nastaví časové limity pro váš hardware.
+   - **4minutová ochrana pomalého CPU:** Na slabších CPU noteboocích SPECTRA zobrazí upozornění po 4 minutách výpočtu s jasnou volbou **Zrušit / Pokračovat**.
+   - **Přepínač Deep Reasoning** *(Gemma 4, ve výchozím stavu VYP)*: Povoluje hluboké uvažování (limit 1024 tokenů) pro složitou analýzu EEPROM bez restartu enginu.
+   - **Automatická aktualizace GGUF modelů:** Volitelná možnost udržovat stažené ověřené modely aktuální.
 
 ### Krok 2: Zapnutí AI a použití v praxi
 1. Zapněte AI tlačítkem **`ZAPNOUT LOKÁLNÍ AI`** v nastavení (nebo v horní liště klikněte na **`AI: VYP`** → změní se na **`AI: ZAP`**).
@@ -188,3 +209,16 @@ Pokud chcete jedním kliknutím posílat ověřené opravy počitadel nebo diagn
 | **Počítač je při spuštěné AI pomalý** | Zkontrolujte v `NASTAVENÍ`, že máte vybraný lehký model (`gemma3:1b` nebo `gemma3:4b`) a zaškrtnuté automatické uvolnění z RAM po dokončení úlohy. Když AI nepotřebujete, klikněte na **`AI: ZAP`** pro její vypnutí. |
 | **Chci vrátit původní (tovární) počitadla před opravou** | Otevřete **`NASTAVENÍ → Vlastní úpravy a kalibrace`** a u příslušného stroje klikněte na **`Vrátit původní`**. |
 | **Potřebuji zjistit, proč něco hlásí chybu** | Klikněte na malou ikonu broučka **`🐞`** v pravém horním rohu — otevře se okno s podrobným záznamem událostí, který můžete jedním kliknutím zkopírovat. |
+
+### Umístění konfiguračních souborů a dat
+
+| Položka | Umístění ve Windows | Umístění v Linuxu |
+|---|---|---|
+| Instalační složka *(balíček)* | `%LOCALAPPDATA%\Programs\SPECTRA\` | Složka repozitáře |
+| Stav okna a rozhraní | `%APPDATA%\SPECTRA\window_state.json` | `~/.config/spectra/window_state.json` |
+| GitHub token / přihlášení | `%APPDATA%\SPECTRA\github_auth.json` (+ systémová klíčenka) | `~/.config/spectra/github_auth.json` (+ klíčenka) |
+| Lokální opravy offsetů | `~/.config/spectra/eeprom_overrides.json` | `~/.config/spectra/eeprom_overrides.json` |
+| Přenosný engine `llama.cpp` | `%LOCALAPPDATA%\SPECTRA\llama-cpp\` | `~/.local/share/spectra/llama-cpp/` |
+| Stažené modely GGUF | `%LOCALAPPDATA%\SPECTRA\models\` | `~/.local/share/spectra/models/` |
+| Archiv protokolů (`SQLite`) | `%APPDATA%\SPECTRA\reports.db` | `~/.local/share/spectra/reports.db` |
+| Cache podepsané DB offsetů | `%APPDATA%\SPECTRA\offset_db\` | `~/.config/spectra/offset_db/` |

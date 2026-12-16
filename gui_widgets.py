@@ -843,7 +843,6 @@ class BeverageAnalyticsWidget(Gtk.Box):
 
         for b in self._cached_beverages:
             name = b.get("name", "").lower()
-            cat = b.get("category", "")
             if "Milk" in self.current_filter and not any(k in name for k in ("cappuccino", "macchiato", "latte", "flat white", "milk")):
                 continue
             if "Black" in self.current_filter and any(k in name for k in ("cappuccino", "macchiato", "latte", "flat white", "water", "steam")):
@@ -963,10 +962,12 @@ class DiagnosticAdvisorWidget(Gtk.Box):
         for child in self.cards_box.get_children():
             self.cards_box.remove(child)
 
-        telemetry = summary.get("telemetry", {})
+        vendor = str(summary.get("vendor") or summary.get("manufacturer") or "jura").strip().lower()
+        is_nivona = "nivona" in vendor
         alerts = summary.get("alerts", [])
         maint = summary.get("maintenance", [])
-        error_counters = live_sensors.get("error_counters", {}) if live_sensors else {}
+        tel = summary.get("telemetry") or {}
+        error_counters = summary.get("error_counters") or (live_sensors.get("error_counters", {}) if live_sensors else {})
 
         # 1. Check Descaling Due
         decalc_due = False
@@ -979,27 +980,20 @@ class DiagnosticAdvisorWidget(Gtk.Box):
 
         if decalc_due or (decalc_pct is not None and decalc_pct > 75):
             score -= 10
+            descale_action = (
+                "Action: Run complete descaling procedure using Jura 3-phase descaling tablets."
+                if "jura" in vendor
+                else "Action: Run complete descaling procedure using manufacturer-approved descaling solution/tablets."
+            )
             self._add_card(
                 icon="⚠️",
                 title="Thermoblock Descaling Recommended",
                 desc=f"Descaling cycle life progress is at {decalc_pct}%. Heatup efficiency is impacted by calcification.",
-                action="Action: Run complete descaling procedure using Jura 3-phase descaling tablets.",
+                action=descale_action,
                 severity="warn"
             )
 
-        # 2. Check Drip Tray Switch Chatter / Bounce
-        tray_trips = error_counters.get("Drip Tray Missing Trips", 0)
-        if tray_trips > 10:
-            score -= 5
-            self._add_card(
-                icon="🔧",
-                title=f"Drip Tray Microswitch Bouncing ({tray_trips} events)",
-                desc="High switch trip frequency detected. Potential contact oxidation or loose seating springs.",
-                action="Action: Inspect metal contact leaf springs on tray backplate; clean with isopropyl alcohol.",
-                severity="info"
-            )
-
-        # 3. Check Active Blocking Alerts
+        # 2. Check Active Blocking Alerts
         for a in alerts:
             if a.get("blocking", False):
                 score -= 25
@@ -1011,25 +1005,101 @@ class DiagnosticAdvisorWidget(Gtk.Box):
                     severity="error"
                 )
 
-        # 4. Check Brew Unit Health
-        bu_trips = error_counters.get("Brew Unit Timeout Trips", 0)
-        if bu_trips > 0:
-            score -= 8
-            self._add_card(
-                icon="⚠️",
-                title=f"Brew Unit Motor Drive Hesitation ({bu_trips} trips)",
-                desc="Motor current peaks exceeded threshold during mechanical stroke.",
-                action="Action: Disassemble brew unit, clean guide rails, and replace silicone O-rings.",
-                severity="warn"
-            )
+        # 3. Manufacturer-specific historical fault evaluation
+        has_nivona_keys = is_nivona or any(
+            k in error_counters
+            for k in ("NTC Sensor Faults", "Brew Unit Faults", "No-Heat Faults", "Motor Valve Faults", "System Errors")
+        ) or any(
+            k in tel
+            for k in ("ntc_faults", "brew_unit_faults", "no_heat_faults", "motor_valve_faults", "system_errors")
+        )
+
+        if has_nivona_keys:
+            ntc_faults = int(error_counters.get("NTC Sensor Faults", tel.get("ntc_faults", 0)) or 0)
+            bu_faults = int(error_counters.get("Brew Unit Faults", tel.get("brew_unit_faults", 0)) or 0)
+            no_heat_faults = int(error_counters.get("No-Heat Faults", tel.get("no_heat_faults", 0)) or 0)
+            mv_faults = int(error_counters.get("Motor Valve Faults", tel.get("motor_valve_faults", 0)) or 0)
+            sys_errors = int(error_counters.get("System Errors", tel.get("system_errors", 0)) or 0)
+
+            if no_heat_faults > 0 or ntc_faults > 0:
+                score -= 8
+                self._add_card(
+                    icon="⚠️",
+                    title=f"Thermal / NTC Fault History (NTC: {ntc_faults}, No-Heat: {no_heat_faults})",
+                    desc="Historical thermoblock temperature or NTC sensor anomaly events recorded in EEPROM.",
+                    action="Action: Verify coffee thermoblock NTC probe continuity, thermal fuse, and heater resistance.",
+                    severity="warn"
+                )
+
+            if bu_faults > 0:
+                score -= 8
+                self._add_card(
+                    icon="⚠️",
+                    title=f"Brew Unit Fault History ({bu_faults} events)",
+                    desc="Historical brew group travel or drive microswitch events recorded in EEPROM.",
+                    action="Action: Clean brew unit guide rails, inspect silicone O-rings, and verify drive switch.",
+                    severity="warn"
+                )
+
+            if mv_faults > 0:
+                score -= 8
+                self._add_card(
+                    icon="⚠️",
+                    title=f"Motor Valve Fault History ({mv_faults} events)",
+                    desc="Historical multi-way ceramic/motor valve positioning events recorded in EEPROM.",
+                    action="Action: Inspect motor-driven drainage/ceramic valve indexing and microswitches.",
+                    severity="warn"
+                )
+
+            if sys_errors > 0:
+                score -= 5
+                self._add_card(
+                    icon="🔧",
+                    title=f"System Error History ({sys_errors} events)",
+                    desc="Historical logic controller system errors recorded in EEPROM.",
+                    action="Action: Inspect power rails (5V/24V) and sub-board harness connections.",
+                    severity="info"
+                )
+
+            if (ntc_faults + bu_faults + no_heat_faults + mv_faults + sys_errors) == 0:
+                self._add_card(
+                    icon="✓",
+                    title="Brew Unit & Thermal System in Optimal Tolerance",
+                    desc="Zero historical EEPROM fault events recorded across NTC, heater, brew unit, and valve counters.",
+                    action="Status: Standard maintenance interval active.",
+                    severity="ok"
+                )
         else:
-            self._add_card(
-                icon="✓",
-                title="Brew Unit Mechanics in Optimal Tolerance",
-                desc="Zero encoder jitter recorded. Motor drive torque is within factory specification.",
-                action="Status: Standard maintenance interval active.",
-                severity="ok"
-            )
+            # Jura Drip Tray Switch Chatter / Bounce & Brew Unit Timeout Trips
+            tray_trips = error_counters.get("Drip Tray Missing Trips", 0)
+            if tray_trips > 10:
+                score -= 5
+                self._add_card(
+                    icon="🔧",
+                    title=f"Drip Tray Microswitch Bouncing ({tray_trips} events)",
+                    desc="High switch trip frequency detected. Potential contact oxidation or loose seating springs.",
+                    action="Action: Inspect metal contact leaf springs on tray backplate; clean with isopropyl alcohol.",
+                    severity="info"
+                )
+
+            bu_trips = error_counters.get("Brew Unit Timeout Trips", 0)
+            if bu_trips > 0:
+                score -= 8
+                self._add_card(
+                    icon="⚠️",
+                    title=f"Brew Unit Motor Drive Hesitation ({bu_trips} trips)",
+                    desc="Motor current peaks exceeded threshold during mechanical stroke.",
+                    action="Action: Disassemble brew unit, clean guide rails, and replace silicone O-rings.",
+                    severity="warn"
+                )
+            else:
+                self._add_card(
+                    icon="✓",
+                    title="Brew Unit Mechanics in Optimal Tolerance",
+                    desc="Zero encoder jitter recorded. Motor drive torque is within factory specification.",
+                    action="Status: Standard maintenance interval active.",
+                    severity="ok"
+                )
 
         self.cards_box.show_all()
         return max(20, min(100, score))
@@ -1078,11 +1148,12 @@ def generate_service_report_html(
     in self-contained HTML format ready for printing to PDF or customer handoff.
     """
     is_cs = str(lang).lower().startswith("cs")
-    model = html.escape(str(summary.get("machine_model", "Neznámý model Jura" if is_cs else "Unknown Jura Model")))
+    model = html.escape(str(summary.get("machine_model") or ("Neznámý kávovar" if is_cs else "Unknown Appliance")))
     total_cups = summary.get("total_cups", 0)
-    serial_no = html.escape(str(summary.get("telemetry", {}).get("serial_number", "N/A")))
-    prod_date = html.escape(str(summary.get("telemetry", {}).get("production_date", "N/A")))
-    fw = html.escape(str(summary.get("firmware_string", "N/A")))
+    raw_serial = summary.get("serial_number")
+    if not raw_serial or str(raw_serial).strip().upper() == "N/A":
+        raw_serial = (summary.get("telemetry") or {}).get("serial_number") or "N/A"
+    serial_no = html.escape(str(raw_serial))
     timestamp = html.escape(str(summary.get("timestamp", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))))
 
     try:
@@ -1199,7 +1270,26 @@ def generate_service_report_html(
     col_life = "Stav" if is_cs else "Life"
     sec_chk = "Kontrolní seznam technika" if is_cs else "Field Service Inspection Verification"
     ftr_left = f"Ověřeno diagnostickým enginem SPECTRA (Build {__build__})" if is_cs else f"Verified by SPECTRA Hardware Interrogation Engine (Build {__build__})"
-    ftr_right = "Kontrolní součet: SHA256 • Neinvazivní optická telemetrie" if is_cs else "Checksum: SHA256-AUTHENTICATED • Non-invasive Optical Bus Telemetry"
+    vendor_low = str(summary.get("vendor") or summary.get("manufacturer") or "").strip().lower()
+    proto_low = str(summary.get("protocol_mode") or "").strip().lower()
+    if "nivona" in vendor_low or "efsp" in proto_low:
+        ftr_right = (
+            "Kontrolní součet: SHA256 • Neinvazivní servisní telemetrie EFSP"
+            if is_cs
+            else "Checksum: SHA256-AUTHENTICATED • EFSP Service Bus Telemetry"
+        )
+    elif vendor_low and "jura" not in vendor_low:
+        ftr_right = (
+            "Kontrolní součet: SHA256 • Neinvazivní servisní telemetrie"
+            if is_cs
+            else "Checksum: SHA256-AUTHENTICATED • Non-invasive Service Bus Telemetry"
+        )
+    else:
+        ftr_right = (
+            "Kontrolní součet: SHA256 • Neinvazivní optická telemetrie"
+            if is_cs
+            else "Checksum: SHA256-AUTHENTICATED • Non-invasive Optical Bus Telemetry"
+        )
 
     cert_html = f"""<!DOCTYPE html>
 <html lang="{html_lang}">

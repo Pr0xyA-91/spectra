@@ -78,34 +78,6 @@ def query_live_sensors(
     temperature ADC readings, and component fault registers from the connected appliance.
     Supports Jura (ASCII / Smart Connect) and multi-manufacturer protocols (Nivona, Kalerm, Jetinno).
     """
-    mfr_clean = (manufacturer or "auto").strip().lower()
-    demo_vendor = getattr(conn, "demo_vendor", "jura") if conn else "jura"
-
-    if mfr_clean not in ("jura", "auto") or demo_vendor not in ("jura", "hardware"):
-        try:
-            from spectra_engine import SpectraSession
-            sess = None
-            if conn is not None:
-                cached_sess = getattr(conn, "_cached_spectra_session", None)
-                if (
-                    cached_sess is not None
-                    and getattr(cached_sess, "conn", None) is conn
-                    and getattr(cached_sess, "manufacturer", None) == mfr_clean
-                ):
-                    sess = cached_sess
-                else:
-                    sess = SpectraSession(port_name=port_name, baudrate=baudrate, conn=conn, manufacturer=mfr_clean)
-                    setattr(conn, "_cached_spectra_session", sess)
-            else:
-                sess = SpectraSession(port_name=port_name, baudrate=baudrate, conn=conn, manufacturer=mfr_clean)
-            return sess.query_live_sensors(fast_poll=fast_poll)
-        except Exception:
-            if conn is not None:
-                try:
-                    setattr(conn, "_cached_spectra_session", None)
-                except Exception:
-                    pass
-            pass
     close_when_done = False
     if conn is None or not conn.is_open:
         conn = JuraSerialConnection(port_name, baudrate=baudrate)
@@ -124,6 +96,65 @@ def query_live_sensors(
 
     has_commercial_bean_sensor = False
     try:
+        mfr_clean = (manufacturer or "auto").strip().lower()
+        demo_vendor = getattr(conn, "demo_vendor", "jura") if conn else "jura"
+
+        if mfr_clean == "auto" and demo_vendor == "hardware" and conn is not None:
+            cached_vendor = getattr(conn, "_detected_vendor", None)
+            if (
+                cached_vendor is None
+                and not getattr(conn, "_is_smart_connect", False)
+                and not getattr(conn, "_cached_ef", None)
+            ):
+                try:
+                    from drivers import detect_driver
+                    from spectra_engine import SpectraSession
+
+                    drv, ident = detect_driver(conn)
+                    detected_key = (drv.vendor or "jura").strip().lower() if ident is not None else "jura"
+                    setattr(conn, "_detected_vendor", detected_key)
+                    if detected_key == "jura" and ident is not None and ident.raw_ident and not getattr(conn, "_is_smart_connect", False):
+                        setattr(conn, "_cached_ef", ident.raw_ident)
+                    elif detected_key != "jura":
+                        sess = SpectraSession(port_name=port_name, baudrate=baudrate, conn=conn, manufacturer=detected_key)
+                        sess.driver = drv
+                        sess.identification = ident
+                        setattr(conn, "_cached_spectra_session", sess)
+                    cached_vendor = detected_key
+                except Exception:
+                    cached_vendor = None
+            if cached_vendor and cached_vendor != "jura":
+                mfr_clean = cached_vendor
+
+        if getattr(conn, "is_jura_ble", False):
+            from drivers.jura.driver import JuraDriver
+            return JuraDriver().read_live_sensors(conn, fast_poll=fast_poll)
+
+        if mfr_clean not in ("jura", "auto") or demo_vendor not in ("jura", "hardware"):
+            try:
+                from spectra_engine import SpectraSession
+                sess = None
+                if conn is not None:
+                    cached_sess = getattr(conn, "_cached_spectra_session", None)
+                    if (
+                        cached_sess is not None
+                        and getattr(cached_sess, "conn", None) is conn
+                        and getattr(cached_sess, "manufacturer", None) == mfr_clean
+                    ):
+                        sess = cached_sess
+                    else:
+                        sess = SpectraSession(port_name=port_name, baudrate=baudrate, conn=conn, manufacturer=mfr_clean)
+                        setattr(conn, "_cached_spectra_session", sess)
+                else:
+                    sess = SpectraSession(port_name=port_name, baudrate=baudrate, conn=conn, manufacturer=mfr_clean)
+                return sess.query_live_sensors(fast_poll=fast_poll)
+            except Exception:
+                if conn is not None:
+                    try:
+                        setattr(conn, "_cached_spectra_session", None)
+                    except Exception:
+                        pass
+                pass
         # Check if ASCII mode responds to TY:
         # In fast_poll mode, avoid redundant TY: and RE:0028 serial queries if cached on connection
         if getattr(conn, "_is_smart_connect", False) or "SMART CONNECT" in port_name.upper():
@@ -173,12 +204,10 @@ def query_live_sensors(
             bu_encoder_pos_raw = 0
             rotary_pos = "0"
             grounds_full = False
-            beans_empty = False
             beans_ok = True
             bu_init_ok = True
             mv_init_ok = True
             mv_busy = False
-            hz_beans_charged = True
             heater_ready_flag = True
             button_matrix_hex = "0000"
             aux_inputs_bits = "00"
@@ -518,10 +547,6 @@ def query_live_sensors(
 
             # 3. Comprehensive Machine Operational State & Physical Evaluation
             # Priority detection: Microswitches, Safety Trips, Temperatures, Idle
-            ntc_fault = bool(val_r28 & 0x0006) if not is_dual_heater else bool(val_r28 & 0x00C6)
-            heater_fault = bool(val_r28 & 0x0400)
-            bu_fault = bool(val_r28 & 0x0018)
-            valve_fault = bool(val_r28 & 0x3800)
             is_busy = (len(parts) > 0 and len(parts[0]) > 0 and parts[0][0] != "0")
             temp_coffee_val = temp_coffee
 

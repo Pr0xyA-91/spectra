@@ -427,7 +427,6 @@ class LamantiJNDriver(BaseApplianceDriver):
 
     def _build_jetinno_frame(self, board_id: int, cmd: int, payload: bytes = b"") -> bytes:
         """Construct standard Jetinno 0xFE packet with CRC16."""
-        length = len(payload)
         header = struct.pack(">BBBB", 0xFE, board_id, 0x00, cmd) + payload
         crc = calculate_jetinno_crc(header)
         return header + crc
