@@ -32,7 +32,7 @@ Choose the method that fits your workflow:
 
 ### Method 0: Standalone Executable (Recommended — Zero Python, Zero Scripts)
 If you prefer not to install Python or deal with Windows script execution policies:
-1. Download **`SPECTRA-Windows-x64.zip`** from [GitHub Actions Artifacts or Releases](../../actions).
+1. Download **`SPECTRA-Windows-x64.zip`** from [GitHub Actions Artifacts or Releases](https://github.com/Pr0xyA-91/spectra/actions).
 2. Extract the archive anywhere on your PC (e.g. `C:\SPECTRA` or Desktop).
 3. Double-click **`spectra.exe`**.
 4. The Web Dashboard opens automatically in your browser (`http://127.0.0.1:8080`).

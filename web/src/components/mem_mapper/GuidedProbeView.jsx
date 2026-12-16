@@ -3,7 +3,6 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
-  Cpu,
   Plus,
   RefreshCw,
   ShieldOff,
@@ -841,7 +840,7 @@ function GuidedProbeView({
       <div className={`lg:col-span-8 p-4 border ${theme.border} ${theme.panelBg} space-y-4`}>
         {!selectedPort ? (
           <div className="p-8 text-center font-mono text-zinc-400 border border-dashed border-zinc-700">
-            Connect a Jura machine serial port (or simulator) to run the Guided Hardware Probe.
+            Connect a Jura or Nivona machine serial port (or simulator) to run the Guided Hardware Probe.
           </div>
         ) : !activeComp ? (
           <div className="p-8 text-center font-mono text-zinc-400">Select a component from the queue.</div>

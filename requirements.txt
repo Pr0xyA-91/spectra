@@ -1,0 +1,4 @@
+# SPECTRA Python runtime dependencies
+# Core USB/UART diagnostics run on 100% Python stdlib on Linux.
+# BLE wireless diagnostics (Nivona H* & Jura Smart Connect BlueFrog) require bleak.
+bleak>=3.0.0

@@ -616,35 +616,35 @@ export const translations = {
     guideStartupHint: 'You can reopen this guide anytime in CONFIG.',
 
     guideStep1Title: 'Welcome to SPECTRA!',
-    guideStep1Body: 'SPECTRA helps you inspect coffee machines, check live temperatures and sensors, print customer service reports, and fix wrong drink counters — all in one place.',
+    guideStep1Body: 'SPECTRA inspects Jura and Nivona coffee machines (plus Kalerm & Jetinno) over wired USB/RJ12 or wireless Bluetooth LE — checking live sensors, service reports, and drink counters in one place.',
     guideStep1LangPrompt: 'Choose your preferred language:',
     guideStep1Note: 'Tip: You can change language or relaunch this tour anytime under CONFIG.',
 
-    guideStep2Title: '1. Connect Your Machine (or Try Demo)',
-    guideStep2Body: 'Select your USB scanner or serial adapter in the top-left port box (e.g. COM3 or /dev/ttyUSB0). No machine plugged in right now? You can practice safely using DEMO / SIMULATION mode.',
-    guideStep2Safety: 'Safety tip: On direct board cables, always use an isolated USB adapter or official optical scanner.',
+    guideStep2Title: '1. Connect Wired (USB) or Wireless (BLE)',
+    guideStep2Body: 'Use the top-left USB | BLE toggle to pick a serial cable (COM3 / /dev/ttyUSB0), Nivona RJ12, or wireless BLE machine (ble://...). No machine nearby? Pick any of 11 wired or 2 BLE DEMO profiles.',
+    guideStep2Safety: 'Safety tip: On direct wired ports, always use an isolated USB adapter or official optical scanner.',
     guideStep2Action: '🎮 Switch to DEMO / SIMULATION Now',
 
     guideStep3Title: '2. Read Full Machine Data (Interrogate)',
-    guideStep3Body: 'The 9 cards at the top show live temperatures and switches automatically. To read drink counters, maintenance cycles, and serial number, click ⚡ INTERROGATE in the top bar.',
+    guideStep3Body: 'The 9 cards at the top show live temperatures and switches automatically. Click ⚡ INTERROGATE to read full EEPROM counters, maintenance cycles, and serial identity (click DISCONNECT when done).',
     guideStep3Action: '⚡ Run Interrogate Now',
     guideStep3ActionDone: '✓ Machine Data Loaded!',
 
-    guideStep4Title: '3. Explore Tabs & Service Reports',
-    guideStep4Body: 'Use 01 // OVERVIEW for the health scorecard & checklist, 02 // SENSORS for the interactive machine diagram & live temperature chart, 03 // BEVERAGES for drink counts, and REPORT / EXPORT to save or print.',
+    guideStep4Title: '3. Digital Twin, Mem Mapper & Reports',
+    guideStep4Body: 'Check 01 // OVERVIEW for health & checklists, 02 // SENSORS for the multi-topology Digital Twin, 08 // MEM MAPPER for EEPROM diffs & Guided Hardware Probe, and REPORT / EXPORT to print or save.',
     guideStep4ActionOverview: 'Open 01 // OVERVIEW',
     guideStep4ActionSensors: 'Open 02 // SENSORS',
 
-    guideStep5Title: '4. Local AI (100% Private & Offline)',
-    guideStep5Body: 'SPECTRA includes an optional Local AI that runs directly on your computer (nothing is sent to the cloud). It stays OFF by default (0 MB RAM). Open CONFIG → Local AI & Models to download a lightweight model like gemma4:e2b or gemma3:1b (or gemma3:4b to read screenshots).',
+    guideStep5Title: '4. Local Gemma AI (100% Private & Offline)',
+    guideStep5Body: 'Optional Local AI runs offline via built-in llama.cpp (0 MB RAM while OFF). Open CONFIG → Local AI & Models to pull Google Gemma 3/4, benchmark CPU speed, or enable Deep Reasoning for diffs & Guided Probe.',
     guideStep5Action: '⚙️ Open AI Setup in CONFIG',
 
-    guideStep6Title: '5. Fix Wrong Counters (AI Offset Fixing)',
-    guideStep6Body: 'If a machine shows 0 or swapped drink counts: 1) Take a CSV export or screenshot from the J.O.E. app. 2) Click ⚡ INTERROGATE. 3) In 01 // OVERVIEW, upload the file under "Wrong Counters? Fix Machine Offsets", click CALIBRATE OFFSETS, and click APPLY LOCALLY NOW.',
+    guideStep6Title: '5. Fix Offsets & Share Captures',
+    guideStep6Body: 'Wrong counters? Upload a J.O.E. CSV or screenshot in 01 // OVERVIEW → CALIBRATE OFFSETS → APPLY LOCALLY NOW. You can also export 512-word Jura / 16-block Nivona Capture Bundles or Contribute Sensor Map from Guided Probe.',
     guideStep6Action: '🔧 Go to Offset Calibrator',
 
     guideStep7Title: 'You Are Ready to Go!',
-    guideStep7Body: 'Everything is set up. If you ever need a refresher on connecting machines, Local AI, or fixing EEPROM offsets, just open CONFIG and click "Launch Interactive Guide".',
+    guideStep7Body: 'Everything is set up for wired & BLE diagnostics. Reopen this tour anytime from CONFIG → "Launch Interactive Guide", or click HELP for the full manual.',
     guideStep7KeepStartup: 'Show this guide again next time SPECTRA starts',
 
     // Self-Updater
@@ -1317,35 +1317,35 @@ export const translations = {
     guideStartupHint: 'Průvodce můžete kdykoli znovu spustit v okně NASTAVENÍ.',
 
     guideStep1Title: 'Vítejte v programu SPECTRA!',
-    guideStep1Body: 'SPECTRA vám pomůže zkontrolovat kávovar, sledovat živé teploty a senzory, vytisknout přehledný servisní protokol pro zákazníka a opravit špatná počitadla nápojů.',
+    guideStep1Body: 'SPECTRA diagnostikuje kávovary Jura a Nivona (i Kalerm a Jetinno) přes kabel USB/RJ12 nebo bezdrátové Bluetooth LE — živá čidla, servisní protokoly a počitadla nápojů na jednom místě.',
     guideStep1LangPrompt: 'Vyberte si jazyk rozhraní:',
     guideStep1Note: 'Tip: Jazyk i tohoto průvodce najdete kdykoli v NASTAVENÍ (horní lišta).',
 
-    guideStep2Title: '1. Připojení kávovaru (nebo DEMO režim)',
-    guideStep2Body: 'V levé horní části vyberte připojený USB skener nebo kabel (např. COM3 nebo /dev/ttyUSB0). Nemáte zrovna kávovar po ruce? Můžete si vše bezpečně vyzkoušet v režimu DEMO / SIMULATION.',
+    guideStep2Title: '1. Připojení kabelem (USB) nebo bezdrátově (BLE)',
+    guideStep2Body: 'Přepínačem USB | BLE vlevo nahoře zvolte USB adaptér (COM3 / /dev/ttyUSB0), kabel Nivona RJ12 nebo bezdrátový stroj BLE (ble://...). Nemáte kávovar po ruce? Vyzkoušejte 11 kabelových nebo 2 BLE DEMO profily.',
     guideStep2Safety: 'Bezpečnost: Při přímém připojení na desku vždy používejte izolovaný USB převodník nebo optický skener.',
     guideStep2Action: '🎮 Přepnout na DEMO / SIMULATION hned',
 
     guideStep3Title: '2. Načtení kompletních dat (Načíst stroj)',
-    guideStep3Body: 'Horních 9 kartiček ukazuje živé teploty a spínače automaticky. Pro přečtení počtů káv, údržby a sériového čísla klikněte v horní liště na ⚡ NAČÍST STROJ.',
+    guideStep3Body: 'Horních 9 kartiček ukazuje živé teploty a spínače automaticky. Kliknutím na ⚡ NAČÍST STROJ vyčtete počitadla v EEPROM, údržbu i sériové číslo (po skončení použijte ODPOJIT).',
     guideStep3Action: '⚡ Spustit načtení stroje teď',
     guideStep3ActionDone: '✓ Data kávovaru byla načtena!',
 
-    guideStep4Title: '3. Hlavní záložky a tisk protokolu',
-    guideStep4Body: 'V 01 // PŘEHLED najdete celkové hodnocení stavu, v 02 // SENZORY živé schéma stroje a graf teplot, v 03 // NÁPOJE přesné počty káv a nahoře přes PROTOKOL / EXPORTOVAT výstup vytisknete nebo uložíte.',
+    guideStep4Title: '3. Digitální dvojče, Mem Mapper a protokoly',
+    guideStep4Body: 'V 01 // PŘEHLED najdete stav stroje, v 02 // SENZORY vícetopologické digitální dvojče, v 08 // MEM MAPPER diffy EEPROM a Guided Hardware Probe a nahoře přes PROTOKOL / EXPORTOVAT výstup vytisknete či uložíte.',
     guideStep4ActionOverview: 'Ukázat 01 // PŘEHLED',
     guideStep4ActionSensors: 'Ukázat 02 // SENZORY',
 
-    guideStep5Title: '4. Lokální AI (100% soukromá a offline)',
-    guideStep5Body: 'SPECTRA má vestavěnou AI, která běží přímo u vás v počítači (nic se nikam neposílá). Ve výchozím stavu je vypnutá (0 MB RAM). V NASTAVENÍ → Lokální AI a modely si jedním kliknutím stáhnete lehký model (např. gemma4:e2b, gemma3:1b nebo gemma3:4b pro čtení fotek).',
+    guideStep5Title: '4. Lokální AI Gemma (100% soukromá a offline)',
+    guideStep5Body: 'Volitelná lokální AI běží offline přes vestavěný llama.cpp (při VYP 0 MB RAM). V NASTAVENÍ → Lokální AI a modely stáhnete modely Google Gemma 3/4, změříte rychlost CPU nebo zapnete Deep Reasoning pro diffy a Guided Probe.',
     guideStep5Action: '⚙️ Otevřít nastavení AI',
 
-    guideStep6Title: '5. Oprava špatných počitadel (AI offsety)',
-    guideStep6Body: 'Pokud stroj ukazuje nuly nebo prohozené nápoje: 1) Vezměte CSV export nebo jen screenshot z aplikace J.O.E. 2) Klikněte na ⚡ NAČÍST STROJ. 3) V 01 // PŘEHLED nahrajte soubor do „Špatná počitadla?“, klikněte KALIBROVAT OFFSETY a pak POUŽÍT LOKÁLNĚ HNED.',
+    guideStep6Title: '5. Oprava offsetů a sdílení balíčků',
+    guideStep6Body: 'Špatná počitadla? Nahrajte J.O.E. CSV nebo screenshot v 01 // PŘEHLED → KALIBROVAT OFFSETY → POUŽÍT LOKÁLNĚ HNED. Můžete také uložit 512slovné Jura / 16blokové Nivona balíčky nebo odeslat mapu z Guided Probe.',
     guideStep6Action: '🔧 Přejít na opravu offsetů',
 
     guideStep7Title: 'Vše je připraveno!',
-    guideStep7Body: 'Teď už znáte vše důležité. Kdybyste si chtěli průvodce kdykoli připomenout, otevřete v horní liště NASTAVENÍ a klikněte na „Spustit interaktivního průvodce“.',
+    guideStep7Body: 'Teď už znáte základy kabelové i BLE diagnostiky. Průvodce kdykoli znovu otevřete v NASTAVENÍ → „Spustit interaktivního průvodce“, případně klikněte na NÁPOVĚDA.',
     guideStep7KeepStartup: 'Zobrazit tohoto průvodce i při příštím spuštění',
 
     // Self-Updater
@@ -1595,7 +1595,6 @@ export function txAdvisorCard(lang, card) {
   if (lang !== 'cs' || !card) return card;
   const title = String(card.title || '');
   const desc = String(card.desc || '');
-  const action = String(card.action || '');
 
   if (title === 'Thermoblock Descaling Recommended') {
     const pct = desc.match(/(\d+(?:\.\d+)?)%/)?.[1] ?? '—';

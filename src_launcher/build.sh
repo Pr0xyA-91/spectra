@@ -58,6 +58,20 @@ PYEMBED_SHA256="0d57bb6cb078b74d23dbfe91f77d6780d45bed328911609f1f7ee2ba1606bf44
 PYSERIAL_SHA256="c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0"
 CERTIFI_SHA256="e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1"
 
+BLE_WHEEL_SHAS=(
+    "3cb08e03039f6e477c276252540416b287d4e3de63a86732780ff93a2f6e73ef  bleak-3.1.0-py3-none-any.whl"
+    "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8  typing_extensions-4.16.0-py3-none-any.whl"
+    "c4c82b8aace86435f833059d583679e5dfb55260328609ddb8a8ba26bd79036c  winrt_runtime-4.2.1-cp312-cp312-win_amd64.whl"
+    "3903dd91d28b4ff4de68096d9ed32731eb03a653adb6dfef3e174459fcc0b65d  winrt_windows_devices_bluetooth-4!10.0.28000.3231-py3-none-any.whl"
+    "33f04a877af2483a0a1962fba580454360975d640d0126dcc70fe17dd9a0f7c1  winrt_windows_devices_bluetooth_advertisement-4!10.0.28000.3231-py3-none-any.whl"
+    "87afd9f1ef6d6b63fc963d8c77cc92e17a7e91140f91be48b176c8266818deb1  winrt_windows_devices_bluetooth_genericattributeprofile-4!10.0.28000.3231-py3-none-any.whl"
+    "f64dcec9575b5607b3b36ed99298493ef60b8b276c24c0a764c6a4eb76333858  winrt_windows_devices_enumeration-4!10.0.28000.3231-py3-none-any.whl"
+    "012eb523b26530a54b29e105404834dfdae7c85ca0010da3a1e9e6cfd4a98daa  winrt_windows_devices_radios-4!10.0.28000.3231-py3-none-any.whl"
+    "6ea26d3eba0a2ca7652f7aabb86d4d6887506a5ea2daad9c5784ee0359d4097d  winrt_windows_foundation-4!10.0.28000.3231-py3-none-any.whl"
+    "a4bf6ec4f714c7feb00edb2bb3bd04231828eb81ae7a21ae50c19e3ad703f5a7  winrt_windows_foundation_collections-4!10.0.28000.3231-py3-none-any.whl"
+    "b6ac387a83520ee3c4f27ee728612c108751fcbeaa1af7cddc75e786ec8fe7c3  winrt_windows_storage_streams-4!10.0.28000.3231-py3-none-any.whl"
+)
+
 WHEELS_CACHE="$ROOT_DIR/vendor/wheels_win_amd64"
 PYEMBED_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/spectra_winbuild"
 mkdir -p "$WHEELS_CACHE" "$PYEMBED_CACHE"
@@ -72,6 +86,16 @@ echo "${PYSERIAL_SHA256}  $WHEELS_CACHE/pyserial-3.5-py2.py3-none-any.whl" | sha
 if [ -f "$WHEELS_CACHE/certifi-2026.10.23-py3-none-any.whl" ]; then
     echo "${CERTIFI_SHA256}  $WHEELS_CACHE/certifi-2026.10.23-py3-none-any.whl" | sha256sum -c -
 fi
+for entry in "${BLE_WHEEL_SHAS[@]}"; do
+    sha="${entry%%  *}"
+    whl="${entry#*  }"
+    if [ -f "$WHEELS_CACHE/$whl" ]; then
+        echo "${sha}  $WHEELS_CACHE/$whl" | sha256sum -c -
+    else
+        echo "[-] Missing pinned BLE wheel: $WHEELS_CACHE/$whl" >&2
+        exit 1
+    fi
+done
 
 PYEMBED_ZIP="$PYEMBED_CACHE/python-3.12.7-embed-amd64.zip"
 if [ ! -f "$PYEMBED_ZIP" ]; then
@@ -90,7 +114,7 @@ PYEMBED_DIR="$STAGE_DIR/pyembed"
 mkdir -p "$PYEMBED_DIR"
 unzip -q -o "$PYEMBED_ZIP" -d "$PYEMBED_DIR/"
 
-echo "[*] Unpacking verified Windows runtime wheels (pyserial, certifi)..."
+echo "[*] Unpacking verified Windows runtime wheels (pyserial, certifi, bleak/winrt)..."
 python3 -c "
 import zipfile, os, shutil
 
@@ -99,6 +123,17 @@ target_dir = '$PYEMBED_DIR'
 allowed_wheels = [
     'pyserial-3.5-py2.py3-none-any.whl',
     'certifi-2026.10.23-py3-none-any.whl',
+    'bleak-3.1.0-py3-none-any.whl',
+    'typing_extensions-4.16.0-py3-none-any.whl',
+    'winrt_runtime-4.2.1-cp312-cp312-win_amd64.whl',
+    'winrt_windows_devices_bluetooth-4!10.0.28000.3231-py3-none-any.whl',
+    'winrt_windows_devices_bluetooth_advertisement-4!10.0.28000.3231-py3-none-any.whl',
+    'winrt_windows_devices_bluetooth_genericattributeprofile-4!10.0.28000.3231-py3-none-any.whl',
+    'winrt_windows_devices_enumeration-4!10.0.28000.3231-py3-none-any.whl',
+    'winrt_windows_devices_radios-4!10.0.28000.3231-py3-none-any.whl',
+    'winrt_windows_foundation-4!10.0.28000.3231-py3-none-any.whl',
+    'winrt_windows_foundation_collections-4!10.0.28000.3231-py3-none-any.whl',
+    'winrt_windows_storage_streams-4!10.0.28000.3231-py3-none-any.whl',
 ]
 
 for f in allowed_wheels:
@@ -195,11 +230,14 @@ for pkg_dir in drivers spectra_mapper spectra_stats spectra_web spectra_hmi; do
     fi
 done
 
-for pkg in serial certifi; do
+for pkg in serial certifi bleak winrt; do
     if [ -d "$PYEMBED_DIR/$pkg" ]; then
         cp -r "$PYEMBED_DIR/$pkg" "$UPDATE_BUNDLE_DIR/"
     fi
 done
+if [ -f "$PYEMBED_DIR/typing_extensions.py" ]; then
+    cp "$PYEMBED_DIR/typing_extensions.py" "$UPDATE_BUNDLE_DIR/"
+fi
 
 if [ -f "$ROOT_DIR/bin/spectra-shell.exe" ]; then
     cp "$ROOT_DIR/bin/spectra-shell.exe" "$UPDATE_BUNDLE_DIR/"

@@ -196,7 +196,6 @@ class LamantiKLDriver(BaseApplianceDriver):
                     f"{int.from_bytes(payload[i:i + 2], byteorder='big'):04X}"
                     for i in range(0, min(len(payload) - 1, 42), 2)
                 ]
-                state_code = int.from_bytes(payload[0:2], byteorder="big")
                 boiler_raw = int.from_bytes(payload[2:4], byteorder="big")
                 steam_raw = int.from_bytes(payload[4:6], byteorder="big")
                 flow_pulses = int.from_bytes(payload[6:8], byteorder="big")

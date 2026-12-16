@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """SPECTRA HMI automated localization, cross-key swap, glossary, and MCU safety audit engine."""
 
-import os
 import re
 import struct
 import unicodedata
@@ -652,7 +651,6 @@ class HmiAuditMixin:
             curr_val = p["val"]
             match = double_cap_re.search(curr_val)
             if match and match.group(0) not in acronyms:
-                c1 = match.group(1)
                 c2 = match.group(2)
                 rel_byte_off = len(curr_val[:match.start(2)].encode("utf-8"))
                 typo_file_off = p["val_file_off"] + rel_byte_off

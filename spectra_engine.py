@@ -6,9 +6,12 @@ Coordinates device probing, live sensor polling, and telemetry extraction.
 """
 
 from typing import Dict, List, Any, Optional, Callable, Tuple
-import time
 import csv
 import io
+import json
+import re
+
+from version import __build__
 
 from drivers import (
     BaseApplianceDriver,
@@ -34,16 +37,76 @@ class SpectraSession:
         port_name: str = "/dev/ttyUSB0",
         baudrate: int = 9600,
         manufacturer: str = "auto",
-        conn: Optional[Any] = None
+        conn: Optional[Any] = None,
+        log_cb: Optional[Callable[[str], None]] = None,
     ):
         self.port_name = port_name
         self.baudrate = baudrate
         self.manufacturer = manufacturer.lower().strip()
         self.conn = conn
+        self.log_cb: Callable[[str], None] = log_cb or (lambda msg: None)
         self.driver: Optional[BaseApplianceDriver] = None
         self.identification: Optional[ApplianceIdentification] = None
         self.telemetry: Optional[ApplianceTelemetry] = None
         self._owns_conn = False
+        self.profile: Dict[str, Any] = {}
+        self.is_legacy_cleartext: bool = False
+        self.live_sensors: Dict[str, Any] = {}
+        self.last_eeprom: Dict[int, int] = {}
+        self.raw_model_str: str = ""
+        self._model_family_override: Optional[str] = None
+
+    @property
+    def detected_vendor(self) -> Optional[str]:
+        if self.driver is not None:
+            return self.driver.vendor.lower()
+        if self.manufacturer and self.manufacturer != "auto":
+            return self.manufacturer
+        return None
+
+    @property
+    def manufacturer_name(self) -> str:
+        if self.driver is not None and self.driver.vendor:
+            return self.driver.vendor
+        if self.telemetry and self.telemetry.vendor:
+            return self.telemetry.vendor
+        if self.manufacturer and self.manufacturer != "auto":
+            return self.manufacturer.title()
+        return "Auto"
+
+    @property
+    def protocol_mode(self) -> str:
+        if self.identification and self.identification.protocol_name:
+            return self.identification.protocol_name
+        if self.telemetry and self.telemetry.operational_metrics:
+            return str(self.telemetry.operational_metrics.get("protocol") or "")
+        return ""
+
+    @property
+    def model_family(self) -> str:
+        if self._model_family_override:
+            return self._model_family_override
+        if self.telemetry and self.telemetry.model:
+            return self.telemetry.model
+        if self.identification and self.identification.model:
+            return self.identification.model
+        return "Unknown Appliance"
+
+    @model_family.setter
+    def model_family(self, value: str) -> None:
+        self._model_family_override = str(value or "").strip() or None
+
+    @property
+    def ef_code(self) -> str:
+        if self.identification and self.identification.firmware_version:
+            fw = str(self.identification.firmware_version).strip()
+            m = re.search(r"\b(EF\d+)\b", fw, re.IGNORECASE)
+            return m.group(1).upper() if m else fw
+        return ""
+
+    @property
+    def total_cups(self) -> int:
+        return int(self.telemetry.total_cups) if self.telemetry else 0
 
     def ensure_connection(self):
         """Open physical or mock connection if not already provided."""
@@ -106,11 +169,35 @@ class SpectraSession:
                 progress_cb(0.05, f"Connected to {vendor_title} on {self.port_name}")
 
             self.telemetry = self.driver.read_telemetry(self.conn, progress_cb=progress_cb)
+            if self.telemetry is not None:
+                if isinstance(self.telemetry.raw_telemetry, dict):
+                    self.live_sensors = dict(self.telemetry.raw_telemetry)
+                else:
+                    self.live_sensors = {}
+                if self.telemetry.error_counters and "error_counters" not in self.live_sensors:
+                    self.live_sensors["error_counters"] = dict(self.telemetry.error_counters)
+                if self.telemetry.active_alerts and not self.live_sensors.get("alerts"):
+                    self.live_sensors["alerts"] = list(self.telemetry.active_alerts)
+                if self.identification is None and self.telemetry.identification is not None:
+                    self.identification = self.telemetry.identification
+                if self.identification and self.identification.raw_ident:
+                    self.raw_model_str = self.identification.raw_ident
             return True
         except Exception as e:
             if progress_cb:
                 progress_cb(1.0, f"Error: {e}")
             raise
+
+    def read_all(
+        self,
+        progress_cb: Optional[Callable[[float, str], None]] = None
+    ) -> bool:
+        """Alias for run_interrogation() matching JuraStatsSession API."""
+        return self.run_interrogation(progress_cb=progress_cb)
+
+    def apply_local_offset_override(self, *args: Any, **kwargs: Any) -> bool:
+        """No-op compatibility stub for multi-manufacturer sessions."""
+        return False
 
     def get_structured_summary(self) -> Dict[str, Any]:
         """Generate structured summary dictionary compatible with export & GUI."""
@@ -129,7 +216,8 @@ class SpectraSession:
                 "name": b.name,
                 "count": b.count,
                 "is_double": b.is_double,
-                "category": b.category
+                "category": b.category,
+                "type": b.category,
             }
             for b in t.beverages
         ]
@@ -146,23 +234,60 @@ class SpectraSession:
             for m in t.maintenance
         ]
 
+        live_sensors_payload: Dict[str, Any] = {}
+        if isinstance(t.raw_telemetry, dict) and (
+            "switches" in t.raw_telemetry or "telemetry" in t.raw_telemetry or "capabilities" in t.raw_telemetry
+        ):
+            live_sensors_payload = dict(t.raw_telemetry)
+        live_sensors_payload.setdefault("switches", t.switches)
+        live_sensors_payload.setdefault("sensors", t.sensors)
+        if t.error_counters and not live_sensors_payload.get("error_counters"):
+            live_sensors_payload["error_counters"] = dict(t.error_counters)
+        else:
+            live_sensors_payload.setdefault("error_counters", dict(t.error_counters))
+        if t.active_alerts and not live_sensors_payload.get("alerts"):
+            live_sensors_payload["alerts"] = list(t.active_alerts)
+        else:
+            live_sensors_payload.setdefault("alerts", list(t.active_alerts))
+        live_sensors_payload.setdefault("port", self.port_name)
+        live_sensors_payload.setdefault("timestamp", t.timestamp)
+
+        serial_str = ident.serial_number or "N/A"
+        serial_ok = bool(serial_str and serial_str != "N/A")
+
+        fw_str = ident.firmware_version or ""
+        m_ef = re.search(r"\b(EF\d+)\b", fw_str, re.IGNORECASE)
+        ef_norm = m_ef.group(1).upper() if m_ef else fw_str
+
+        telem_metrics: Dict[str, Any] = dict(t.operational_metrics or {})
+        if ident.serial_number:
+            telem_metrics.setdefault("serial_number", ident.serial_number)
+        else:
+            telem_metrics.setdefault("serial_number", serial_str)
+
         return {
+            "spectra_version": f"Build {__build__}",
+            "spectra_build": __build__,
+            "port": self.port_name,
             "machine_model": t.model,
+            "appliance_type": t.model,
             "vendor": t.vendor,
-            "serial_number": ident.serial_number,
-            "firmware_string": ident.firmware_version,
+            "manufacturer": t.vendor,
+            "serial_number": serial_str,
+            "serial_read_status": "ok" if serial_ok else "failed",
+            "firmware_version": fw_str,
+            "firmware_string": fw_str,
+            "ef_code": ef_norm,
+            "article_number": ident.raw_ident or "N/A",
             "protocol_mode": ident.protocol_name,
             "total_cups": t.total_cups,
             "total_preparations": t.total_preparations,
             "beverages": beverages_list,
             "maintenance": maintenance_list,
-            "live_sensors": {
-                "switches": t.switches,
-                "sensors": t.sensors,
-                "error_counters": t.error_counters
-            },
-            "alerts": t.active_alerts,
-            "telemetry": t.operational_metrics,
+            "live_sensors": live_sensors_payload,
+            "error_counters": dict(t.error_counters),
+            "alerts": list(t.active_alerts),
+            "telemetry": telem_metrics,
             "timestamp": t.timestamp,
             "power_spec": ident.voltage_spec
         }
@@ -170,6 +295,18 @@ class SpectraSession:
     def get_formatted_report(self) -> str:
         """Generate human-readable text diagnostic report."""
         return format_text_summary(self.get_structured_summary())
+
+    def export_text_report(self) -> str:
+        """Export human-readable text report (JuraStatsSession-compatible API)."""
+        return self.get_formatted_report()
+
+    def export_json(self) -> str:
+        """Export structured JSON report (JuraStatsSession-compatible API)."""
+        return json.dumps(self.get_structured_summary(), indent=2, ensure_ascii=False)
+
+    def export_csv(self) -> str:
+        """Export RFC 4180 CSV report (JuraStatsSession-compatible API)."""
+        return format_csv_summary(self.get_structured_summary())
 
 
 def format_text_summary(summary: Dict[str, Any]) -> str:

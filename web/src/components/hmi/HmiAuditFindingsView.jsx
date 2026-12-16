@@ -1,4 +1,3 @@
-import React from 'react';
 import { CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 import { AUDIT_FALLBACK_LOCALES } from './hmiConstants';
 

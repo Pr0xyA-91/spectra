@@ -1,7 +1,7 @@
 # SPECTRA Operator & Field Technician Guide
 
-> **Applies to**: SPECTRA Build `20261213.1413` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
-> **Supported Platforms**: Jura (174 profiles — Plain-ASCII Optical & Encrypted `@` Smart Connect), Nivona CafeRomatica (38), Lamanti-KL / Kalerm (13), Lamanti-JN / Jetinno (9) — **234 cataloged models**
+> **Applies to**: SPECTRA Build `20261215.1435` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
+> **Supported Platforms**: **224 cataloged machines (182 Jura + 42 Nivona)** — Plain-ASCII Optical & Encrypted `@` Smart Connect Jura, Nivona CafeRomatica (RJ12 & BLE) — plus **Kalerm / Lamanti-KL** and **Jetinno / Lamanti-JN** driver support
 > **Česká verze / Czech Guide**: [Jednoduchá uživatelská příručka v češtině](USER_GUIDE_CS.md)
 
 <p align="center">
@@ -99,8 +99,17 @@ SPECTRA runs as a **single native desktop window** (`crates/spectra-shell`) powe
   | Pin 3 | `RX` *(into machine)* | Connect to Adapter `TX` |
   | Pin 4 | `+5V VCC` | **DO NOT CONNECT** *(leave disconnected to prevent back-powering or ground loops)* |
 
-### Option C: Demo / Simulation Mode (No Machine Attached)
-Select **`DEMO / SIMULATION`** in the top-left port selector to explore all tabs, test AI Triage, and verify offset workflows without physical hardware.
+### Option C: Nivona Wired RJ12 Service Port
+- Binary framed protocol with automatic **`9600` / `38400` baud** detection (`detect_driver()`).
+- Reads live sensors & switches, 2048-word EEPROM maps, and 16-block (`16 × 256-byte`) Capture Bundles.
+
+### Option D: Wireless Bluetooth LE (`BLE` Mode)
+Click **`BLE`** in the top-bar **`USB` | `BLE`** toggle (`/api/ports?ble=1` instead of `/api/ports`) and click refresh to scan nearby appliances:
+- **Nivona BLE (`ble://<addr>`)**: **Just-Works** pairing providing read-only live telemetry, beverage/maintenance counters, and fault counters (`HR 500..504`). Brew and write commands (`HW`, `HB`, `HE`, `HN`, `HZ`) are strictly refused.
+- **Jura Smart Connect BLE (`ble://jura:<addr>`)**: **BlueFrog** read-only GATT transport for wireless diagnostics with strict write refusal.
+
+### Option E: Demo / Simulation Mode (No Machine Attached)
+Select any of the **11 wired demo models** in `USB` mode (`Jura Impressa XJ5`, `Jura Z6`, `Jura S8`, `Jura S8 Smart Connect`, `Jura WE8`, `Jura E8`, `Jura ENA 7`, `Jura Z10`, `Nivona NICR768`, `Lamanti-KL X680C`, `Lamanti-JN JL300`) or the **2 wireless BLE demos** in `BLE` mode (`ble://demo` for Nivona BLE Demo, `ble://jura:demo` for Jura Smart Connect BLE Demo) to explore all tabs, test AI Triage, and verify offset workflows without physical hardware.
 
 ---
 
@@ -111,19 +120,20 @@ Select **`DEMO / SIMULATION`** in the top-left port selector to explore all tabs
 </p>
 
 ### Top Control Bar
-- **Port Selector**: Automatically discovers `COM*` (Windows) or `/dev/ttyUSB*` / `/dev/ttyACM*` (Linux), plus `DEMO / SIMULATION`. Click **REFRESH** after plugging in a USB adapter.
+- **`USB` | `BLE` Switch & Port Selector**: Toggles between wired serial discovery (`/api/ports` for `COM*` / `/dev/ttyUSB*` / `/dev/ttyACM*` + 11 wired `DEMO` profiles) and wireless Bluetooth LE (`/api/ports?ble=1` for `ble://...` / `ble://jura:...` + 2 BLE `DEMO` profiles). Click refresh after plugging in an adapter or powering on BLE.
 - **`START POLL` / `POLLING`**: Toggles continuous `1.1s` **fast live telemetry (`HZ:`)** polling. Fast poll reads only dynamic heater temperatures, flow rate, brew unit encoder position, and microswitches so the UI never stalls EEPROM reads or overwrites static water-hardness settings.
-- **`INTERROGATE`**: Performs a full deterministic interrogation sweep across identity (`TY:`, `CS:`, `RE:`), hardware configuration (`IC:`, `HZ:`), and the entire `RT:0000`–`RT:01F0` (512-word) EEPROM map using exclusive serial port locking (`fcntl.flock` / mutex lock) so background commands never collide on the UART wire.
-- **`REPORT`, `ARCHIVE` & `EXPORT`**:
-  - Generates printable service reports (with optional Local AI customer summaries), persists them in the local **SQLite WAL + FTS5 Report Archive** (`ARCHIVE`) with full-text search, or saves structured **JSON**, **CSV**, or **Text (`.txt`)** exports.
+- **`INTERROGATE`**: Performs a full deterministic interrogation sweep across identity, hardware configuration, and the full EEPROM map (512 words on Jura, 2048 words / 16 blocks on Nivona) using exclusive port locking so background commands never collide on the wire.
+- **`DISCONNECT`**: Safely releases the active serial or BLE port, stops polling, and lets you keep or clear loaded session data.
+- **`REPORT` & `EXPORT`**:
+  - Generates printable service reports (with optional Local AI customer summaries), persists them automatically in the local **SQLite WAL + FTS5 Report Archive**, or saves structured **JSON**, **CSV**, or **Text (`.txt`)** exports.
   - Native OS "Save As..." dialogs (`GetSaveFileNameW` on Windows, GTK/zenity on Linux) open **focused above the SPECTRA window**.
-  - Inside **EXPORT**, you can also sweep and save a full **Diagnostic Bundle**, run the **Local AI Offset Fixer**, or submit anonymized captures to the community repo.
+  - Inside **EXPORT**, you can also sweep and save a full **Diagnostic Bundle** (512-word Jura dumps or **16-block Nivona Capture Bundles**), run the **Local AI Offset Fixer**, or submit anonymized captures to the community repo.
 - **`UPDATE`**: Checks GitHub Releases (`Pr0xyA-91/spectra`) for newer SPECTRA builds and performs atomic, SHA-256-verified self-updates (with automatic rollback on failure).
 - **`OFFSET DB`**: Syncs Ed25519-signed community EEPROM offset bundles from `Pr0xyA-91/spectra-captures` so newly mapped machines work immediately without waiting for a full app release.
 - **`AI: OFF / ON`**: Master opt-in switch for the **Local AI** engine (`llama.cpp` on `127.0.0.1:11435`). Remains **OFF (`0 MB RAM`)** by default until clicked.
 - **`CONFIG`**: Opens **SPECTRA Configuration & AI Engine**, featuring a top **Language / Jazyk (`English` / `Čeština`)** toggle, an **Interactive Guide** (`HELP`) relaunch button, and four tabs:
   1. `Local AI & Models` *(direct `llama.cpp` + Google Gemma 3 / Gemma 4 GGUF catalog)*
-  2. `Machine Library (234)` *(174 Jura + 38 Nivona + 13 Kalerm + 9 Jetinno; grows with synced/imported profiles)*
+  2. `Machine Library (224)` *(182 Jura + 42 Nivona cataloged profiles, plus Kalerm/Jetinno driver support; grows with synced/imported profiles)*
   3. `GitHub Connection`
   4. `Overrides & Calibration`
 - **Utility Buttons (`HELP`, `DBG`, `ISSUE`)**: Launch the interactive onboarding guide, open the live Debug Console (`/api/debug/logs`), or file a pre-filled diagnostic bug report.
@@ -141,14 +151,14 @@ Select **`DEMO / SIMULATION`** in the top-left port selector to explore all tabs
 
 ### The 9 Diagnostic Tabs
 1. **`01 // OVERVIEW`**: Overall machine health scorecard, top beverage mix analytics, **Local AI Bench Triage & Customer Summary**, and the inline **EEPROM Offset Calibrator** (`Wrong Counters? Fix Machine Offsets`).
-2. **`02 // SENSORS & OSCILLOSCOPE`**: Real-time **P&ID Digital Twin Schematic**, live `TB1`/`TB2` temperature strip-chart oscilloscope, flow pulses, brew encoder telemetry, and Coffee Heater NTC $+6\%$ resistor shunt self-test (`AS:`).
+2. **`02 // SENSORS & OSCILLOSCOPE`**: Real-time **multi-topology Digital Twin Schematic** (adapting automatically to Jura Single/Dual/Smart Connect, Nivona RJ12/BLE, Kalerm Modbus Dual, and Jetinno Vending IO), live `TB1`/`TB2` temperature strip-chart oscilloscope, flow pulses, brew encoder telemetry, and Coffee Heater NTC $+6\%$ resistor shunt self-test (`AS:`).
 3. **`03 // BEVERAGES`**: Complete decoded drink table with single vs `[2x]` double-cup flags, preparation counts, and % share bars.
 4. **`04 // MAINTENANCE`**: Cleaning, descaling, CLARIS filter replacement intervals, grinder runtime, and remaining capacity bars.
 5. **`05 // ALERTS`**: Separates **active physical lockouts** (tray missing, tank empty, grounds full, active filling loop) from **historical EEPROM fault latches** (`RE:0028`, `0x01B0`–`0x01B6` trip counters). Notice: historical faults never wrongly mark a healthy warm machine as blocked!
 6. **`06 // IDENTITY`**: 14-digit Jura factory barcode / serial number, production date, article number, country code, firmware version (`TY:`), and Display Sub-MCU identification (`EF518D` / `FlashDisplayZeta`).
-7. **`07 // COMMAND INJECTOR`**: Safe, serialized UART console for manual commands (`TY:`, `HZ:`, `RT:0000`, `$:` sub-bus probes) with echo stripping and wire pacing enforced.
-8. **`08 // MEM MAPPER`**: Read-only 256/512/1024-word EEPROM hex matrix, traffic-light register classifier (`Mapped`, `Theoretical`, `Unknown`, `Blank`), live before/after snapshot **differential scope**, raw `HZ:`/`AS:` sensor mapper, interactive **`03 // GUIDED HARDWARE PROBE`** (multi-cycle physical switch verification + live test), and one-click model JSON persistence (see [JURA_MEMORY_MAP.md](JURA_MEMORY_MAP.md)).
-9. **`09 // FIRMWARE INSPECTOR`**: Multi-format `ELF32`, Android `APK`, and `MCU .bin` firmware analyzer, 3-tier localization defect auditor, dynamic string search, and non-destructive lab binary patcher.
+7. **`07 // COMMAND INJECTOR`**: Safe, serialized console for direct read-only commands — both Jura (`TY:`, `HZ:`, `CS:`, `IC:`, `RT:0000`, `$:` sub-bus probes) and Nivona read-only binary commands (`SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`) — with echo stripping, wire pacing, and strict backend write refusal.
+8. **`08 // MEM MAPPER`**: Read-only **512-word Jura & 2048-word Nivona** EEPROM hex matrix across 3 sub-tabs: **`01 // EEPROM REGISTER MATRIX`** (traffic-light classifier, live before/after **Diff**, and **AI Diff Explainer** `✦ Explain Diff`), **`02 // RAW SENSOR WIRE TELEMETRY & MAPPER`**, and **`03 // GUIDED HARDWARE PROBE`** (multi-cycle physical switch verification + live test + **`Contribute Sensor Map`**). All write commands are strictly blocked for physical safety (see [JURA_MEMORY_MAP.md](JURA_MEMORY_MAP.md)).
+9. **`09 // FIRMWARE INSPECTOR`**: Multi-format `ELF32`, Android `APK`, and `MCU .bin` firmware analyzer with **`~/Downloads` auto-scan (`AUTO-SCAN`)**, **`RSA-2048` (`KLM_SIGN.pem`) signature detection**, and 3 sub-tabs (**Audit Findings**, **3-Tier Offline AI Semantic Audit**, and **Phrase / Pointer Explorer**) plus non-destructive lab binary patching.
 
 ---
 
@@ -180,6 +190,11 @@ You do **not** need to pre-install any third-party AI software manually — all 
    - **`Step 2/3: Downloading SHA-256-Verified GGUF Weights`**: Streams the quantized `.gguf` model (plus `mmproj` projector for Vision models) into `%LOCALAPPDATA%\SPECTRA\models\` (Windows) or `~/.local/share/spectra/models/` (Linux) with live download speed (`MB/s`), percentage, and ETA.
    - **`Step 3/3: Starting Local AI Engine (127.0.0.1:11435)`**: Starts `llama-server` cleanly on loopback inside SPECTRA's process group (no stray console windows, terminates automatically when SPECTRA exits).
 4. Select your preferred **Default Model** in the dropdown and keep **`Auto-unload model weights from RAM immediately after each task finishes`** checked on laptops with `<= 12 GB` RAM.
+5. **Speed Benchmark, Slow-CPU Protection & Deep Reasoning**:
+   - Click **`Run Speed Benchmark`** to measure real `tok/s` speed and auto-tune inference timeouts for your hardware.
+   - **4-Minute Slow-CPU Protection**: On slower CPU-only machines (`< 6 tok/s`), SPECTRA warns upfront and shows a non-blocking 4-minute modal with explicit **Cancel / Continue** buttons.
+   - **Deep Reasoning Toggle** *(Gemma 4, OFF by default)*: Enables a 1024-token thinking budget for complex EEPROM diffs, offset matching, or multi-symptom bench triage without restarting `llama-server`.
+   - **Auto-update installed GGUF models**: Optional setting to keep verified Gemma GGUF files current.
 
 ### Step 3: Turn AI ON & Run Bench Triage / Customer Summary
 1. Click **`ENABLE LOCAL AI`** (inside `CONFIG` or in Tab 01 `LOCAL AI BENCH TRIAGE, SUMMARY & OFFSET CALIBRATOR` or top bar `AI: OFF`).
@@ -222,8 +237,8 @@ Click **`APPLY LOCALLY NOW`** (or **`🔧 FIX LOCALLY NOW`** in Export):
 
 ### Step 5: Manage Models in `Machine Library` & `Overrides & Calibration`
 Open **`CONFIG`**:
-- **`Machine Library (234)`**:
-  - Search all **234 cataloged machines** (174 Jura, 38 Nivona, 13 Kalerm, 9 Jetinno) by EF code (e.g. `EF518`, `EF634`), model family (`IMPRESSA XJ5`, `ENA 7`, `WE8`, `Z10`, `NICR 790`), or Jura article number.
+- **`Machine Library (224)`**:
+  - Search all **224 cataloged machines** (182 Jura, 42 Nivona) plus Kalerm and Jetinno driver profiles by EF code (e.g. `EF518`, `EF634`), model family (`IMPRESSA XJ5`, `ENA 7`, `WE8`, `Z10`, `NICR 790`), or Jura article number.
   - Connected machines automatically highlight at the top (`CONNECTED MACHINE MATCH` / `ACTIVE` badge).
   - Shows active precedence source (`Local Override` &gt; `Verified Model Spec` &gt; `Signed Offset DB` &gt; `Built-in Profile`).
   - Expand any verified or overridden machine to inspect hex register addresses, click **`Export JSON`** to save a portable `.spectra-offset.json` (`spectra.offset_patch.v1` schema) patch file, or click **`Import Patch (.json)`** to load a patch shared by another technician.
@@ -239,10 +254,10 @@ Once your calibration preview matches your machine:
 ### Step 7: Live EEPROM & Sensor Discovery with `08 // MEM MAPPER`
 To inspect raw machine memory directly or map brand-new firmware registers interactively:
 1. Open Tab **`08 // MEM MAPPER`** (`memory_mapper.py` + `spectra_py` Rust parser `parse_rt_block`).
-2. Click **`Sweep EEPROM`** in the **`01 // EEPROM REGISTER MATRIX`** sub-tab to read every word across `256` / `512` / `1024`-word architectures, automatically classified as **`Mapped`** (green), **`Theoretical`** (amber), **`Unknown`** (red, non-zero), or **`Blank`** (grey `0x0000`).
-3. Toggle **`Live Differential Scope`** before triggering a brew, rinse, or grinder pulse on the machine to highlight exact word & 16-bit binary bit-flip deltas in real time (filtering thermoblock NTC / heartbeat noise automatically).
-4. Click any unknown word to name and persist it directly into `docs/models/<EF>_*.json`, or switch to **`02 // RAW SENSOR TELEMETRY`** to annotate live `HZ:` / `AS:` frame fields. All write commands (`WE:`, `WT:`, `DA:`) are strictly blocked for physical safety.
-5. Switch to **`03 // GUIDED HARDWARE PROBE`** to map physical switches interactively (drip tray, water tank, covers, and optional EEPROM latches): follow the on-screen prompts over 3+ actuation cycles, run the **Live Test** to confirm the detected bit/word, mark unsupported parts as **Skip** or **Not Tracked**, optionally run **Local AI Synthesis**, and save or export the verified `sensor_map` & `capabilities` for community sharing.
+2. In **`01 // EEPROM REGISTER MATRIX`**, click **`Sweep EEPROM`** to read every word across **512-word Jura** or **2048-word Nivona** layouts, automatically classified as **`Mapped`** (green), **`Theoretical`** (amber), **`Unknown`** (red, non-zero), or **`Blank`** (grey `0x0000`).
+3. Toggle **`Live Differential Scope`** before triggering a brew, rinse, or grinder pulse on the machine to highlight exact word & 16-bit binary bit-flip deltas in real time (filtering thermoblock NTC / heartbeat noise automatically), and click **`✦ Explain Diff`** to interpret changed words with Local AI.
+4. Click any unknown word to name and persist it directly into `docs/models/<EF>_*.json`, or switch to **`02 // RAW SENSOR WIRE TELEMETRY & MAPPER`** to annotate live `HZ:` / `AS:` / Nivona analog & input frame fields. All write commands (`WE:`, `WT:`, `DA:`) are strictly blocked for physical safety.
+5. Switch to **`03 // GUIDED HARDWARE PROBE`** to map physical switches interactively (drip tray, water tank, covers, and optional EEPROM latches): follow the on-screen prompts over 3+ actuation cycles, run the **Live Test** to confirm the detected bit/word, mark unsupported parts as **Skip** or **Not Tracked**, optionally run **Local AI Synthesis**, and save locally or click **`Contribute Sensor Map`** for community sharing.
 
 ---
 
@@ -285,11 +300,11 @@ For CLI or developer workstations, SPECTRA resolves credentials automatically in
 
 For technicians auditing coffee machine display/UI firmware:
 1. Open **`09 // FIRMWARE INSPECTOR`** (or click **`FIRMWARE INSPECTOR`** in the top bar).
-2. Click **`Browse Firmware`** (auto-discovers `.elf`, `.axf`, `.bin`, `.apk` binaries in `~/Downloads` or opens native OS file chooser).
-3. Audit localization tables across **ELF32** (`lv_i18n` LVGL binaries), **Android APKs** (`resources.arsc`), or **MCU binary images** using zero-hardcoding dynamic ELF segment & symbol resolution:
-   - Detects cross-key swaps, pointer leakage, orthography typos, polarity inversions, and placeholder mismatches (`%d`, `%s`).
-   - Optionally runs a Tier-3 review using your opt-in Local AI model.
-   - Exports Markdown/HTML/PDF bug reports or produces a non-destructive patched copy (`--hmi-patch`).
+2. Click **`Browse`** (or let **`AUTO-SCAN`** automatically discover `.elf`, `.axf`, `.bin`, `.apk` binaries in `~/Downloads`), with automatic **`RSA-2048` (`KLM_SIGN.pem`) signature detection**.
+3. Switch across its **three sub-tabs**:
+   - **`Automated Firmware Audit`** (`Audit Findings`): Audits localization tables across **ELF32** (`lv_i18n`), **Android APKs** (`resources.arsc`), or **MCU binary images** using zero-hardcoding dynamic segment/symbol resolution (detecting cross-key swaps, pointer leakage, orthography typos, polarity inversions, and placeholder mismatches `%d`, `%s`).
+   - **`3-Tier Offline AI & Glossary`** (`Semantic Audit`): Runs an optional semantic review using your opt-in Local AI model and builds a persistent glossary.
+   - **`Translation & Pointer Explorer`** (`Phrase Explorer`): Searches keys, strings, and VMAs, exports Markdown/HTML/PDF bug reports, or produces a non-destructive patched copy (`--hmi-patch`).
 
 ---
 

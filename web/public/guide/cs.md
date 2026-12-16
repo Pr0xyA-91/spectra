@@ -1,6 +1,6 @@
 # Uživatelská příručka SPECTRA (Čeština)
 
-> **Přehledná příručka pro servisní dílnu a tým** · Platí pro **SPECTRA Build `20261123.2040`** a novější.
+> **Přehledná příručka pro servisní dílnu a tým** · Platí pro **SPECTRA Build `20261215.1435`** a novější.
 >
 > Tato příručka je napsaná lidsky a bez zbytečného technického žargonu. Provede vás od prvního spuštění programu přes čtení kávovaru, tisk protokolu pro zákazníka a export dat až po připojení ke GitHubu a nahlášení chyby.
 
@@ -24,7 +24,7 @@
 
 ## 1. Co je SPECTRA a jak začít
 
-**SPECTRA** je dílenský diagnostický program pro automatické kávovary (primárně **Jura**, dále podporuje také vybrané modely **Nivona**, **Kalerm / Lamanti-KL** a **Jetinno / Lamanti-JN**).
+**SPECTRA** je dílenský diagnostický program pro automatické kávovary, který pokrývá **224 katalogizovaných modelů (182 Jura + 42 Nivona)** a navíc podporuje ovladače **Kalerm / Lamanti-KL** a **Jetinno / Lamanti-JN** přes kabelové servisní porty i bezdrátové Bluetooth LE (BLE).
 
 V praxi vám pomůže hlavně s těmito úkoly:
 - **Rychlé vyčtení počitadel** — přesně uvidíte, kolik káv, mléčných specialit, čištění a odvápnění má stroj za sebou.
@@ -67,23 +67,29 @@ Při prvním spuštění se automaticky zobrazí **Interaktivní průvodce** (7 
 > **Nikdy nespouštějte dva diagnostické programy najednou:**
 > Pokud k jednomu kabelu (např. `COM3` / `/dev/ttyUSB0`) přistupují současně dva programy, jejich příkazy se na kabelu promíchají. Kávovar se pak může nečekaně vypnout nebo přestat odpovídat.
 
-### Jak připojit skutečný kávovar (4 kroky)
+### Jak připojit skutečný kávovar (Kabel USB nebo bezdrátové BLE)
 
-1. **Připojte servisní kabel** (optický skener Jura nebo izolovaný USB kabel) do USB portu počítače a do servisního konektoru kávovaru.
-2. **Zapněte kávovar** hlavním vypínačem (u většiny modelů Jura komunikuje servisní port jak v zapnutém stavu, tak v pohotovostním režimu).
-3. V horní liště programu SPECTRA rozklikněte **výběr portu** (vlevo vedle tlačítka **`OBNOVIT`**) a vyberte svůj kabel:
-   - na Windows má název typu **`COM3`**, **`COM4`** apod.,
-   - na Linuxu má název typu **`/dev/ttyUSB0`** nebo **`/dev/ttyACM0`**.
-   - *(Pokud jste kabel zapojili až po spuštění programu, klikněte na malou šipku obnovení `↻` hned vedle roletky portů.)*
-4. Klikněte na fialové tlačítko **`⚡ NAČÍST STROJ`**. Během několika sekund SPECTRA vyčte model, počitadla, historii údržby i stav všech čidel.
+#### Možnost A: Kabelové připojení USB / servisní port (Jura, Nivona RJ12, Kalerm, Jetinno)
+1. **Připojte servisní kabel** (optický skener Jura N 010 nebo galvanicky izolovaný USB adaptér) do USB portu počítače a do servisního konektoru kávovaru:
+   - **Jura**: Optický nebo servisní port (`9600 8-N-1`).
+   - **Nivona kabelové RJ12**: Binární rámcovaný protokol s automatickou detekcí rychlosti **`9600` / `38400` baud**, živými senzory a spínači, pamětí EEPROM o velikosti 2048 slov a 16blokovými diagnostickými balíčky.
+2. **Zapněte kávovar** hlavním vypínačem (u většiny modelů Jura i Nivona komunikuje servisní port jak v zapnutém stavu, tak v pohotovostním režimu).
+3. Zkontrolujte, že přepínač nahoře je v poloze **`USB`**, v roletce portů vyberte svůj kabel (`COM3` na Windows, `/dev/ttyUSB0` nebo `/dev/ttyACM0` na Linuxu — po dodatečném zapojení klikněte na `↻`).
+4. Klikněte na fialové tlačítko **`⚡ NAČÍST STROJ`**. SPECTRA automaticky rozpozná výrobce a vyčte model, počitadla, historii údržby, výstrahy i živá čidla.
+
+#### Možnost B: Bezdrátové připojení Bluetooth LE (režim `BLE`)
+1. V horní liště přepněte přepínač **`USB` | `BLE`** na **`BLE`** (hledá bezdrátové kávovary přes `/api/ports?ble=1` místo `/api/ports`) a případně klikněte na `↻`:
+   - **Nivona BLE (`ble://<adresa>`)**: Používá párování **Just-Works** pro bezpečné čtení živé telemetrie, počitadel nápojů, údržby i počitadel závad (`HR 500..504`). Spouštění výdeje i jakýkoli zápis do paměti jsou přísně blokovány.
+   - **Jura Smart Connect BLE (`ble://jura:<adresa>`)**: Používá bezdrátový GATT přenos **BlueFrog** pouze pro bezpečné čtení diagnostiky (zápis je blokován).
+2. Vyberte kávovar ze seznamu a klikněte na **`⚡ NAČÍST STROJ`**.
 
 ### Jak si vše bezpečně vyzkoušet bez kávovaru (Režim DEMO)
 
-Pokud nemáte zrovna na stole připojený kávovar (nebo zaučujete nového kolegu), vyberte v roletce portů:
+Pokud nemáte zrovna na stole připojený kávovar (nebo zaučujete nového kolegu), SPECTRA nabízí **11 kabelových demo modelů** a **2 bezdrátové BLE demo profily**:
+- **V režimu `USB` (11 modelů):** Vyberte např. **`DEMO / SIMULATION (Jura Impressa XJ5)`**, **`Jura Z6`**, **`Jura S8`**, **`Jura S8 Smart Connect`**, **`Jura WE8`**, **`Jura E8`**, **`Jura ENA 7`**, **`Jura Z10`**, **`Nivona NICR768`**, **`Lamanti-KL X680C`** nebo **`Lamanti-JN JL300`**.
+- **V režimu `BLE` (2 modely):** Vyberte **`ble://demo (Nivona BLE Demo)`** nebo **`ble://jura:demo (Jura Smart Connect BLE Demo)`**.
 
-> **`DEMO / SIMULATION (Jura Impressa XJ5)`**
-
-a klikněte na **`⚡ NAČÍST STROJ`**. Program nasimuluje skutečný profesionální kávovar **IMPRESSA XJ5 Professional GII** — můžete si v klidu vyzkoušet všechny záložky, živé grafy, tisk protokolu i export souborů.
+Zvolte libovolný profil a klikněte na **`⚡ NAČÍST STROJ`** — všechny záložky, živé grafy, tisk protokolu i export souborů fungují stejně jako u reálného stroje a bez jakéhokoli rizika.
 
 ---
 
@@ -101,18 +107,21 @@ Po načtení kávovaru uvidíte hlavní pracovní plochu, která se skládá ze 
 
 | Prvek / Tlačítko | K čemu slouží |
 | :--- | :--- |
-| **`BUILD 20261123.2040`** | Číslo aktuální verze programu. Při řešení technické podpory podle něj hned poznáme, jakou verzi máte. |
+| **`BUILD 20261215.1435`** | Číslo aktuální verze programu. Při řešení technické podpory podle něj hned poznáme, jakou verzi máte. |
 | **Stavový štítek aktivity** *(kapsle vedle buildu)* | Živý indikátor, co program právě dělá (viz tabulka významů níže). |
 | **`AKTUALIZOVAT`** *(příp. zelený štítek nové verze)* | Otevře kontrolu a instalaci nové verze SPECTRA. Pokud je dostupná nová verze, upozorní vás přímo na liště. |
-| **Výběr portu + `↻`** | Zvolíte připojený kabel (`COM*` / `/dev/ttyUSB*`) nebo `DEMO`. Ikonka `↻` znovu vyhledá připojené kabely. |
+| **`DB +N`** *(fialový štítek `OFFSET DB`)* | Ukáže se, jakmile jsou dostupné nové komunitní mapy offsetů podepsané klíčem Ed25519; kliknutím je zkontrolujete a synchronizujete. |
+| **Přepínač `USB` \| `BLE`** | Přepíná hledání portů mezi kabelovým připojením (`/api/ports`) a bezdrátovým Bluetooth LE (`/api/ports?ble=1`). |
+| **Výběr portu + `↻`** | Zvolíte připojený kabel, BLE adresu (`ble://...`) nebo některý ze 13 profilů `DEMO`. Ikonka `↻` znovu vyhledá zařízení. |
 | **`OBNOVIT`** | Jednorázově znovu načte aktuální hodnoty čidel (teploty, spínače, polohu spařovací jednotky). |
 | **`SLEDUJI` / `SPUSTIT SLEDOVÁNÍ`** | Zapíná a vypíná automatické živé čtení čidel každou ~1 sekundu. Zelené **`SLEDUJI`** znamená, že data běží živě. |
 | **`⚡ NAČÍST STROJ`** | **Hlavní tlačítko pro každodenní práci.** Kompletně vyčte paměť kávovaru (model, počty nápojů, údržbu, výstrahy a čidla). |
-| **`PROTOKOL`** | Otevře hotový **Servisní protokol** připravený k vytištění nebo uložení do PDF pro zákazníka. |
+| **`ODPOJIT`** | Bezpečně uvolní aktivní sériový nebo BLE port, zastaví živé čtení a umožní ponechat nebo vymazat načtená data. |
+| **`PROTOKOL`** | Otevře hotový **Servisní protokol** k tisku / PDF (a automaticky jej ukládá do lokálního fulltextového archivu `SQLite WAL + FTS5`). |
 | **`EXPORTOVAT`** | Otevře okno pro uložení dat do souborů (`.json`, `.csv`, `.txt`), zadání čísla zakázky a zálohu celé paměti EEPROM. |
 | **`📦 INSPEKTOR FIRMWARU`** | Rychlý skok na záložku `09` pro kontrolu firmwaru a překladů dotykových panelů *(pokročilý nástroj)*. |
 | **`AI: VYP` / `AI: ZAP`** | Rychlý vypínač lokální umělé inteligence. Ve výchozím stavu je **VYP** (nezabírá žádnou paměť RAM). |
-| **`NASTAVENÍ`** | Otevře kompletní nastavení: jazyk, AI modely, knihovnu 174 kávovarů, připojení ke GitHubu, kalibrace a aktualizace. |
+| **`NASTAVENÍ`** | Otevře kompletní nastavení: jazyk, AI modely, knihovnu 224 kávovarů, připojení ke GitHubu, kalibrace a aktualizace. |
 | **`NÁPOVĚDA`** | Otevře tuto **vestavěnou uživatelskou příručku** s obrázky, vyhledáváním, přepínačem CZ/EN a spuštěním interaktivního průvodce. |
 | **`📐 AUTO (100%)`** | Změna zvětšení celé obrazovky (vhodné pro menší notebooky nebo monitory s vysokým rozlišením). |
 | **`🐞`** *(červený brouček)* | Otevře **Monitor procesů a ladění** (živý technický log pro případ potíží). |
@@ -175,7 +184,7 @@ Tato záložka slouží k živé kontrole všech fyzických součástek kávovar
 
 ![Záložka 02 Senzory a osciloskop — digitální dvojče a živý graf](images_cs/03_sensors_oscilloscope.webp)
 
-- **Digitální dvojče (schéma stroje vlevo)** — zjednodušený plánek kávovaru s živými hodnotami. **Na jakoukoliv součástku ve schématu můžete kliknout** (např. `Topný blok TB1`, `Parní blok TB2`, `Spařovací jednotka`, `Průtokoměr`, `Nádržka`, `Miska`, `Zásobník zrn`) a hned pod schématem se zobrazí její detailní stav a technické parametry.
+- **Vícetopologické digitální dvojče (schéma stroje vlevo)** — živé schéma, které se automaticky přizpůsobí podle připojeného kávovaru (**Jura jednoohřívačová**, **Jura dvouohřívačová**, **Jura Smart Connect**, **Nivona RJ12 / BLE**, **Kalerm Modbus Dual** a **Jetinno Vending IO**). **Na jakoukoliv součástku ve schématu můžete kliknout** (např. `Topný blok TB1`, `Parní blok TB2`, `Spařovací jednotka`, `Průtokoměr`, `Nádržka`, `Miska`, `Zásobník zrn`) a hned pod schématem se zobrazí její detailní stav a technické parametry.
 - **Živý osciloskop (vpravo)** — vykresluje průběh teplot (TB1, TB2) a průtoku v čase. Skvělé na odhalení kolísajících čidel nebo výpadků ohřevu při testovací kávě. Tlačítky nahoře graf kdykoliv **Pozastavíte** nebo **Vymažete**.
 - **Živý datový proud sběrnice** — řádek po řádku ukazuje čerstvě vyčtené hodnoty se značkou času.
 
@@ -236,32 +245,40 @@ Obsahuje **Model kávovaru**, **Verzi firmwaru (`TY:`)** a **EF kód řídicí d
 
 ### `07 // PŘÍKAZOVÁ KONZOLE` *(Pokročilý nástroj)*
 
-*Pro běžnou práci v dílně tuto záložku nepotřebujete.* Slouží pokročilým technikům pro přímou ruční komunikaci s řídicí deskou kávovaru.
+*Pro běžnou práci v dílně tuto záložku nepotřebujete.* Slouží pokročilým technikům pro přímou ruční komunikaci s řídicí deskou kávovaru pouze pomocí bezpečných čtecích příkazů:
+- **Jura (čtecí příkazy):** `TY:`, `HZ:`, `CS:`, `IC:`, `RT:0000` apod.
+- **Nivona (binární čtecí příkazy):** `SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`.
 
 ![Záložka 07 Příkazová konzole — přímé servisní příkazy](images_cs/07_command_injector.webp)
 
 > [!WARNING]
-> **Používejte s rozvahou:** Některé ruční servisní příkazy mohou kávovar vypnout (`AN:`), vymazat chyby (`FA:01`) nebo přepsat paměť. Pokud přesně nevíte, co daný příkaz dělá, používejte pouze čtecí tlačítka (`TY:`, `HZ:`, `CS:`, `RT:`).
+> **Přísná ochrana proti zápisu:** Zapisovací a destruktivní příkazy (`WE:`, `WT:`, `DA:`, `FA:`, `AN:`, `@TW:` u Jura; `HW`, `HB`, `HE`, `HN`, `HZ` přes BLE; a jakékoli nezapisovací/akční příkazy u Nivona) jsou na backendu přísně odmítány pro ochranu hardwaru i paměti.
 
 ---
 
-### `08 // MEM MAPPER [DEV]` *(Pokročilý nástroj)*
+### `08 // MEM MAPPER` *(Pokročilý nástroj)*
 
-*Nástroj pro vývojáře a specialisty, kteří přidávají podporu pro nové modely kávovarů.*
+*Nástroj pro vývojáře a specialisty, kteří mapují paměť a senzory nových modelů kávovarů v rozložení **512 slov (Jura)** i **2048 slov (Nivona)**.*
 
 ![Záložka 08 Mem Mapper — kompletní výpis paměti EEPROM](images_cs/08_mem_mapper.webp)
 
-Vyčte všech 512 buněk vnitřní paměti (EEPROM) do barevné mřížky, umožňuje kontrolovat hodnoty v 16-bit / dekadickém / binárním tvaru a v rozdílovém režimu (**Diff**) porovnávat paměť před a po přípravě kávy.
+Obsahuje **tři podzáložky**:
+- **`01 // EEPROM REGISTER MATRIX`**: Vyčte všech 512 (Jura) nebo 2048 (Nivona) slov do barevné mřížky, umí rozdílové porovnání (**Diff**) před a po přípravě kávy a nabízí **AI vysvětlení změn (`✦ Explain Diff`)**.
+- **`02 // RAW SENSOR WIRE TELEMETRY & MAPPER`**: Zobrazuje a popisuje surové analogové kanály a digitální vstupy přímo z datového rámce.
+- **`03 // GUIDED HARDWARE PROBE`**: Interaktivní průvodce mapováním spínačů (miska, nádržka, víka, zásobník zrn) pomocí 3+ sepnutí a **Live Testu**, s možností uložení nebo odeslání mapy tlačítkem **`Contribute Sensor Map`**.
 
 ---
 
 ### `09 // INSPEKTOR FIRMWARU` *(Pokročilý nástroj)*
 
-*Nástroj pro kontrolu textů a překladů u moderních kávovarů s dotykovým displejem (HMI / Android panel).*
+*Nástroj pro kontrolu firmwaru a překladů dotykových displejů (`ELF32`, Android `.apk`, `.bin` nebo aktualizační složky přes USB/ADB).*
 
 ![Záložka 09 Inspektor firmwaru — audit překladů a textů displeje](images_cs/09_firmware_inspector.webp)
 
-Automaticky odhalí překlepy, prohozené popisky a chyby v překladech dotykových panelů (přes USB/ADB nebo z lokálního souboru firmwaru). Pro běžné čtení kávovarů Jura tuto záložku nepotřebujete.
+Nabízí automatické skenování složky **`~/Downloads` (`AUTO-SCAN`)**, detekci podpisového kontejneru **`RSA-2048` (`KLM_SIGN.pem`)** a **tři podzáložky**:
+- **`AUTOMATICKÝ AUDIT FIRMWARU`**: Odhalí překlepy, prohozené popisky, obrácené stavy Zap/Vyp, nesoulad zástupných symbolů a poškozené ukazatele.
+- **`3-ÚROVŇOVÁ OFFLINE AI A GLOSÁŘ` *(Sémantický audit)***: Volitelná kontrola pomocí lokální AI a průběžná tvorba naučeného glosáře.
+- **`PROHLÍŽEČ PŘEKLADŮ A UKAZATELŮ` *(Phrase Explorer)***: Vyhledávání klíčů, překladů a virtuálních adres (VMA) včetně možnosti nedestruktivního laboratorního patchování. Pro běžnou diagnostiku Jura či Nivona tuto záložku nepotřebujete.
 
 ---
 
@@ -307,7 +324,7 @@ Hned nahoře v okně exportu je políčko **Číslo zakázky / prefix názvu sou
 
 ### 3. Kompletní diagnostický balíček (záloha paměti EEPROM)
 
-Ve spodní fialové sekci **DIAGNOSTICKÝ BALÍČEK A OPRAVA OFFSETŮ** vytvoříte úplný snímek paměti kávovaru (všech 512 slov EEPROM):
+Ve spodní fialové sekci **DIAGNOSTICKÝ BALÍČEK A OPRAVA OFFSETŮ** vytvoříte úplný snímek paměti kávovaru — **512 slov EEPROM u Jura** a **16blokové (`16 × 256 B`) balíčky u Nivona**:
 
 1. *(Volitelné)* Pokud máte z aplikace **Jura J.O.E.** vyexportovaný `.csv` soubor se skutečnými počty nápojů, přiložte ho kliknutím na **Vybrat J.O.E. CSV soubor**.
 2. Klikněte na fialové tlačítko **`Vytvořit diagnostický balíček`**.
@@ -352,7 +369,7 @@ Ve výchozím nastavení je AI **VYPNUTÁ (`AI: VYP`)**, aby zbytečně nezabír
 V **`NASTAVENÍ` → `Lokální AI a modely`** najdete tři praktické volby pro sladění rychlosti a přesnosti:
 
 - **Rychlostní benchmark (`Run Speed Benchmark`, 5–10 s):** Odešle krátký 32-tokenový test na nainstalovaný model, změří skutečnou rychlost v `tok/s` a automaticky přizpůsobí časové limity (až na 10 minut u pomalejších CPU) i doporučení pro váš počítač.
-- **Upozornění pro pomalejší CPU:** Na slabších noteboocích bez GPU (`< 6 tok/s`) zobrazí horní lišta AI předem upozornění a po překročení 4 minut neblokující informaci, že výpočet stále běží — můžete počkat na dokončení nebo kdykoliv kliknout na **`VYPNOUT AI`**.
+- **Ochrana pomalejších CPU (4minutové upozornění):** Na slabších noteboocích bez GPU (`< 6 tok/s`) zobrazí horní lišta AI předem upozornění a po překročení 4 minut neblokující dialog s volbou **Zrušit** (okamžité zastavení) nebo **Pokračovat** (dokončení výpočtu).
 - **Hluboké uvažování / Thinking mode *(Gemma 4, ve výchozím stavu VYP)*:** Zapíná krokové uvažování modelů Gemma 4 (s limitem 1024 tokenů) bez nutnosti restartovat engine. Hodí se pro složitější **kalibraci EEPROM offsetů**, **vysvětlení EEPROM diffu** nebo kombinované závady; na čistě CPU noteboocích jej pro maximální rychlost nechte vypnutý.
 - **Automatické uvolnění paměti a aktualizace:** Na 8 GB noteboocích ponechte zapnuté automatické uvolnění RAM po dokončení úlohy; volitelně můžete povolit i automatické aktualizace ověřených GGUF modelů.
 
@@ -382,13 +399,26 @@ Všechny lokálně uložené opravy najdete v **`NASTAVENÍ` → `Vlastní úpra
 - **NE**, pokud jen čtete kávovary, tisknete servisní protokoly a ukládáte si exporty na svůj počítač.
 - **ANO**, pokud chcete přímo z aplikace jedním kliknutím **nahlásit chybu** (tlačítko **`NAHLÁSIT`**) nebo **poslat diagnostický balíček** nového modelu do sdílené databáze.
 
-Připojení nastavíte **jen jednou** — pak už vás SPECTRA přihlásí automaticky sama při každém spuštění.
+Připojení nastavíte **jen jednou** — pak už vás SPECTRA přihlásí automaticky sama při každém spuštění. Otevřete **`NASTAVENÍ` → `Připojení GitHubu`** a zvolte **Metodu A (OAuth Device Flow)** nebo **Metodu B (Personal Access Token)**.
 
 ---
 
-### Krok 1: Získejte osobní přístupový klíč na GitHubu
+### Metoda A: GitHub OAuth Device Flow (Jednorázový kód v prohlížeči)
+
+*(Zobrazí se automaticky, pokud má vaše sestavení SPECTRA nakonfigurované OAuth Client ID.)*
+
+1. V **`NASTAVENÍ` → `Připojení GitHubu`** klikněte na **`Přihlásit se přes kód zařízení GitHub (prohlížeč)`**.
+2. SPECTRA zobrazí **8znakový kód zařízení** (oprávnění `public_repo` + `gist`).
+3. Klikněte na **`Kopírovat kód`**, otevřete **`https://github.com/login/device`**, vložte kód a potvrďte oprávnění.
+4. SPECTRA přihlášení sama rozpozná a přepne stav na zelené **`PŘIPOJENO: @vaše_uživatelské_jméno`**.
+
+---
+
+### Metoda B: Personal Access Token (`Tokens (classic)`)
 
 *(Pokud ještě nemáte účet na GitHubu, nejprve si ho zdarma vytvořte na [github.com/signup](https://github.com/signup).)*
+
+#### Krok 1: Získejte osobní přístupový klíč na GitHubu
 
 1. Přihlaste se na [github.com](https://github.com) ve svém prohlížeči.
 2. Klikněte na svou **profilovou ikonu vpravo nahoře** → **Settings** *(Nastavení)*.
@@ -406,9 +436,7 @@ Připojení nastavíte **jen jednou** — pak už vás SPECTRA přihlásí autom
 7. Sjeďte dolů a klikněte na zelené tlačítko **Generate token**.
 8. Ihned zkopírujte klíč začínající na **`ghp_...`** *(po zavření stránky už ho GitHub znovu neukáže!)*.
 
----
-
-### Krok 2: Vložte klíč do aplikace SPECTRA
+#### Krok 2: Vložte klíč do aplikace SPECTRA
 
 1. V horní liště klikněte na **`NASTAVENÍ`** → záložka **`Připojení GitHubu`** (uvidíte oranžové **`NEPŘIPOJENO`**):
 
@@ -447,11 +475,11 @@ Kdykoliv narazíte na problém nebo máte nápad na vylepšení, dejte nám věd
 
 ## 10. Nastavení, knihovna kávovarů a aktualizace
 
-### Knihovna kávovarů (174+ modelů)
+### Knihovna kávovarů (224 katalogizovaných modelů)
 
 ![Nastavení — Knihovna kávovarů](images_cs/12_config_library.webp)
 
-- Vyhledávání podle názvu modelu, EF kódu nebo čísla artiklu.
+- Vyhledávání ve **224 katalogizovaných modelech (182 Jura + 42 Nivona)** a profilech **Kalerm / Lamanti-KL** i **Jetinno / Lamanti-JN** podle názvu modelu, EF kódu nebo čísla artiklu.
 - Tlačítky **`Import JSON`** a **`Export JSON`** snadno předáte profil nového kávovaru mezi kolegy.
 
 ### Aktualizace programu jedním kliknutím
@@ -488,10 +516,10 @@ Pomocí tlačítka **`Kopírovat log`** snadno zkopírujete poslední zprávy pr
 | **U kávovaru Jura XJ5 / XJ9 svítí u zrn `LOKÁLNĚ (EF518D)` — je čidlo rozbité?** | **Ne, je to naprosto v pořádku!** U těchto modelů je čidlo zrn připojené pouze k přední desce displeje (`EF518D`) a po servisním kabelu se nepřenáší. Stav zrn sledujte přímo na displeji kávovaru. |
 | **Čísla nápojů nesedí s displejem stroje nebo s aplikací J.O.E.** | Použijte postup z [kapitoly 7 (Oprava offsetů)](#jak-opravit-špatná-počitadla-kalibrace-offsetů), případně vytvořte **Diagnostický balíček** ([kapitola 6](#3-kompletní-diagnostický-balíček-záloha-paměti-eeprom)) a pošlete hlášení přes **`NAHLÁSIT`**. |
 | **GitHub hlásí chybu `403 Forbidden` nebo neplatný token.** | Vygenerujte nový **Tokens (classic)** přesně podle [kapitoly 8](#krok-1-získejte-osobní-přístupový-klíč-na-githubu) a ujistěte se, že jsou zaškrtnuté oba boxy **`public_repo`** a **`gist`**. |
-| **Program ukazuje, že nejsem přihlášen(a) ke GitHubu.** | Otevřete **`NASTAVENÍ` → `Připojení GitHubu`**, vložte token `ghp_...` a klikněte na **`Připojit`**. Od buildu `20261123.2040` se přihlášení obnovuje automaticky ihned při startu. |
+| **Program ukazuje, že nejsem přihlášen(a) ke GitHubu.** | Otevřete **`NASTAVENÍ` → `Připojení GitHubu`**, přihlaste se přes **OAuth Device Code** nebo vložte token `ghp_...` a klikněte na **`Připojit`**. SPECTRA přihlášení automaticky obnovuje při startu. |
 | **Po zapnutí AI je počítač pomalejší nebo odpověď trvá déle.** | Lokální AI běží přímo na vašem CPU/RAM (přes vestavěný `llama.cpp`). V **`NASTAVENÍ` → `Lokální AI a modely`** spusťte **`Run Speed Benchmark`**, na noteboocích bez GPU nechte vypnutý režim **Deep Reasoning**, pro nejrychlejší textové souhrny zvolte `gemma3:1b` a po dokončení AI v horní liště vypněte (`AI: ZAP → AI: VYP`). |
 | **Písmo je na notebooku moc malé / nevejde se mi lišta.** | Klikněte v pravé horní liště na **`📐 AUTO (100%)`** a vyberte vhodné měřítko (`85 %`, `100 %`, `115 %`, `AUTO`). |
-| **Potřebuji si program jen vyzkoušet bez kávovaru.** | Vyberte **`DEMO / SIMULATION (Jura Impressa XJ5)`** v roletce portů a klikněte na **`⚡ NAČÍST STROJ`**. |
+| **Potřebuji si program jen vyzkoušet bez kávovaru.** | Vyberte libovolný z **11 kabelových profilů `DEMO / SIMULATION`** (režim `USB`) nebo **`ble://demo`** / **`ble://jura:demo`** (režim `BLE`) a klikněte na **`⚡ NAČÍST STROJ`**. |
 
 ---
 

@@ -1,7 +1,34 @@
 # SPECTRA Diagnostics Suite — Seznam změn (od Build 20261102.1738)
 
-Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261213.1413`**.
+Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261216.1413`**.
 V souladu s pravidly projektu jsou verze označovány výhradně **číslem sestavení** (`Build YYYYMMDD.HHMM`).
+
+---
+
+## [Build 20261216.1413] — 2026-12-16
+
+### 📡 Bezdrátová podpora Bluetooth LE (Nivona & Jura Smart Connect) a přepínač `USB` | `BLE`
+1. **Nivona BLE binární transport `H*` (`drivers/nivona/ble_transport.py`, `drivers/nivona/driver.py`, `serial_io.py`)**:
+   - Přidán bezdrátový BLE přenos ověřený živě na fyzickém kávovaru **Nivona NICR 758 (`EF573`)** se 100% shodou dat oproti kabelovému RJ12 rozhraní (`ble://<addr>` i offline simulátor `MockNivonaBleConnection` na `ble://demo` se zástupným sériovým číslem `SIM-RANDOM`).
+   - Implementuje šifrování RC4 (`HU`/`HV`/`HX`/`Hp`/`HR`/`HA`), skládání 20B MTU notifikací, automatické párování Just-Works, čtení **systémových čítačů chyb `HR 500..504`** a striktní režim jen pro čtení (`ble_query_readonly`) s blokací zápisů i spuštění přípravy nápoje.
+2. **Jura Smart Connect BLE (BlueFrog TT214H) (`drivers/jura/ble_transport.py`, `drivers/jura/driver.py`, `serial_io.py`, `spectra_web/handler.py`)**:
+   - Přidán **živě ověřený** GATT přenos jen pro čtení pro BLE adaptéry Jura Smart Connect (ověřeno na fyzickém Jura E8 `EF1092M V01.07` + `TT214H BlueFrog` `V05.08F`, plus offline simulátor `ble://jura:demo`), služba `5a401523-...` (i krátké ADV UUID `00001523` / mfg ID `0x00AB`), 8s udržovací paket `P_MODE`, 56B `ABOUT_MACHINE`, profilově mapovaný `MACHINE_STATUS`, asynchronní `STATISTICS` (celoživotní nápoje `0x0001`, počitadla údržby `0x0004` i procenta údržby `0x0008`), znovupoužití BLE spojení mezi živým dotazováním a načtením stroje a bezpečné čtení `UART_TX`/`RX` s odmítnutím zápisu.
+3. **Přepínač `USB` | `BLE` v horní liště a vestavěná závislost `bleak` pro Linux i Windows (`WorkspaceHeader.jsx`, `useHardwareTelemetry.js`, `routes_get.py`, `run.sh`, `run_ui.sh`, `pyproject.toml`, `requirements.txt`, `src_launcher/build.sh`)**:
+   - Do horního panelu přidán přepínač **`USB` | `BLE`**, vyhledávání BLE zařízení přes `GET /api/ports?ble=1` a tlačítko **`DISCONNECT`**.
+   - Knihovna `bleak` byla přibalena přímo do výchozích závislostí na Linuxu i do vestavěného Python 3.12 prostředí ve Windows balíčcích (`spectra.exe`, `spectra_setup.exe`, `spectra_update.exe`) pro okamžité bezdrátové skenování bez ručního doinstalování.
+
+---
+
+## [Build 20261215.1435] — 2026-12-15
+
+### 🔌 Nivona RJ12 binární protokol (EFSP) napříč celou sadou a automatická detekce výrobců
+1. **Živě ověřený binární protokol Nivona RJ12 (`drivers/nivona/driver.py`, `serial_io.py`)**:
+   - Implementován rámcovaný binární protokol Nivona RJ12 (`0x53 'S' ... 0x45 'E'`, `9600 8N1` s automatickým záložním přepnutím na `38400` baud), ověřený na fyzickém stroji **NICR 758 (`0573` / `EF573`)**.
+   - Katalog rozšířen na **42 modelů Nivona** (**224** katalogizovaných modelů celkem: **182** Jura + **42** Nivona, spolu s **16** ověřenými JSON specifikacemi v `docs/models/` a **43** testovacími sadami v `tests/`). Přidán offline simulátor `MockNivonaEFSPMachine` (`SIM-RANDOM`).
+2. **Plná podpora napříč nástroji SPECTRA (`web/`, `spectra_mapper/`, `spectra_ai.py`, `cli.py`, `gui.py`, `gui_widgets.py`, `contrib/`)**:
+   - Nivona EFSP podporují všechny integrované moduly: webové rozhraní, Digitální dvojče, Osciloskop, bezpečný Injektor příkazů (s ochranou proti zápisům a 4:1 Jura kódování), 2048slovný Memory Mapper a Průvodce hardwarovou sondou, 16blokové balíčky zachycení (`Capture Bundles`), CLI (`--sensors`, `--diff`, `--list-models`), diagnostika lokální AI, starší GTK3 rozhraní i skripty v `contrib/`.
+3. **Automatická detekce výrobce `detect_driver()` (`drivers/__init__.py`, `spectra_engine.py`, `spectra_stats/live_sensors.py`, `spectra_web/`, `cli.py`)**:
+   - Funkce `detect_driver()` (včetně záložní rychlosti `38400` baud) byla zapojena do webového API, živého čtení senzorů i příkazové řádky CLI pro Jura, Nivona, Lamanti-KL (Kalerm) a Lamanti-JN (Jetinno).
 
 ---
 

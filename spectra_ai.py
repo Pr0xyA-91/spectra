@@ -1092,22 +1092,82 @@ def analyze_fault_triage(
     )
 
     try:
-        machine_model = (stats_summary or {}).get("machine_model") or telemetry.get("machine_model") or "Coffee Machine"
-        compact_ctx = {
+        stats_s = stats_summary if isinstance(stats_summary, dict) else {}
+        nested_tel = telemetry.get("telemetry") if isinstance(telemetry.get("telemetry"), dict) else {}
+        stats_tel = stats_s.get("telemetry") if isinstance(stats_s.get("telemetry"), dict) else {}
+
+        machine_model = stats_s.get("machine_model") or telemetry.get("machine_model") or "Coffee Machine"
+        vendor = stats_s.get("vendor") or stats_s.get("manufacturer") or (telemetry.get("capabilities") or {}).get("vendor") or ""
+
+        heater_coffee_c = telemetry.get("heater_coffee_c")
+        if heater_coffee_c is None:
+            heater_coffee_c = nested_tel.get("heater_coffee_c")
+        heater_steam_c = telemetry.get("heater_steam_c")
+        if heater_steam_c is None:
+            heater_steam_c = nested_tel.get("heater_steam_c")
+        flow_rate = telemetry.get("flow_rate_ml_s")
+        if flow_rate is None:
+            flow_rate = nested_tel.get("flow_rate_ml_s")
+        if flow_rate is None:
+            flow_rate = telemetry.get("flow_rate_mls")
+
+        switches_list = list(telemetry.get("switches") or [])[:10]
+        machine_ready = telemetry.get("machine_ready")
+        if machine_ready is None:
+            for sw in switches_list:
+                if isinstance(sw, dict) and sw.get("id") == "machine_ready":
+                    machine_ready = sw.get("ok")
+                    break
+        readiness = telemetry.get("readiness") or nested_tel.get("machine_state_status") or stats_tel.get("readiness")
+
+        sensor_rails: Dict[str, Any] = {}
+        for sens in (telemetry.get("sensors") or []):
+            if isinstance(sens, dict) and sens.get("id") in ("rail_5v", "rail_24v", "mains_ac"):
+                sensor_rails[sens["id"]] = {
+                    "status": sens.get("status"),
+                    "ok": sens.get("ok"),
+                    "value": sens.get("value"),
+                    "unit": sens.get("unit"),
+                }
+
+        err_counters = dict(stats_s.get("error_counters") or telemetry.get("error_counters") or {})
+        nivona_diag = {
+            k: stats_tel[k]
+            for k in (
+                "ntc_faults",
+                "brew_unit_faults",
+                "no_heat_faults",
+                "motor_valve_faults",
+                "system_errors",
+                "decalc_counter",
+                "water_hardness",
+            )
+            if k in stats_tel
+        }
+
+        compact_ctx: Dict[str, Any] = {
+            "vendor": vendor or None,
             "machine_model": machine_model,
-            "machine_ready": telemetry.get("machine_ready"),
-            "tb1_temp_c": telemetry.get("heater_coffee_c"),
-            "tb2_temp_c": telemetry.get("heater_steam_c"),
-            "flow_rate_mls": telemetry.get("flow_rate_mls"),
-            "bu_pos": telemetry.get("bu_pos"),
+            "protocol": telemetry.get("protocol") or stats_s.get("protocol_mode"),
+            "readiness": readiness,
+            "machine_ready": machine_ready,
+            "tb1_temp_c": heater_coffee_c,
+            "tb2_temp_c": heater_steam_c,
+            "flow_rate_ml_s": flow_rate,
+            "bu_pos": telemetry.get("bu_pos") if telemetry.get("bu_pos") is not None else nested_tel.get("bu_encoder_pos"),
             "switches": [
                 {"id": s.get("id"), "ok": s.get("ok"), "status": s.get("status")}
-                for s in (telemetry.get("switches") or [])[:10]
+                for s in switches_list
+                if isinstance(s, dict)
             ],
-            "alerts": (stats_summary or {}).get("alerts", [])[:8],
-            "health_score": (stats_summary or {}).get("health_score"),
+            "power_rails": sensor_rails or None,
+            "error_counters": err_counters or None,
+            "eeprom_diag": nivona_diag or None,
+            "alerts": (stats_s.get("alerts") or telemetry.get("alerts") or [])[:8],
+            "health_score": stats_s.get("health_score"),
             "last_fault_raw": telemetry.get("last_fault_str") or telemetry.get("fault_latch"),
         }
+        compact_ctx = {k: v for k, v in compact_ctx.items() if v is not None}
 
         lang_note = " Write all text values (summary, probable_causes, bench_checks) in natural Czech (čeština)." if is_cs else ""
         prompt = (
@@ -2732,6 +2792,8 @@ def plan_guided_probe(
     available_components: Optional[List[Dict[str, Any]]] = None,
     model: Optional[str] = None,
     lang: str = "en",
+    vendor: str = "",
+    protocol: str = "",
 ) -> Dict[str, Any]:
     """
     Optional local AI co-pilot: prioritize and tailor the Guided Hardware Probe
@@ -2760,9 +2822,25 @@ def plan_guided_probe(
     )
 
     try:
+        eff_vendor = str(vendor or "").strip()
+        if not eff_vendor:
+            low_m = str(machine_model or "").lower()
+            if "nivona" in low_m or "nicr" in low_m or "nivo" in low_m:
+                eff_vendor = "Nivona"
+            elif "kalerm" in low_m or "lamanti-kl" in low_m:
+                eff_vendor = "Kalerm"
+            elif "jetinno" in low_m or "lamanti-jn" in low_m:
+                eff_vendor = "Jetinno"
+            elif "jura" in low_m:
+                eff_vendor = "Jura"
+            else:
+                eff_vendor = "automatic coffee"
+        proto_str = str(protocol or "").strip()
+        proto_line = f"Active protocol: {proto_str}.\n" if proto_str else ""
         prompt = (
-            f"You are a Jura espresso machine bench diagnostics engineer.\n"
+            f"You are an {eff_vendor} espresso machine bench diagnostics engineer.\n"
             f"Connected machine: {machine_model or 'Unknown'} (EF: {ef_code or 'unknown'}).\n"
+            f"{proto_line}"
             f"Available component IDs to probe: {comp_ids}.\n"
             f"Already mapped/verified component IDs: {already_mapped}.\n"
             f"{lang_hint}\n"
@@ -2807,10 +2885,12 @@ def analyze_probe_candidates(
     ef_code: str = "",
     model: Optional[str] = None,
     lang: str = "en",
+    vendor: str = "",
+    protocol: str = "",
 ) -> Dict[str, Any]:
     """
     Optional local AI co-pilot: interpret deterministic multi-cycle probe candidates,
-    distinguish primary raw switch inputs (IC:) from debounced state/fault flags (HZ:/CS:/RE:0028),
+    distinguish primary raw switch inputs from debounced state/fault flags,
     and flag possible polarity inversion or coupled switches.
     """
     ok, active_model, err = _resolve_active_model(model)
@@ -2853,12 +2933,28 @@ def analyze_probe_candidates(
     )
 
     try:
+        is_efsp = "efsp" in str(protocol or "").lower() or any(
+            any(tok in f"{c.get('command', '')} {c.get('field', '')}".upper() for tok in ("SMA", "SMI", "EFSP"))
+            for c in cands
+        )
+        if is_efsp:
+            proto_ctx = (
+                "Protocol context (Nivona / Eugster EFSP Binary): SMA <ch> = ReadAnalogIO 16-bit ADC channels "
+                "(e.g. A1=Thermoblock NTC 0.1°C, A10=5V rail, A11=24V bus, A12=Mains AC); "
+                "SMI <ch> = ReadDigitalIO 1-bit switch channels (1=OK/Seated/Closed, 0=Open/Missing); "
+                "SER <blk> = 256-byte EEPROM blocks."
+            )
+        else:
+            proto_ctx = (
+                "Protocol context: IC: = raw MCU digital input lines; HZ: = firmware operational state/debounced switches; "
+                "CS: = component/actuator status; RE:0028 = hardware fault latch; AS: = optical IR ADC; EE_* = EEPROM latch word."
+            )
+        vendor_prefix = f"{vendor.strip()} " if str(vendor or "").strip() else ""
         prompt = (
-            f"You are analyzing deterministic multi-cycle hardware switch probe results on a {machine_model} (EF: {ef_code or 'unknown'}).\n"
+            f"You are analyzing deterministic multi-cycle hardware switch probe results on a {vendor_prefix}{machine_model} (EF: {ef_code or 'unknown'}).\n"
             f"Component physically actuated: {component_label} ({component_id}).\n"
             f"Locked signal candidates:\n" + "\n".join(lines) + "\n\n"
-            "Protocol context: IC: = raw MCU digital input lines; HZ: = firmware operational state/debounced switches; "
-            "CS: = component/actuator status; RE:0028 = hardware fault latch; AS: = optical IR ADC; EE_* = EEPROM latch word.\n"
+            f"{proto_ctx}\n"
             f"{lang_hint}\n"
             "Respond in JSON ONLY with keys:\n"
             "- \"primary_index\": integer index (0..N-1) of the best primary sensor signal to save.\n"

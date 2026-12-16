@@ -17,7 +17,6 @@ Hajo Noerenberg (hn / cmd2jura), Jutta-Proto, makefu (jura-connect), AlexxIT,
 Otto Winter (ESPHome), Google Antigravity (Agy / DeepMind), and the open-source hardware community.
 """
 
-import time
 import re
 from typing import Optional, Tuple, Dict, List, Any
 

@@ -5,6 +5,9 @@ import { parseJsonResponse } from '../../utils/fetchSafe';
 export function useHardwareTelemetry({ lang, langRef }) {
   const [availablePorts, setAvailablePorts] = useState([]);
   const [selectedPort, setSelectedPort] = useState('');
+  const [connectionMode, setConnectionMode] = useState('usb'); // 'usb' | 'ble'
+  const [isScanningPorts, setIsScanningPorts] = useState(false);
+  const connectionModeRef = useRef('usb');
   const [isConnected, setIsConnected] = useState(false);
   const [isPolling, setIsPolling] = useState(false);
   const [isInterrogating, setIsInterrogating] = useState(false);
@@ -145,27 +148,49 @@ export function useHardwareTelemetry({ lang, langRef }) {
     }
   }, [langRef]);
 
-  // 2. Initial Load: Fetch Serial Ports & Calibration
-  const fetchPorts = useCallback(async (forceSelect = false) => {
+  // 2. Initial Load: Fetch Serial or Wireless BLE Ports & Calibration
+  const fetchPorts = useCallback(async (forceSelect = false, modeOverride = null) => {
+    const effMode = modeOverride || connectionModeRef.current || 'usb';
+    setIsScanningPorts(true);
     try {
-      const res = await fetch('/api/ports');
+      const endpoint = effMode === 'ble' ? '/api/ports?ble=1' : '/api/ports';
+      const res = await fetch(endpoint);
       if (!res.ok) return;
       const ports = await res.json();
       setAvailablePorts(ports);
       if (ports.length > 0 && (forceSelect || !didInitPortsRef.current || !ports.includes(activePortRef.current))) {
         didInitPortsRef.current = true;
-        const hwPort =
-          ports.find((p) => p.includes('ttyUSB') || p.includes('ttyACM') || p.includes('USB') || p.includes('by-id') || p.toUpperCase().startsWith('COM')) ||
-          ports.find((p) => p.includes('DEMO')) ||
-          ports[0];
+        const hwPort = effMode === 'ble'
+          ? (
+              ports.find((p) => p.toLowerCase().startsWith('ble://') && !p.toLowerCase().includes('demo')) ||
+              ports[0]
+            )
+          : (
+              ports.find((p) => p.includes('ttyUSB') || p.includes('ttyACM') || p.includes('USB') || p.includes('by-id') || p.toUpperCase().startsWith('COM')) ||
+              ports.find((p) => p.includes('DEMO')) ||
+              ports[0]
+            );
         activePortRef.current = hwPort;
         setSelectedPort(hwPort);
         setConnectionStatusText(createTranslator(langRef.current)('connStandby', { port: hwPort }));
       }
     } catch (e) {
       console.warn('API error fetching ports:', e);
+    } finally {
+      setIsScanningPorts(false);
     }
   }, [langRef]);
+
+  const switchConnectionMode = useCallback((nextMode) => {
+    const mode = nextMode === 'ble' ? 'ble' : 'usb';
+    connectionModeRef.current = mode;
+    setConnectionMode(mode);
+    setIsPolling(false);
+    if (mode === 'ble') {
+      setConnectionStatusText('Scanning Bluetooth LE devices...');
+    }
+    fetchPorts(true, mode);
+  }, [fetchPorts]);
 
   const fetchCalibration = useCallback(async () => {
     try {
@@ -263,6 +288,17 @@ export function useHardwareTelemetry({ lang, langRef }) {
     }
   }, [clearInterrogationTimers, langRef]);
 
+  // Auto-switch default command injector preset when Nivona / EFSP is detected
+  useEffect(() => {
+    const isEfsp =
+      String(liveData?.capabilities?.protocol || liveData?.protocol || '').toLowerCase().includes('efsp') ||
+      liveData?.capabilities?.vendor === 'Nivona' ||
+      statsData?.vendor === 'Nivona';
+    if (isEfsp) {
+      setTxCommand((prev) => (prev === 'HZ:' ? 'SVE' : prev));
+    }
+  }, [liveData, statsData]);
+
   // 4. UART Command Injection Form
   const handleTransmitCommand = useCallback(async (customCmd) => {
     const cmdToSend = customCmd || txCommand;
@@ -287,7 +323,8 @@ export function useHardwareTelemetry({ lang, langRef }) {
       };
       setTxResponseHistory((prev) => [entry, ...prev.slice(0, 19)]);
 
-      if (cmdToSend.includes('HZ') || cmdToSend.includes('AS')) {
+      const upperCmd = cmdToSend.trim().toUpperCase();
+      if (upperCmd.includes('HZ') || upperCmd.includes('AS') || upperCmd.includes('SMA') || upperCmd.includes('SMI')) {
         querySensors(true);
       }
     } catch (err) {
@@ -339,6 +376,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
       setLiveData({ switches: [], sensors: [], telemetry: {}, alerts: [] });
       setBusEvents([]);
       setTxResponseHistory([]);
+      setTxCommand('HZ:');
       setLastTimestamp('---');
       setConnectionStatusText(tr('connDisconnectedCleared', { port: portLabel }));
     } else {
@@ -369,6 +407,9 @@ export function useHardwareTelemetry({ lang, langRef }) {
     availablePorts,
     selectedPort,
     setSelectedPort,
+    connectionMode,
+    isScanningPorts,
+    switchConnectionMode,
     activePortRef,
     pollFailCountRef,
     isConnected,

@@ -125,6 +125,7 @@ DEFAULT_PROBE_COMPONENTS: List[Dict[str, Any]] = [
 # Ranking priority: raw digital MCU inputs first, then state words, then flags/latches
 _FRAME_PRIORITY: Dict[str, int] = {
     "IC:": 60,
+    "SMI": 60,
     "HZ:": 50,
     "CS:": 40,
     "@TF:": 35,
@@ -159,6 +160,83 @@ def sanitize_component_id(raw: str) -> str:
     """Normalize a component identifier to lowercase snake_case."""
     text = re.sub(r"[^a-zA-Z0-9]+", "_", str(raw or "").strip().lower()).strip("_")
     return text[:48] or "custom_component"
+
+
+def _append_eeprom_latch_signals(
+    digital: Dict[str, Dict[str, Any]],
+    eeprom_words: Optional[Dict[int, int]],
+    cmd_builder: Optional[Any] = None,
+) -> None:
+    """Append targeted EEPROM latch words as 16-bit digital entries."""
+    if not eeprom_words:
+        return
+    for addr, val in sorted(eeprom_words.items()):
+        a = int(addr) & 0xFFFF
+        hex_addr = f"{a:04X}"
+        key = f"EE_{hex_addr}"
+        cmd = cmd_builder(a) if callable(cmd_builder) else f"RE:{hex_addr}"
+        digital[key] = {
+            "command": cmd,
+            "field": key,
+            "value": int(val) & 0xFFFF,
+            "bit_width": 16,
+            "raw_hex": f"{int(val) & 0xFFFF:04X}",
+            "source": "eeprom_latch",
+            "eeprom_addr": a,
+        }
+
+
+def parse_efsp_frames_to_snapshot(
+    smi_values: Optional[Dict[int, int]] = None,
+    sma_values: Optional[Dict[int, int]] = None,
+    eeprom_words: Optional[Dict[int, int]] = None,
+) -> Dict[str, Any]:
+    """Normalize Nivona EFSP SMI/SMA/SER readings into a GuidedProbeSession snapshot."""
+    digital: Dict[str, Dict[str, Any]] = {}
+    analog: Dict[str, Dict[str, Any]] = {}
+    smi_map = smi_values or {}
+    sma_map = sma_values or {}
+
+    for ch, val in sorted(smi_map.items()):
+        bit_val = 1 if int(val) else 0
+        key = f"SMI_D{int(ch):02d}"
+        digital[key] = {
+            "command": "SMI",
+            "field": key,
+            "value": bit_val,
+            "bit_width": 1,
+            "raw_hex": f"{bit_val:02X}",
+            "source": "live_io",
+        }
+
+    for ch, val in sorted(sma_map.items()):
+        num = int(val)
+        key = f"SMA_A{int(ch):02d}"
+        analog[key] = {
+            "command": "SMA",
+            "field": key,
+            "value": float(num),
+            "raw_hex": f"{num & 0xFFFF:04X}",
+            "source": "live_io",
+        }
+
+    _append_eeprom_latch_signals(
+        digital,
+        eeprom_words,
+        cmd_builder=lambda a: f"SER:{(a // 128):02X}",
+    )
+
+    raw_frames: Dict[str, str] = {
+        "SMI": ", ".join(f"D{int(ch):02d}={1 if int(v) else 0}" for ch, v in sorted(smi_map.items())),
+        "SMA": ", ".join(f"A{int(ch):02d}={int(v)}" for ch, v in sorted(sma_map.items())),
+    }
+
+    return {
+        "timestamp": time.time(),
+        "digital": digital,
+        "analog": analog,
+        "raw_frames": raw_frames,
+    }
 
 
 def _parse_hex_token(raw: str) -> Optional[Tuple[int, int]]:
@@ -326,19 +404,7 @@ def parse_live_frames_to_snapshot(
             }
 
     # 7. Optional targeted EEPROM latch words
-    if eeprom_words:
-        for addr, val in sorted(eeprom_words.items()):
-            hex_addr = f"{int(addr) & 0xFFFF:04X}"
-            key = f"EE_{hex_addr}"
-            digital[key] = {
-                "command": f"RE:{hex_addr}",
-                "field": key,
-                "value": int(val) & 0xFFFF,
-                "bit_width": 16,
-                "raw_hex": f"{int(val) & 0xFFFF:04X}",
-                "source": "eeprom_latch",
-                "eeprom_addr": int(addr) & 0xFFFF,
-            }
+    _append_eeprom_latch_signals(digital, eeprom_words)
 
     return {
         "timestamp": time.time(),
@@ -346,6 +412,51 @@ def parse_live_frames_to_snapshot(
         "analog": analog,
         "raw_frames": raw_frames,
     }
+
+
+def _extract_efsp_probe_signals(
+    conn: Any,
+    include_eeprom_latch: bool = False,
+    eeprom_addrs: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    """Poll Nivona EFSP digital (SMI 0..15), analog (SMA 1,10,11,12), and optional SER blocks."""
+    from drivers.nivona.driver import NivonaDriver
+    nivona_drv = NivonaDriver()
+
+    smi_values: Dict[int, int] = {}
+    for ch in range(16):
+        val = nivona_drv._efsp_read_digital(conn, ch)
+        if val is not None:
+            smi_values[ch] = 1 if int(val) else 0
+
+    sma_values: Dict[int, int] = {}
+    for ch in (1, 10, 11, 12):
+        val = nivona_drv._efsp_read_analog(conn, ch)
+        if val is not None:
+            sma_values[ch] = int(val)
+
+    eeprom_words: Dict[int, int] = {}
+    if include_eeprom_latch:
+        addrs = list(eeprom_addrs) if eeprom_addrs else list(DEFAULT_LATCH_EEPROM_ADDRS)
+        addrs = addrs[:MAX_LATCH_EEPROM_WORDS]
+        block_cache: Dict[int, Optional[bytes]] = {}
+        for addr in addrs:
+            a = int(addr) & 0xFFFF
+            blk = (a * 2) // 256
+            if blk < 0 or blk >= 16:
+                continue
+            if blk not in block_cache:
+                block_cache[blk] = nivona_drv._efsp_read_eeprom_block(conn, blk)
+            raw_blk = block_cache[blk]
+            if raw_blk and len(raw_blk) >= 256:
+                rel = (a * 2) % 256
+                eeprom_words[a] = raw_blk[rel] | (raw_blk[rel + 1] << 8)
+
+    return parse_efsp_frames_to_snapshot(
+        smi_values=smi_values,
+        sma_values=sma_values,
+        eeprom_words=eeprom_words,
+    )
 
 
 def extract_probe_signals(
@@ -356,6 +467,20 @@ def extract_probe_signals(
     """
     Poll live I/O frames (and optional targeted EEPROM latch words) safely through MemoryMapperEngine.
     """
+    protocol_mode = getattr(mapper, "protocol_mode", None)
+    conn = getattr(mapper, "conn", None)
+    detected_vendor = str(getattr(conn, "_detected_vendor", "") or "").strip().lower() if conn is not None else ""
+    is_efsp = (
+        protocol_mode == "efsp"
+        or (detected_vendor == "nivona" and protocol_mode != "ascii_optical" and not getattr(conn, "is_demo", False))
+    )
+    if is_efsp and conn is not None:
+        return _extract_efsp_probe_signals(
+            conn,
+            include_eeprom_latch=include_eeprom_latch,
+            eeprom_addrs=eeprom_addrs,
+        )
+
     hz_raw = mapper.query_safe("HZ:", timeout=1.0) or ""
     ic_raw = mapper.query_safe("IC:", timeout=1.0) or ""
     cs_raw = mapper.query_safe("CS:", timeout=1.0) or ""

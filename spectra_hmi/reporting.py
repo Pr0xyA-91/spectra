@@ -2,10 +2,8 @@
 """SPECTRA HMI multi-format audit bug report generator (Markdown, HTML, PDF)."""
 
 import os
-import re
 import html
 import shutil
-import base64
 import datetime
 import tempfile
 import subprocess

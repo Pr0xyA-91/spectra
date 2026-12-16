@@ -45,19 +45,6 @@ select optgroup {
   );
 }
 
-.clip-expanse {
-  clip-path: polygon(
-    8px 0,
-    calc(100% - 8px) 0,
-    100% 8px,
-    100% calc(100% - 8px),
-    calc(100% - 8px) 100%,
-    8px 100%,
-    0 calc(100% - 8px),
-    0 8px
-  );
-}
-
 .cyber-scanlines {
   background: linear-gradient(
       rgba(18, 16, 16, 0) 50%,

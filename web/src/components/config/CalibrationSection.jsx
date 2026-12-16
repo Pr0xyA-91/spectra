@@ -1,8 +1,8 @@
-import React from 'react';
 import { Database, Trash2, Sliders } from 'lucide-react';
 
 export default function CalibrationSection({
   t,
+  statsData = null,
   overrideEntries,
   loadOverridesAndCalib,
   handleDeleteOverride,
@@ -12,6 +12,7 @@ export default function CalibrationSection({
   handleSaveThreshold,
   handleResetThreshold,
 }) {
+  const isNivona = statsData?.vendor === 'Nivona';
   return (
     <div className="space-y-4">
       {/* Saved Local EEPROM Offset Overrides */}
@@ -68,7 +69,8 @@ export default function CalibrationSection({
         )}
       </div>
 
-      {/* Optical Bean Sensor Threshold */}
+      {/* Optical Bean Sensor Threshold (Jura AS: only — hidden on Nivona EFSP) */}
+      {!isNivona && (
       <div className="p-3.5 bg-black/40 border border-zinc-800 rounded space-y-2.5">
         <div className="font-bold text-white flex items-center gap-2">
           <Sliders className="w-4 h-4 text-[#FCEE09]" />
@@ -105,6 +107,7 @@ export default function CalibrationSection({
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

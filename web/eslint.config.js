@@ -22,6 +22,14 @@ export default [
       'no-func-assign': 'error',
       'no-import-assign': 'error',
       'valid-typeof': 'error',
+      'no-unused-vars': [
+        'warn',
+        {
+          varsIgnorePattern: '^_',
+          argsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+        },
+      ],
     },
   },
 ];

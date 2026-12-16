@@ -16,7 +16,6 @@ import sys
 import os
 import re
 import time
-import math
 import subprocess
 import threading
 from datetime import datetime
@@ -27,7 +26,6 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GLib, Pango, GdkPixbuf
 
 import serial_io
-import profiles_db
 import stats_collector as sc
 from spectra_engine import SpectraSession, WRATSession, format_text_summary, format_csv_summary
 from drivers import DRIVER_DISPLAY_NAMES
@@ -1652,29 +1650,46 @@ class JuraDiagApp(Gtk.Window):
         thread.start()
 
     def _run_session_worker(self, port: str, mfr: str):
-        with self.serial_lock:
-            session = SpectraSession(
-                port,
-                baudrate=9600,
-                manufacturer=mfr,
-                log_cb=lambda msg: GLib.idle_add(self._append_log, msg)
-            )
+        session: Optional[SpectraSession] = None
+        success = False
+        error_msg: Optional[str] = None
+        try:
+            with self.serial_lock:
+                session = SpectraSession(
+                    port,
+                    baudrate=9600,
+                    manufacturer=mfr,
+                    log_cb=lambda msg: GLib.idle_add(self._append_log, msg)
+                )
 
-            def update_prog(pct, status):
-                GLib.idle_add(self.progress_bar.set_fraction, pct)
-                GLib.idle_add(self.progress_bar.set_text, f"[{int(pct*100)}%] {status}")
+                def update_prog(pct, status):
+                    GLib.idle_add(self.progress_bar.set_fraction, pct)
+                    GLib.idle_add(self.progress_bar.set_text, f"[{int(pct*100)}%] {status}")
 
-            success = session.run_interrogation(progress_cb=update_prog)
-        GLib.idle_add(self._on_session_finished, session, success)
+                success = session.run_interrogation(progress_cb=update_prog)
+        except Exception as e:
+            success = False
+            error_msg = str(e)
+            GLib.idle_add(self._append_log, f"[ERROR] Interrogation failed: {e}")
+        finally:
+            if session is not None:
+                try:
+                    session.close()
+                except Exception:
+                    pass
+            GLib.idle_add(self._on_session_finished, session, success, error_msg)
 
-    def _on_session_finished(self, session: SpectraSession, success: bool):
+    def _on_session_finished(self, session: Optional[SpectraSession], success: bool, error_msg: Optional[str] = None):
         self.is_reading = False
         self.btn_read.set_sensitive(True)
-        self.wrat_session = session
+        if session is not None:
+            self.wrat_session = session
 
-        if not success:
+        if not success or session is None:
             self.progress_bar.set_fraction(1.0)
-            self.progress_bar.set_text("Interrogation failed! Check port connection / permissions.")
+            self.progress_bar.set_text(
+                f"Interrogation failed: {error_msg}" if error_msg else "Interrogation failed! Check port connection / permissions."
+            )
             return
 
         self.progress_bar.set_fraction(1.0)
@@ -1743,7 +1758,8 @@ class JuraDiagApp(Gtk.Window):
         self.prog_kpi_filter.set_fraction(0.0)
 
         # Evaluate Machine Health Index
-        score = self.diag_advisor.evaluate_health(summary, getattr(session, "live_sensors", {}))
+        live_res = summary.get("live_sensors") or getattr(session, "live_sensors", {})
+        score = self.diag_advisor.evaluate_health(summary, live_res)
         self.radial_gauge.set_value(score)
         health_label = "OPTIMAL" if score >= 90 else ("GOOD" if score >= 75 else "NEEDS SERVICE")
         self.lbl_kpi_health_val.set_text(f"{score}% ({health_label})")
@@ -1779,42 +1795,49 @@ class JuraDiagApp(Gtk.Window):
 
         # Populate Info Tab
         self.info_store.clear()
-        self.info_store.append(["Manufacturer", getattr(session, "manufacturer_name", "Jura")])
+        self.info_store.append(["Manufacturer", summary.get("vendor") or getattr(session, "manufacturer_name", "Unknown")])
         if summary.get("telemetry") and "appliance_type" in summary["telemetry"]:
             self.info_store.append(["Appliance Type", str(summary["telemetry"]["appliance_type"])])
         self.info_store.append(["Machine Family", summary["machine_model"]])
-        if summary.get("telemetry"):
-            tel = summary["telemetry"]
-            for prop, key in [
-                ("Serial Number (14-Digit)", "serial_number"),
-                ("EAN-Code", "ean_code"),
-                ("Article Number", "article_number"),
-                ("Date of Production", "production_date"),
-                ("Appliance Number", "appliance_number"),
-                ("Logic Board Serial (ID)", "serial_number_word"),
-                ("Appliance Code", "appliance_code"),
-                ("Software Version Display", "software_version_display"),
-            ]:
-                if key in tel and tel[key] != "N/A":
-                    self.info_store.append([prop, str(tel[key])])
-            if "water_hardness_dh" in tel:
-                self.info_store.append(["Water Hardness", f"{tel['water_hardness_dh']} °dH"])
-            if "cups_since_intervention" in tel:
-                self.info_store.append(["Cups Since Last Intervention", f"{tel['cups_since_intervention']:,}"])
-        self.info_store.append(["Firmware Identifier", summary["firmware_string"]])
-        self.info_store.append(["Profile EF Code", summary["ef_code"]])
-        if summary.get("telemetry"):
-            tel = summary["telemetry"]
-            if "water_dispensed_liters" in tel:
-                self.info_store.append(["Total Water Dispensed", f"{tel['water_dispensed_liters']} Liters"])
+        tel = summary.get("telemetry") or {}
+        serial_added = False
+        for prop, key in [
+            ("Serial Number (14-Digit)", "serial_number"),
+            ("EAN-Code", "ean_code"),
+            ("Article Number", "article_number"),
+            ("Date of Production", "production_date"),
+            ("Appliance Number", "appliance_number"),
+            ("Logic Board Serial (ID)", "serial_number_word"),
+            ("Appliance Code", "appliance_code"),
+            ("Software Version Display", "software_version_display"),
+        ]:
+            val = tel.get(key)
+            if (not val or val == "N/A") and key == "serial_number":
+                val = summary.get("serial_number")
+            if val and val != "N/A":
+                self.info_store.append([prop, str(val)])
+                if key == "serial_number":
+                    serial_added = True
+        if not serial_added and summary.get("serial_number") and summary.get("serial_number") != "N/A":
+            self.info_store.append(["Serial Number", str(summary["serial_number"])])
+        if "water_hardness_dh" in tel:
+            self.info_store.append(["Water Hardness", f"{tel['water_hardness_dh']} °dH"])
+        elif "water_hardness" in tel:
+            self.info_store.append(["Water Hardness", f"{tel['water_hardness']} °dH"])
+        if "cups_since_intervention" in tel:
+            self.info_store.append(["Cups Since Last Intervention", f"{tel['cups_since_intervention']:,}"])
+        self.info_store.append(["Firmware Identifier", summary.get("firmware_string", "")])
+        self.info_store.append(["Profile EF Code", summary.get("ef_code", "")])
+        if "water_dispensed_liters" in tel:
+            self.info_store.append(["Total Water Dispensed", f"{tel['water_dispensed_liters']} Liters"])
         self.info_store.append(["Total Cups Dispensed", f"{summary['total_cups']:,}"])
         self.info_store.append(["Serial Port", summary["port"]])
         self.info_store.append(["Protocol Mode", summary.get("protocol_mode", "ASCII Optical")])
         self.info_store.append(["Diagnostics Timestamp", summary["timestamp"]])
 
         # Populate Live Sensors Tab if available from session
-        if hasattr(session, "live_sensors") and session.live_sensors:
-            self._on_live_sensors_updated(session.live_sensors)
+        if live_res:
+            self._on_live_sensors_updated(live_res)
 
     def _on_auto_poll_toggled(self, widget):
         if self.chk_auto_poll.get_active():

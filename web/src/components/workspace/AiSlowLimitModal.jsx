@@ -1,4 +1,3 @@
-import React from 'react';
 import { AlertTriangle, Power, Play, X, Clock, Cpu } from 'lucide-react';
 
 function formatElapsed(totalSeconds) {
