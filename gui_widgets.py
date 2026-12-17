@@ -1503,4 +1503,5 @@ def generate_service_report_html(
 </body>
 </html>
 """
-    return cert_html
+    from spectra_engine import redact_ble_mac
+    return redact_ble_mac(cert_html)

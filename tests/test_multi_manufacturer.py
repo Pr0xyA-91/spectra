@@ -766,6 +766,41 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             self.assertEqual(summary["article_number"], "15382")
             self.assertEqual(summary["production_date"], "2023-06-15")
             self.assertTrue(summary["ean_code"].endswith("(21)20230615000536"))
+
+            # Verify BLE MAC redaction across JSON/TXT/CSV exports & HTML service report
+            from spectra_engine import redact_ble_mac
+            import gui_widgets
+
+            self.assertEqual(
+                redact_ble_mac("ble://jura:AA:BB:CC:DD:EE:FF at 09:41:45"),
+                "ble://jura:XX:XX:XX:XX:XX:XX at 09:41:45",
+            )
+            self.assertEqual(
+                redact_ble_mac("ble://nivona:11-22-33-44-55-66"),
+                "ble://nivona:XX:XX:XX:XX:XX:XX",
+            )
+            self.assertEqual(
+                redact_ble_mac("ble://jura:11223344-5566-7788-99aa-bbccddeeff00"),
+                "ble://jura:REDACTED",
+            )
+            self.assertEqual(redact_ble_mac("ble://jura:demo"), "ble://jura:demo")
+
+            sess_mac = SpectraSession(port_name="ble://jura:AA:BB:CC:DD:EE:FF", manufacturer="jura", conn=conn)
+            sess_mac.driver = drv
+            sess_mac.identification = ident
+            sess_mac.telemetry = telem
+            for exported in (sess_mac.export_json(), sess_mac.export_text_report(), sess_mac.export_csv()):
+                self.assertNotIn("AA:BB:CC:DD:EE:FF", exported)
+            self.assertIn("XX:XX:XX:XX:XX:XX", sess_mac.export_json())
+
+            html_rep = gui_widgets.generate_service_report_html(
+                {**sess_mac.get_structured_summary(), "timestamp": "2026-12-17 09:41:45"},
+                95,
+                [("Check ble://jura:AA:BB:CC:DD:EE:FF", True)],
+            )
+            self.assertNotIn("AA:BB:CC:DD:EE:FF", html_rep)
+            self.assertIn("09:41:45", html_rep)
+            self.assertIn("XX:XX:XX:XX:XX:XX", html_rep)
             counts_by_code = {b.code: b.count for b in telem.beverages}
             self.assertEqual(counts_by_code["01"], 410)
             self.assertEqual(counts_by_code["02"], 520)
