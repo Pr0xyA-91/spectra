@@ -265,6 +265,15 @@ class SpectraSession:
         else:
             telem_metrics.setdefault("serial_number", serial_str)
 
+        serial_read_status = telem_metrics.get("serial_read_status") or ("ok" if serial_ok else "failed")
+        art_cand = str(ident.article_number or "").strip()
+        article_str = (
+            art_cand
+            if art_cand and art_cand.upper() not in ("N/A", "NONE")
+            else (ident.raw_ident or "N/A")
+        )
+        prod_date_str = str(ident.production_date or telem_metrics.get("production_date") or "N/A").strip() or "N/A"
+
         return {
             "spectra_version": f"Build {__build__}",
             "spectra_build": __build__,
@@ -274,11 +283,13 @@ class SpectraSession:
             "vendor": t.vendor,
             "manufacturer": t.vendor,
             "serial_number": serial_str,
-            "serial_read_status": "ok" if serial_ok else "failed",
+            "serial_read_status": serial_read_status,
+            "production_date": prod_date_str,
+            "ean_code": telem_metrics.get("ean_code", "N/A"),
             "firmware_version": fw_str,
             "firmware_string": fw_str,
             "ef_code": ef_norm,
-            "article_number": ident.raw_ident or "N/A",
+            "article_number": article_str,
             "protocol_mode": ident.protocol_name,
             "total_cups": t.total_cups,
             "total_preparations": t.total_preparations,
