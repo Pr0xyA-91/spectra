@@ -540,10 +540,16 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
               <span className="text-gray-400">{t('lblEfCode')}</span>
               <strong className="text-amber-400">{statsData?.ef_code || '---'}</strong>
             </div>
-            <div className="flex justify-between py-1">
+            <div className={`flex justify-between py-1 ${statsData?.telemetry?.bf_version ? 'border-b border-gray-800/60' : ''}`}>
               <span className="text-gray-400">{t('lblProtocolMode')}</span>
               <strong className="text-emerald-400">{statsData?.protocol_mode || '---'}</strong>
             </div>
+            {statsData?.telemetry?.bf_version && (
+              <div className="flex justify-between py-1">
+                <span className="text-gray-400">{t('lblDongleFw')}</span>
+                <strong className="text-cyan-300">{statsData.telemetry.bf_version}</strong>
+              </div>
+            )}
           </div>
 
           <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-2">
@@ -568,6 +574,30 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
                 )}
               </span>
             </div>
+            {((statsData?.ean_code && statsData.ean_code !== 'N/A') ||
+              (statsData?.telemetry?.ean_code && statsData.telemetry.ean_code !== 'N/A')) && (
+              <div className="flex justify-between py-1 border-b border-gray-800/60 gap-2">
+                <span className="text-gray-400">{t('lblEanCode')}</span>
+                <strong className="text-gray-200 font-mono text-[11px] truncate max-w-[240px]" title={statsData?.ean_code || statsData?.telemetry?.ean_code}>
+                  {statsData?.ean_code && statsData.ean_code !== 'N/A' ? statsData.ean_code : statsData.telemetry.ean_code}
+                </strong>
+              </div>
+            )}
+            {((statsData?.production_date && statsData.production_date !== 'N/A') ||
+              (statsData?.telemetry?.production_date && statsData.telemetry.production_date !== 'N/A')) && (
+              <div className="flex justify-between py-1 border-b border-gray-800/60">
+                <span className="text-gray-400">{t('lblProductionDate')}</span>
+                <strong className="text-white">
+                  {statsData?.production_date && statsData.production_date !== 'N/A' ? statsData.production_date : statsData.telemetry.production_date}
+                </strong>
+              </div>
+            )}
+            {statsData?.telemetry?.uchi_production_date && statsData.telemetry.uchi_production_date !== 'N/A' && (
+              <div className="flex justify-between py-1 border-b border-gray-800/60">
+                <span className="text-gray-400">{t('lblUchiDate')}</span>
+                <strong className="text-gray-300">{statsData.telemetry.uchi_production_date}</strong>
+              </div>
+            )}
             {!(
               statsData?.vendor === 'Nivona' ||
               String(statsData?.protocol_mode || liveData?.protocol || liveData?.capabilities?.protocol || '')

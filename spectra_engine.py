@@ -26,6 +26,22 @@ from drivers import (
 import serial_io
 
 
+_BLE_MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}(?:[:\-][0-9A-Fa-f]{2}){5}\b")
+_BLE_URI_UUID_RE = re.compile(
+    r"(ble://(?:[A-Za-z0-9_-]+:)?)[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}",
+    re.IGNORECASE,
+)
+
+
+def redact_ble_mac(text: str) -> str:
+    """Redact Bluetooth MAC addresses and CoreBluetooth BLE URI UUIDs from exported reports."""
+    if not isinstance(text, str) or not text:
+        return text
+    out = _BLE_MAC_RE.sub("XX:XX:XX:XX:XX:XX", text)
+    out = _BLE_URI_UUID_RE.sub(r"\1REDACTED", out)
+    return out
+
+
 class SpectraSession:
     """
     Unified telemetry interrogation and diagnostic session for SPECTRA.
@@ -305,19 +321,19 @@ class SpectraSession:
 
     def get_formatted_report(self) -> str:
         """Generate human-readable text diagnostic report."""
-        return format_text_summary(self.get_structured_summary())
+        return redact_ble_mac(format_text_summary(self.get_structured_summary()))
 
     def export_text_report(self) -> str:
         """Export human-readable text report (JuraStatsSession-compatible API)."""
-        return self.get_formatted_report()
+        return redact_ble_mac(self.get_formatted_report())
 
     def export_json(self) -> str:
         """Export structured JSON report (JuraStatsSession-compatible API)."""
-        return json.dumps(self.get_structured_summary(), indent=2, ensure_ascii=False)
+        return redact_ble_mac(json.dumps(self.get_structured_summary(), indent=2, ensure_ascii=False))
 
     def export_csv(self) -> str:
         """Export RFC 4180 CSV report (JuraStatsSession-compatible API)."""
-        return format_csv_summary(self.get_structured_summary())
+        return redact_ble_mac(format_csv_summary(self.get_structured_summary()))
 
 
 def format_text_summary(summary: Dict[str, Any]) -> str:
