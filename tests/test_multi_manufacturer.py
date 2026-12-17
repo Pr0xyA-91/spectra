@@ -833,5 +833,83 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             self.assertFalse(conn.is_open)
 
 
+    def test_jura_ble_statistics_stale_ack_and_retry(self):
+        """Verify JuraBleConnection ignores stale previous-mode ACKs and retries transient 0x0F / ATT 0x0e errors."""
+        import asyncio
+        import threading
+        from drivers.jura.ble_transport import (
+            JuraBleConnection,
+            JURA_BLE_CHAR_STATS_CMD,
+            JURA_BLE_CHAR_STATS_DATA,
+            jura_ble_crypt,
+            parse_maintenance_counters,
+        )
+
+        key = 0x0A
+        maint_plain = struct.pack(">6H", 1, 10, 0, 536, 5030, 14)
+        maint_enc = jura_ble_crypt(maint_plain, key)
+
+        class FakeBleClient:
+            def __init__(self):
+                self.is_connected = True
+                self.writes = 0
+                self.cmd_reads = [
+                    jura_ble_crypt(bytes([0x0E, 0x01, 0xFF, 0xFF, 0xFF]), key),
+                    jura_ble_crypt(bytes([0x0F, 0x04, 0xFF, 0xFF, 0xFF]), key),
+                    jura_ble_crypt(bytes([key, 0x00, 0x04, 0xFF, 0xFF]), key),
+                    jura_ble_crypt(bytes([0x0E, 0x04, 0xFF, 0xFF, 0xFF]), key),
+                ]
+                self.data_reads_left_to_fail = 1
+
+            async def write_gatt_char(self, uuid, data, response=True):
+                if uuid == JURA_BLE_CHAR_STATS_CMD:
+                    self.writes += 1
+
+            async def read_gatt_char(self, uuid):
+                if uuid == JURA_BLE_CHAR_STATS_CMD:
+                    return self.cmd_reads.pop(0)
+                if uuid == JURA_BLE_CHAR_STATS_DATA:
+                    if self.data_reads_left_to_fail > 0:
+                        self.data_reads_left_to_fail -= 1
+                        raise RuntimeError("Operation failed with ATT error: 0x0e")
+                    return maint_enc
+                raise AssertionError(f"Unexpected UUID {uuid}")
+
+        conn = JuraBleConnection.__new__(JuraBleConnection)
+        conn.session_key = key
+        conn.timeout = 5.0
+        conn._io_lock = threading.Lock()
+        conn._client = FakeBleClient()
+        conn._loop = asyncio.new_event_loop()
+        ready = threading.Event()
+
+        def _runner():
+            asyncio.set_event_loop(conn._loop)
+            conn._gatt_lock = asyncio.Lock()
+            ready.set()
+            conn._loop.run_forever()
+
+        conn._thread = threading.Thread(target=_runner, daemon=True)
+        conn._thread.start()
+        ready.wait(timeout=2.0)
+
+        try:
+            raw = conn.jura_ble_read_statistics_raw(mode=0x0004, timeout=4.0, poll_interval=0.1, retries=2)
+            self.assertIsNotNone(raw)
+            parsed = parse_maintenance_counters(raw)
+            by_name = {item["name"]: item["count"] for item in parsed}
+            self.assertEqual(by_name["Cleaning"], 1)
+            self.assertEqual(by_name["FilterChange"], 10)
+            self.assertEqual(by_name["Decalc"], 0)
+            self.assertEqual(by_name["CappuRinse"], 536)
+            self.assertEqual(by_name["CoffeeRinse"], 5030)
+            self.assertEqual(by_name["CappuClean"], 14)
+            self.assertEqual(conn._client.writes, 2)
+        finally:
+            conn._loop.call_soon_threadsafe(conn._loop.stop)
+            conn._thread.join(timeout=2.0)
+            conn._loop.close()
+
+
 if __name__ == "__main__":
     unittest.main()
