@@ -49,26 +49,33 @@ class JuraDriver(BaseApplianceDriver):
         about = conn.jura_ble_read_about() or {}
         if not about:
             return None
-        mach_ver = (about.get("machine_version") or "").strip()
-        art_num = about.get("article_number")
-        serial_num = about.get("serial_number")
-        prod_date = about.get("production_date")
+        from drivers.jura.ble_transport import format_jura_ble_identity
 
-        profile = profiles_db.find_profile(mach_ver) if mach_ver else {}
+        mach_ver = (about.get("machine_version") or "").strip()
+        id_meta = format_jura_ble_identity(about)
+        art_str = id_meta.get("article_number")
+        full_serial = id_meta.get("serial_number") or "N/A"
+        prod_date = id_meta.get("production_date")
+
+        profile = (
+            profiles_db.find_profile(mach_ver, article_number=art_str)
+            if (mach_ver or art_str)
+            else {}
+        )
         model_name = (
             profile.get("model_family")
             or (f"Jura ({mach_ver})" if mach_ver else None)
-            or (f"Jura Smart Connect (Art. {art_num})" if art_num else "Jura Smart Connect BLE")
+            or (f"Jura Smart Connect (Art. {art_str})" if art_str else "Jura Smart Connect BLE")
         )
         ident = ApplianceIdentification(
             vendor="Jura",
             model=model_name,
-            serial_number=str(serial_num) if serial_num is not None else None,
-            article_number=str(art_num) if art_num else None,
+            serial_number=full_serial,
+            article_number=art_str or "N/A",
             firmware_version=mach_ver or f"BlueFrog {about.get('bf_version', '')}".strip(),
-            production_date=prod_date,
+            production_date=prod_date or "N/A",
             protocol_name="Jura Smart Connect BLE (BlueFrog)",
-            raw_ident=mach_ver or f"Art.{art_num}",
+            raw_ident=mach_ver or (f"Art.{art_str}" if art_str else ""),
         )
         try:
             setattr(conn, "_cached_jura_ble_ident", ident)
@@ -316,6 +323,9 @@ class JuraDriver(BaseApplianceDriver):
                     )
                 )
 
+            from drivers.jura.ble_transport import format_jura_ble_identity
+            id_meta = format_jura_ble_identity(about)
+
             total_products = int(stats.get("total_products", 0))
             if progress_cb:
                 progress_cb(1.0, "Jura Smart Connect BLE extraction complete.")
@@ -333,9 +343,15 @@ class JuraDriver(BaseApplianceDriver):
                 operational_metrics={
                     "protocol": ident.protocol_name,
                     "bf_version": about.get("bf_version", ""),
-                    "article_number": about.get("article_number"),
-                    "machine_number": about.get("machine_number"),
-                    "production_date": about.get("production_date"),
+                    "article_number": id_meta.get("article_number") or ident.article_number,
+                    "machine_number": id_meta.get("machine_number"),
+                    "appliance_number": id_meta.get("machine_number"),
+                    "serial_number": id_meta.get("serial_number", "N/A"),
+                    "serial_read_status": id_meta.get("serial_read_status", "failed"),
+                    "serial_number_word": id_meta.get("serial_number_word"),
+                    "ean_code": id_meta.get("ean_code", "N/A"),
+                    "production_date": id_meta.get("production_date"),
+                    "uchi_production_date": id_meta.get("uchi_production_date"),
                     "readiness": ls.get("readiness", "Ready"),
                 },
                 active_alerts=ls.get("alerts", []),
