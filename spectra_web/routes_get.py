@@ -412,7 +412,10 @@ class GetRoutesMixin:
                             ai_summary_data = ai_res
                 except Exception:
                     pass
-            html_content = gui_widgets.generate_service_report_html(summary, score, checklist, ai_summary=ai_summary_data, lang=lang)
+            from spectra_engine import redact_ble_mac
+            html_content = redact_ble_mac(
+                gui_widgets.generate_service_report_html(summary, score, checklist, ai_summary=ai_summary_data, lang=lang)
+            )
 
             try:
                 telem = summary.get("telemetry") if isinstance(summary.get("telemetry"), dict) else {}
@@ -479,7 +482,8 @@ class GetRoutesMixin:
                         if owns:
                             safe_conn.close()
 
-                    content = json.dumps(bundle, indent=2, ensure_ascii=False)
+                    from spectra_engine import redact_ble_mac
+                    content = redact_ble_mac(json.dumps(bundle, indent=2, ensure_ascii=False))
                     filename = build_export_filename(
                         "capture",
                         bundle.get("identity", {}).get("model_name") or "appliance",
@@ -510,7 +514,7 @@ class GetRoutesMixin:
                             det_ident = None
                             det_vendor = "jura"
 
-                        if det_vendor != "jura" and det_drv is not None and export_conn is not None:
+                        if (det_vendor != "jura" or getattr(export_conn, "is_jura_ble", False)) and det_drv is not None and export_conn is not None:
                             from spectra_engine import SpectraSession
                             session = SpectraSession(port_name=norm_port, manufacturer=det_vendor, conn=export_conn)
                             session._owns_conn = True
@@ -544,6 +548,8 @@ class GetRoutesMixin:
                             mime = "application/json; charset=utf-8"
                             ext = "json"
 
+                        from spectra_engine import redact_ble_mac
+                        content = redact_ble_mac(content)
                         filename = build_export_filename(
                             "export",
                             session.model_family or "appliance",
