@@ -1739,14 +1739,17 @@ class JuraStatsSession:
         out.append("=" * 78)
         out.append("END OF DIAGNOSTICS REPORT")
         out.append("=" * 78)
-        return "\n".join(out)
+        from spectra_engine import redact_ble_mac
+        return redact_ble_mac("\n".join(out))
 
     def export_json(self) -> str:
         """Export structured data as JSON string."""
-        return json.dumps(self.get_structured_summary(), indent=2, ensure_ascii=False)
+        from spectra_engine import redact_ble_mac
+        return redact_ble_mac(json.dumps(self.get_structured_summary(), indent=2, ensure_ascii=False))
 
     def export_csv(self) -> str:
         """Export counters as CSV string."""
+        from spectra_engine import redact_ble_mac
         data = self.get_structured_summary()
         output = io.StringIO()
         writer = csv.writer(output)
@@ -1769,5 +1772,5 @@ class JuraStatsSession:
         for a in data["alerts"]:
             writer.writerow(["Alert", a.get("bit", 0), a["name"], "ACTIVE", "BLOCKING" if a.get("blocking") else "NOTICE"])
 
-        return output.getvalue()
+        return redact_ble_mac(output.getvalue())
 
