@@ -371,8 +371,9 @@ def parse_maintenance_counters(decrypted: bytes, names: Optional[List[str]] = No
 
 def parse_maintenance_percentages(decrypted: bytes, names: Optional[List[str]] = None) -> Dict[str, Optional[int]]:
     """
-    Parse decrypted STATISTICS_DATA for mode 0x0008 (maintenance remaining percentages).
-    Each slot is a 1-byte unsigned integer (0..100; 0xFF = inactive/N/A).
+    Parse decrypted STATISTICS_DATA for mode 0x0008 (maintenance wear percentages).
+    Each slot is a 1-byte unsigned integer (0..100, where 0=fresh and 100=due/red;
+    0xFF = inactive/N/A).
     """
     if not decrypted:
         return {}
@@ -468,7 +469,7 @@ class JuraBleConnection:
     heartbeat task so the dongle stays connected past its 20-second idle timeout.
     """
 
-    def __init__(self, address: str, timeout: float = 10.0, heartbeat_interval: float = 8.0):
+    def __init__(self, address: str, timeout: float = 10.0, heartbeat_interval: float = 5.0):
         self.address = address.strip()
         self.port_name = f"ble://jura:{self.address}"
         self.timeout = timeout
@@ -487,6 +488,8 @@ class JuraBleConnection:
         self._thread: Optional[threading.Thread] = None
         self._client: Any = None
         self._hb_task: Any = None
+        self._gatt_lock: Optional[asyncio.Lock] = None
+        self._last_heartbeat_ts: float = 0.0
         self._io_lock = threading.Lock()
 
         self._connect()
@@ -564,6 +567,7 @@ class JuraBleConnection:
             raise last_exc
 
         # Send immediate heartbeat & start periodic keepalive task
+        self._gatt_lock = asyncio.Lock()
         if self.session_key is not None:
             try:
                 await self._client.write_gatt_char(
@@ -571,9 +575,23 @@ class JuraBleConnection:
                     build_heartbeat_payload(self.session_key),
                     response=True,
                 )
+                self._last_heartbeat_ts = asyncio.get_running_loop().time()
             except Exception:
                 pass
             self._hb_task = asyncio.create_task(self._heartbeat_loop())
+
+    async def _send_heartbeat_unlocked(self) -> None:
+        if self._client is None or not self._client.is_connected or self.session_key is None:
+            return
+        try:
+            await self._client.write_gatt_char(
+                JURA_BLE_CHAR_P_MODE,
+                build_heartbeat_payload(self.session_key),
+                response=True,
+            )
+            self._last_heartbeat_ts = asyncio.get_running_loop().time()
+        except Exception:
+            pass
 
     async def _heartbeat_loop(self) -> None:
         try:
@@ -581,14 +599,15 @@ class JuraBleConnection:
                 await asyncio.sleep(self.heartbeat_interval)
                 if self._client is None or not self._client.is_connected:
                     break
-                try:
-                    await self._client.write_gatt_char(
-                        JURA_BLE_CHAR_P_MODE,
-                        build_heartbeat_payload(self.session_key),
-                        response=True,
-                    )
-                except Exception:
-                    pass
+                # Serialize with active GATT stats transactions so P_MODE writes
+                # never interrupt an in-flight BlueFrog UART STATISTICS_CMD read.
+                if self._gatt_lock is not None:
+                    async with self._gatt_lock:
+                        now = asyncio.get_running_loop().time()
+                        if now - self._last_heartbeat_ts >= max(self.heartbeat_interval - 1.0, 2.0):
+                            await self._send_heartbeat_unlocked()
+                else:
+                    await self._send_heartbeat_unlocked()
         except asyncio.CancelledError:
             pass
 
@@ -596,13 +615,17 @@ class JuraBleConnection:
         """Read and parse unencoded ABOUT_MACHINE characteristic (5a401531)."""
         with self._io_lock:
             async def _read() -> Dict[str, Any]:
-                raw = await self._client.read_gatt_char(JURA_BLE_CHAR_ABOUT_MACHINE)
+                if self._gatt_lock is not None:
+                    async with self._gatt_lock:
+                        raw = await self._client.read_gatt_char(JURA_BLE_CHAR_ABOUT_MACHINE)
+                else:
+                    raw = await self._client.read_gatt_char(JURA_BLE_CHAR_ABOUT_MACHINE)
                 info = parse_about_machine(bytes(raw))
                 if "key" in info:
                     self.session_key = int(info["key"]) & 0xFF
                 self.about_info = info
                 return info
-            return self._run_coro(_read(), timeout=6.0)
+            return self._run_coro(_read(), timeout=8.0)
 
     def jura_ble_read_status(
         self,
@@ -616,10 +639,14 @@ class JuraBleConnection:
         key = self.session_key
         with self._io_lock:
             async def _read() -> Optional[Dict[str, Any]]:
-                raw = await self._client.read_gatt_char(JURA_BLE_CHAR_MACHINE_STATUS)
+                if self._gatt_lock is not None:
+                    async with self._gatt_lock:
+                        raw = await self._client.read_gatt_char(JURA_BLE_CHAR_MACHINE_STATUS)
+                else:
+                    raw = await self._client.read_gatt_char(JURA_BLE_CHAR_MACHINE_STATUS)
                 dec = decode_jura_ble_payload(bytes(raw), key, verify_key_byte=True)
                 return parse_machine_status(dec, profile_alerts=profile_alerts) if dec is not None else None
-            return self._run_coro(_read(), timeout=6.0)
+            return self._run_coro(_read(), timeout=8.0)
 
     def jura_ble_read_statistics_raw(
         self,
@@ -627,6 +654,7 @@ class JuraBleConnection:
         product_mask: int = 0xFFFF,
         timeout: float = 16.0,
         poll_interval: float = 0.25,
+        retries: int = 2,
     ) -> Optional[bytes]:
         """
         Request a statistics block via STATISTICS_CMD (5a401533), poll until the
@@ -642,20 +670,45 @@ class JuraBleConnection:
         if self.session_key is None:
             return None
         key = self.session_key
+        expected_mode = mode & 0xFF
         cmd_plain = struct.pack(">BHH", 0x00, mode & 0xFFFF, product_mask & 0xFFFF)
         cmd_enc = encode_jura_ble_payload(cmd_plain, key, inject_key_byte=True)
+        max_attempts = max(1, int(retries))
 
         with self._io_lock:
-            async def _read() -> Optional[bytes]:
+            async def _read_once() -> Optional[bytes]:
+                # Refresh P_MODE keepalive right before starting STATISTICS_CMD so
+                # the BlueFrog idle watchdog never expires while _gatt_lock is held.
+                if hasattr(self, "_send_heartbeat_unlocked"):
+                    await self._send_heartbeat_unlocked()
+                    await asyncio.sleep(0.1)
                 await self._client.write_gatt_char(JURA_BLE_CHAR_STATS_CMD, cmd_enc, response=True)
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + max(timeout, 1.0)
-                ack_dec: Optional[bytes] = None
+                consecutive_read_errs = 0
                 while loop.time() < deadline:
                     await asyncio.sleep(max(poll_interval, 0.1))
-                    ack_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_STATS_CMD)
+                    # Keep the 10-second BlueFrog P_MODE watchdog alive if a stats read
+                    # takes longer than ~6s (e.g. while the machine is momentarily busy).
+                    if (
+                        hasattr(self, "_send_heartbeat_unlocked")
+                        and loop.time() - getattr(self, "_last_heartbeat_ts", 0.0) >= 6.0
+                    ):
+                        await self._send_heartbeat_unlocked()
+                    try:
+                        ack_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_STATS_CMD)
+                        consecutive_read_errs = 0
+                    except Exception:
+                        consecutive_read_errs += 1
+                        if consecutive_read_errs >= 3:
+                            return None
+                        await asyncio.sleep(0.3)
+                        continue
                     ack_dec = decode_jura_ble_payload(bytes(ack_raw), key, verify_key_byte=False)
                     if not ack_dec:
+                        continue
+                    # Ignore stale completion/error ACKs left over from a previous mode
+                    if ack_dec[0] in (0x0E, 0x0F) and len(ack_dec) >= 2 and ack_dec[1] != expected_mode:
                         continue
                     if ack_dec[0] == 0x0F:
                         return None
@@ -665,9 +718,39 @@ class JuraBleConnection:
                         break
                 else:
                     return None
-                data_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_STATS_DATA)
-                return decode_jura_ble_payload(bytes(data_raw), key, verify_key_byte=False)
-            return self._run_coro(_read(), timeout=max(timeout, 1.0) + 6.0)
+
+                # BlueFrog TT214H can transiently return ATT error 0x0E (UNLIKELY_ERROR)
+                # on back-to-back GATT reads; retry reading the buffered payload before failing.
+                for data_try in range(3):
+                    try:
+                        data_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_STATS_DATA)
+                        return decode_jura_ble_payload(bytes(data_raw), key, verify_key_byte=False)
+                    except Exception:
+                        if data_try == 2:
+                            return None
+                        await asyncio.sleep(0.3)
+                return None
+
+            async def _read_with_retries() -> Optional[bytes]:
+                for attempt in range(max_attempts):
+                    if attempt > 0:
+                        await asyncio.sleep(0.4)
+                    try:
+                        if self._gatt_lock is not None:
+                            async with self._gatt_lock:
+                                res = await _read_once()
+                        else:
+                            res = await _read_once()
+                    except Exception:
+                        res = None
+                    if res is not None:
+                        return res
+                return None
+
+            return self._run_coro(
+                _read_with_retries(),
+                timeout=(max(timeout, 1.0) + 4.0) * max_attempts + 4.0,
+            )
 
     def jura_ble_read_statistics(
         self,
