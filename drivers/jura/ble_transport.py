@@ -212,6 +212,69 @@ def parse_about_machine(raw: bytes) -> Dict[str, Any]:
     }
 
 
+def _gs1_check_digit(digits: str) -> int:
+    """Compute GS1 GTIN check digit (standard 3/1 weights from rightmost digit)."""
+    total = 0
+    for idx, ch in enumerate(reversed(digits)):
+        total += int(ch) * (3 if idx % 2 == 0 else 1)
+    return (10 - (total % 10)) % 10
+
+
+def format_jura_ble_identity(about: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Derive standard Jura 14-digit GS1 AI(21) serial number and EAN-Code from
+    parsed ABOUT_MACHINE metadata, matching wired Jura EEPROM decoding:
+      - serial_number: YYYYMMDD + 6-digit zero-padded machine_number (appliance number)
+      - serial_number_word: raw 16-bit internal series/batch word (bytes 8..9)
+      - ean_code: (01)07610917{article:05d}{chk}(21){serial_number}
+    """
+    art_num = about.get("article_number")
+    machine_num = about.get("machine_number")
+    serial_word = about.get("serial_number")
+    prod_date = about.get("production_date")
+
+    valid_art = isinstance(art_num, int) and 0 < art_num < 0xFFFF
+    valid_machine_num = isinstance(machine_num, int) and 0 < machine_num < 0xFFFF
+
+    date_prefix = ""
+    if (
+        isinstance(prod_date, str)
+        and len(prod_date) == 10
+        and prod_date[4] == "-"
+        and prod_date[7] == "-"
+    ):
+        compact = prod_date.replace("-", "")
+        if compact.isdigit():
+            date_prefix = compact
+
+    if date_prefix and valid_machine_num:
+        full_serial = f"{date_prefix}{machine_num:06d}"
+        serial_read_status = "ok"
+    elif valid_machine_num:
+        full_serial = f"{machine_num:06d}"
+        serial_read_status = "partial"
+    else:
+        full_serial = "N/A"
+        serial_read_status = "failed"
+
+    ean_code = "N/A"
+    if valid_art and full_serial != "N/A":
+        base_ean = f"07610917{art_num:05d}"
+        gtin14 = f"{base_ean}{_gs1_check_digit(base_ean)}"
+        ean_code = f"(01){gtin14}(21){full_serial}"
+
+    return {
+        "article_number": str(art_num) if valid_art else None,
+        "machine_number": machine_num if valid_machine_num else None,
+        "serial_number": full_serial,
+        "serial_read_status": serial_read_status,
+        "serial_number_word": serial_word if isinstance(serial_word, int) else None,
+        "ean_code": ean_code,
+        "production_date": prod_date,
+        "uchi_production_date": about.get("uchi_production_date"),
+    }
+
+
 def parse_machine_status(
     decrypted: bytes,
     profile_alerts: Optional[List[Dict[str, Any]]] = None,
