@@ -634,6 +634,7 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             build_heartbeat_payload,
             decode_jura_ble_payload,
             encode_jura_ble_payload,
+            format_jura_ble_identity,
             jura_ble_crypt,
             parse_about_machine,
             parse_jura_ble_address,
@@ -686,6 +687,23 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
         self.assertEqual(parsed_about["machine_version"], "EF1092M V01.07")
         self.assertEqual(parsed_about["article_number"], 15585)
 
+        # Standard 14-digit GS1 AI(21) serial & EAN assembly from ABOUT_MACHINE
+        id_full = format_jura_ble_identity(parsed_about)
+        self.assertEqual(id_full["serial_number"], "20230615012345")
+        self.assertEqual(id_full["serial_read_status"], "ok")
+        self.assertEqual(id_full["article_number"], "15585")
+        self.assertEqual(id_full["serial_number_word"], 9999)
+        self.assertEqual(id_full["ean_code"], "(01)07610917155859(21)20230615012345")
+
+        id_partial = format_jura_ble_identity({"article_number": 15585, "machine_number": 12345, "production_date": None})
+        self.assertEqual(id_partial["serial_number"], "012345")
+        self.assertEqual(id_partial["serial_read_status"], "partial")
+
+        id_failed = format_jura_ble_identity({"article_number": 0, "machine_number": 0, "production_date": "2023-06-15"})
+        self.assertEqual(id_failed["serial_number"], "N/A")
+        self.assertEqual(id_failed["serial_read_status"], "failed")
+        self.assertEqual(id_failed["ean_code"], "N/A")
+
         # Maintenance counters (mode 0x0004) & percentages (mode 0x0008)
         mc = parse_maintenance_counters(struct.pack(">6H", 1, 10, 0, 536, 5029, 14))
         self.assertEqual([m["count"] for m in mc], [1, 10, 0, 536, 5029, 14])
@@ -724,10 +742,30 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             self.assertEqual(ident.vendor, "Jura")
             self.assertIn("Smart Connect BLE", ident.protocol_name)
             self.assertEqual(ident.production_date, "2023-06-15")
+            self.assertEqual(ident.article_number, "15382")
+            self.assertEqual(ident.serial_number, "20230615000536")
 
             telem = drv.read_telemetry(conn)
             self.assertEqual(telem.vendor, "Jura")
             self.assertEqual(telem.total_cups, 1248)
+            self.assertEqual(telem.operational_metrics.get("serial_number"), "20230615000536")
+            self.assertEqual(telem.operational_metrics.get("serial_read_status"), "ok")
+            self.assertEqual(telem.operational_metrics.get("serial_number_word"), 9999)
+            self.assertTrue(str(telem.operational_metrics.get("ean_code", "")).startswith("(01)0761091715382"))
+            self.assertTrue(str(telem.operational_metrics.get("ean_code", "")).endswith("(21)20230615000536"))
+
+            # Verify SpectraSession.get_structured_summary() preserves article_number & 14-digit serial
+            from spectra_engine import SpectraSession
+            sess = SpectraSession(port_name="ble://jura:demo", manufacturer="jura", conn=conn)
+            sess.driver = drv
+            sess.identification = ident
+            sess.telemetry = telem
+            summary = sess.get_structured_summary()
+            self.assertEqual(summary["serial_number"], "20230615000536")
+            self.assertEqual(summary["serial_read_status"], "ok")
+            self.assertEqual(summary["article_number"], "15382")
+            self.assertEqual(summary["production_date"], "2023-06-15")
+            self.assertTrue(summary["ean_code"].endswith("(21)20230615000536"))
             counts_by_code = {b.code: b.count for b in telem.beverages}
             self.assertEqual(counts_by_code["01"], 410)
             self.assertEqual(counts_by_code["02"], 520)
