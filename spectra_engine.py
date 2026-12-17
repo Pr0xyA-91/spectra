@@ -5,6 +5,7 @@ Universal Multi-Manufacturer Appliance Engine
 Coordinates device probing, live sensor polling, and telemetry extraction.
 """
 
+from datetime import datetime
 from typing import Dict, List, Any, Optional, Callable, Tuple
 import csv
 import io
@@ -343,16 +344,53 @@ def format_text_summary(summary: Dict[str, Any]) -> str:
 
     lines = []
     lines.append("=" * 78)
-    vendor = summary.get("vendor", "Appliance")
-    model = summary.get("machine_model", "Unknown")
-    lines.append(f"SPECTRA DIAGNOSTIC REPORT: {vendor} — {model}")
+    vendor = str(summary.get("vendor") or "Appliance").strip()
+    model = str(summary.get("machine_model") or "Unknown").strip()
+    spectra_ver = str(summary.get("spectra_version") or f"Build {__build__}").strip()
+    lines.append(f"{vendor.upper()} COFFEE MACHINE DIAGNOSTICS & TELEMETRY REPORT")
+    lines.append(f"SPECTRA Diagnostics Suite ({spectra_ver}) (Hardware Telemetry - {vendor} Module)")
+    lines.append("=" * 78)
+    lines.append("")
+
+    raw_ts = str(summary.get("timestamp") or "").strip()
+    diag_date = raw_ts
+    if raw_ts:
+        try:
+            dt = datetime.strptime(raw_ts, "%Y-%m-%d %H:%M:%S")
+            diag_date = dt.strftime("%d.%m.%Y %H:%M:%S")
+        except ValueError:
+            pass
+    else:
+        diag_date = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
+
+    port_str = redact_ble_mac(str(summary.get("port") or "N/A"))
+    lines.append(f"Date of diagnosis: {diag_date}")
+    lines.append(f"Connection Port:   {port_str}")
+    lines.append("")
+    lines.append("-" * 78)
+    lines.append("APPLIANCE IDENTIFICATION & SYSTEM DATA:")
+    lines.append("-" * 78)
+    lines.append(f"Appliance Type:    {vendor} — {model}")
+    art_num = summary.get("article_number")
+    if art_num and str(art_num).strip().upper() != "N/A":
+        lines.append(f"Article Number:    {art_num}")
+    fw_str = summary.get("firmware_version") or summary.get("firmware_string")
+    if fw_str and str(fw_str).strip().upper() != "N/A":
+        lines.append(f"Software Version:  {fw_str}")
     serial = summary.get("serial_number", "N/A")
     proto = summary.get("protocol_mode", "N/A")
-    lines.append(f"Serial Number: {serial} | Protocol: {proto}")
+    lines.append(f"Serial Number:     {serial}")
+    telem = summary.get("telemetry") if isinstance(summary.get("telemetry"), dict) else {}
+    ean = summary.get("ean_code") or telem.get("ean_code")
+    if ean and str(ean).strip().upper() != "N/A":
+        lines.append(f"EAN-Code:          {ean}")
+    prod_date = summary.get("production_date") or telem.get("production_date")
+    if prod_date and str(prod_date).strip().upper() != "N/A":
+        lines.append(f"Production Date:   {prod_date}")
+    lines.append(f"Protocol:          {proto}")
     cups = summary.get("total_cups", 0)
     preps = summary.get("total_preparations", 0)
-    lines.append(f"Total Dispensed: {cups:,} cups ({preps:,} total preparations)")
-    lines.append("=" * 78)
+    lines.append(f"Total Dispensed:   {cups:,} cups ({preps:,} total preparations)")
 
     lines.append("\n[BEVERAGE DISPENSING COUNTERS]")
     for b in summary.get("beverages", []):
@@ -369,7 +407,6 @@ def format_text_summary(summary: Dict[str, Any]) -> str:
         count = m.get("count", 0)
         lines.append(f"  * {name:<36}: {count:>8,}{pct_str}")
 
-    telem = summary.get("telemetry")
     if telem:
         lines.append("\n[OPERATIONAL METRICS & HARDWARE SPECS]")
         for k, v in telem.items():
@@ -378,7 +415,7 @@ def format_text_summary(summary: Dict[str, Any]) -> str:
                 lines.append(f"  * {key_fmt:<36}: {v}")
 
     lines.append("=" * 78)
-    return "\n".join(lines) + "\n"
+    return redact_ble_mac("\n".join(lines) + "\n")
 
 
 def format_csv_summary(summary: Dict[str, Any]) -> str:
@@ -386,8 +423,12 @@ def format_csv_summary(summary: Dict[str, Any]) -> str:
     output = io.StringIO()
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["Category", "Metric", "Value"])
+    writer.writerow(["Metadata", "SPECTRA Version", summary.get("spectra_version") or f"Build {__build__}"])
+    writer.writerow(["Metadata", "Date of Diagnosis", summary.get("timestamp") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")])
+    writer.writerow(["Metadata", "Connection Port", redact_ble_mac(str(summary.get("port") or "N/A"))])
     writer.writerow(["Identity", "Vendor", summary.get("vendor", "Unknown")])
     writer.writerow(["Identity", "Model", summary.get("machine_model", "Unknown")])
+    writer.writerow(["Identity", "Article Number", summary.get("article_number", "N/A")])
     writer.writerow(["Identity", "Serial", summary.get("serial_number", "N/A")])
     writer.writerow(["Summary", "Total Cups", summary.get("total_cups", 0)])
     writer.writerow(["Summary", "Total Preparations", summary.get("total_preparations", 0)])
@@ -395,7 +436,7 @@ def format_csv_summary(summary: Dict[str, Any]) -> str:
         writer.writerow(["Beverage", b.get("name", "Product"), b.get("count", 0)])
     for m in summary.get("maintenance", []):
         writer.writerow(["Maintenance", m.get("name") or m.get("label", "Maintenance"), m.get("count", 0)])
-    return output.getvalue()
+    return redact_ble_mac(output.getvalue())
 
 
 # Universal Alias
