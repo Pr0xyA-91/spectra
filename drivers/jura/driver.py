@@ -87,7 +87,11 @@ class JuraDriver(BaseApplianceDriver):
     def _read_live_sensors_ble(self, conn: Any) -> Dict[str, Any]:
         """Read live MACHINE_STATUS bitmask over Jura Smart Connect BLE."""
         ident = getattr(conn, "_cached_jura_ble_ident", None) or self._ble_probe(conn)
-        profile = profiles_db.find_profile(ident.raw_ident or "") if (ident and ident.raw_ident) else {}
+        profile = (
+            profiles_db.find_profile(ident.raw_ident or "", article_number=ident.article_number)
+            if (ident and (ident.raw_ident or ident.article_number))
+            else {}
+        )
         profile_alerts = profile.get("alerts") if isinstance(profile, dict) else None
         try:
             st = conn.jura_ble_read_status(profile_alerts=profile_alerts)
@@ -264,7 +268,11 @@ class JuraDriver(BaseApplianceDriver):
                 "product_counts": {},
             }
 
-            profile = profiles_db.find_profile(ident.raw_ident or "") if ident.raw_ident else {}
+            profile = (
+                profiles_db.find_profile(ident.raw_ident or "", article_number=ident.article_number)
+                if (ident.raw_ident or ident.article_number)
+                else {}
+            )
             maint_entries: List[MaintenanceMetric] = []
             if hasattr(conn, "jura_ble_read_maintenance"):
                 if progress_cb:
