@@ -149,6 +149,46 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
   totalPreps,
   filterSw,
 }) {
+  const isJuraBle = String(statsData?.protocol_mode || statsData?.telemetry?.protocol || '')
+    .toLowerCase()
+    .includes('ble');
+  const maintList = Array.isArray(statsData?.maintenance) ? statsData.maintenance : [];
+  const cleanEntry = maintList.find((m) => {
+    const k = String(m.name || m.label || '').toLowerCase();
+    return k === 'cleaning' || (k.includes('clean') && !k.includes('cappu') && !k.includes('milk'));
+  });
+  const decalcEntry = maintList.find((m) => {
+    const k = String(m.name || m.label || '').toLowerCase();
+    return k.includes('decalc') || k.includes('descal');
+  });
+  const filterEntry = maintList.find((m) => {
+    const k = String(m.name || m.label || '').toLowerCase();
+    return k.includes('filter');
+  });
+
+  // Normalize to 0..100 wear% (0 = fresh, 100 = due/red).
+  // Jura Smart Connect BLE mode 0x0008 reports wear% directly (100 = due/red);
+  // wired Jura EEPROM/@TG:C0 reports life remaining% (0 = due/red).
+  const toWearPct = (entry) => {
+    const raw = entry?.percent ?? entry?.percentage;
+    if (raw === null || raw === undefined || Number.isNaN(Number(raw))) return null;
+    const clamped = Math.max(0, Math.min(100, Number(raw)));
+    return isJuraBle ? clamped : 100 - clamped;
+  };
+  const wearStyle = (pct, fallbackBar, fallbackText) => {
+    if (pct === null) return { bar: fallbackBar, text: fallbackText };
+    if (pct >= 90) return { bar: 'bg-rose-500', text: 'text-rose-400' };
+    if (pct >= 70) return { bar: 'bg-amber-500', text: 'text-amber-400' };
+    return { bar: 'bg-emerald-500', text: 'text-emerald-400' };
+  };
+
+  const cleanWear = toWearPct(cleanEntry);
+  const decalcWear = toWearPct(decalcEntry);
+  const filterWear = toWearPct(filterEntry);
+  const cleanColors = wearStyle(cleanWear, 'bg-emerald-500', 'text-emerald-400');
+  const decalcColors = wearStyle(decalcWear, 'bg-amber-500', 'text-amber-400');
+  const filterColors = wearStyle(filterWear, 'bg-sky-500', 'text-sky-400');
+
   return (
     <div className={`p-4 border rounded ${theme.surfaceClass} space-y-4`}>
       <div className="text-xs font-bold text-gray-300 uppercase tracking-wider border-b border-gray-800 pb-2 flex items-center space-x-1.5">
@@ -245,14 +285,24 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
               <div className="space-y-1">
                 <div className="flex justify-between text-xs font-mono">
                   <span className="text-gray-300">{t('maintCoffeeClean')}</span>
-                  <span className="text-emerald-400 font-bold">
-                    {cleanCount != null ? t('maintTotalCycles', { count: cleanCount }) : t('maintNominal')}
+                  <span className={`${cleanColors.text} font-bold`}>
+                    {cleanWear != null
+                      ? `${cleanWear}%${cleanCount != null ? ` · ${t('maintTotalCycles', { count: cleanCount })}` : ''}`
+                      : cleanCount != null
+                      ? t('maintTotalCycles', { count: cleanCount })
+                      : t('maintNominal')}
                   </span>
                 </div>
                 <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-emerald-500"
-                    style={{ width: `${Math.min(100, Math.max(15, totalPreps ? (totalPreps % 180) / 1.8 : 25))}%` }}
+                    className={`h-full ${cleanColors.bar} transition-all`}
+                    style={{
+                      width: `${
+                        cleanWear != null
+                          ? cleanWear
+                          : Math.min(100, Math.max(15, totalPreps ? (totalPreps % 180) / 1.8 : 25))
+                      }%`,
+                    }}
                   />
                 </div>
               </div>
@@ -261,14 +311,24 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
               <div className="space-y-1">
                 <div className="flex justify-between text-xs font-mono">
                   <span className="text-gray-300">{t('maintTbDescaling')}</span>
-                  <span className="text-amber-400 font-bold">
-                    {decalcCount != null ? t('maintTotalCycles', { count: decalcCount }) : t('maintNominal')}
+                  <span className={`${decalcColors.text} font-bold`}>
+                    {decalcWear != null
+                      ? `${decalcWear}%${decalcCount != null ? ` · ${t('maintTotalCycles', { count: decalcCount })}` : ''}`
+                      : decalcCount != null
+                      ? t('maintTotalCycles', { count: decalcCount })
+                      : t('maintNominal')}
                   </span>
                 </div>
                 <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-amber-500"
-                    style={{ width: `${Math.min(100, Math.max(20, totalPreps ? (totalPreps % 350) / 3.5 : 40))}%` }}
+                    className={`h-full ${decalcColors.bar} transition-all`}
+                    style={{
+                      width: `${
+                        decalcWear != null
+                          ? decalcWear
+                          : Math.min(100, Math.max(20, totalPreps ? (totalPreps % 350) / 3.5 : 40))
+                      }%`,
+                    }}
                   />
                 </div>
               </div>
@@ -277,12 +337,21 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
               <div className="space-y-1">
                 <div className="flex justify-between text-xs font-mono">
                   <span className="text-gray-300">{t('maintClarisFilter')}</span>
-                  <span className="text-sky-400 font-bold">
-                    {filterSw?.active ? t('maintFilterActive') : t('maintFilterBypass')}
+                  <span className={`${filterColors.text} font-bold`}>
+                    {filterWear != null
+                      ? `${filterWear}%${filterEntry?.count != null ? ` · ${t('maintTotalCycles', { count: filterEntry.count })}` : ''}`
+                      : filterSw?.active
+                      ? t('maintFilterActive')
+                      : t('maintFilterBypass')}
                   </span>
                 </div>
                 <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                  <div className="h-full bg-sky-500" style={{ width: filterSw?.active ? '60%' : '0%' }} />
+                  <div
+                    className={`h-full ${filterColors.bar} transition-all`}
+                    style={{
+                      width: `${filterWear != null ? filterWear : filterSw?.active ? 60 : 0}%`,
+                    }}
+                  />
                 </div>
               </div>
             </div>
@@ -295,12 +364,21 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
             </div>
             <div className="space-y-1.5 font-mono text-xs">
               {statsData.maintenance && statsData.maintenance.length > 0 ? (
-                statsData.maintenance.map((m, idx) => (
-                  <div key={idx} className="flex justify-between py-1 border-b border-gray-800/60 last:border-0">
-                    <span className="text-gray-400">{txMaintenanceLabel(lang, m.label || m.name)}:</span>
-                    <strong className="text-white">{m.count?.toLocaleString() ?? 0} {t('maintCyclesSuffix')}</strong>
-                  </div>
-                ))
+                statsData.maintenance.map((m, idx) => {
+                  const rowWear = toWearPct(m);
+                  const rowColors = wearStyle(rowWear, '', 'text-zinc-400');
+                  return (
+                    <div key={idx} className="flex justify-between py-1 border-b border-gray-800/60 last:border-0">
+                      <span className="text-gray-400">{txMaintenanceLabel(lang, m.label || m.name)}:</span>
+                      <strong className="text-white">
+                        {m.count?.toLocaleString() ?? 0} {t('maintCyclesSuffix')}
+                        {rowWear != null && (
+                          <span className={`ml-2 ${rowColors.text}`}>({rowWear}%)</span>
+                        )}
+                      </strong>
+                    </div>
+                  );
+                })
               ) : (
                 <div className="text-zinc-500 text-xs py-2">{t('maintNoRecords')}</div>
               )}
