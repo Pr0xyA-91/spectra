@@ -791,6 +791,15 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             sess_mac.telemetry = telem
             for exported in (sess_mac.export_json(), sess_mac.export_text_report(), sess_mac.export_csv()):
                 self.assertNotIn("AA:BB:CC:DD:EE:FF", exported)
+            txt_rep = sess_mac.export_text_report()
+            self.assertIn("SPECTRA Diagnostics Suite (Build ", txt_rep)
+            self.assertIn("Date of diagnosis:", txt_rep)
+            self.assertIn("Connection Port:   ble://jura:XX:XX:XX:XX:XX:XX", txt_rep)
+            self.assertIn("Article Number:    15382", txt_rep)
+            csv_rep = sess_mac.export_csv()
+            self.assertIn("SPECTRA Version", csv_rep)
+            self.assertIn("Date of Diagnosis", csv_rep)
+            self.assertIn("ble://jura:XX:XX:XX:XX:XX:XX", csv_rep)
             self.assertIn("XX:XX:XX:XX:XX:XX", sess_mac.export_json())
 
             html_rep = gui_widgets.generate_service_report_html(
