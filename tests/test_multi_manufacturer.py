@@ -910,6 +910,67 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             conn._thread.join(timeout=2.0)
             conn._loop.close()
 
+    def test_jura_ble_canonical_maintenance_slots_on_coffee_only_profile(self):
+        """BlueFrog mode 0x0004/0x0008 always uses canonical 6-slot wire order even on legacy profiles (e.g. WE6/EF534M)."""
+        from drivers.jura.ble_transport import parse_maintenance_counters, parse_maintenance_percentages
+        from drivers.jura.driver import JuraDriver
+
+        class FakeWe6BleConn:
+            is_jura_ble = True
+            port_name = "ble://jura:SIM-RANDOM"
+
+            def jura_ble_read_about(self):
+                return {
+                    "key": 0x2A,
+                    "bf_version": "V05.08F",
+                    "machine_version": "EF534M V01.03",
+                    "article_number": 15114,
+                    "machine_number": 1234,
+                    "serial_number": 55,
+                    "production_date": "2016-05-06",
+                    "uchi_production_date": "2016-05-05",
+                    "status_bits": 0,
+                }
+
+            def jura_ble_read_status(self, profile_alerts=None):
+                return {"active_bits": [], "alerts": [], "readiness": "Ready", "raw_status_hex": "00"}
+
+            def jura_ble_read_statistics(self, mode=0x0001):
+                # 1=Ristretto(40), 2=Espresso(60), 13=Hotwater(25, non-coffee), 18=2 Espressi(10, double)
+                return {"total_products": 135, "product_counts": {1: 40, 2: 60, 13: 25, 18: 10}}
+
+            def jura_ble_read_maintenance(self, counter_names=None, percent_names=None, timeout=24.0):
+                # Must be called without overriding canonical BlueFrog wire slot order
+                assert counter_names is None
+                assert percent_names is None
+                cnt_raw = struct.pack(">6H", 142, 1, 108, 0, 4940, 0)
+                pct_raw = bytes([40, 0xFF, 30])
+                counters = parse_maintenance_counters(cnt_raw)
+                pcts = parse_maintenance_percentages(pct_raw)
+                return [
+                    {"name": c["name"], "count": c["count"], "percent": pcts.get(c["name"])}
+                    for c in counters
+                ]
+
+        tel = JuraDriver().read_telemetry(FakeWe6BleConn())
+        # total_preparations = 135 (all cycles including hot water)
+        # total_cups = 40 + 60 + (10 * 2) = 120 (doubles counted 2x, hot water excluded)
+        self.assertEqual(tel.total_preparations, 135)
+        self.assertEqual(tel.total_cups, 120)
+        bev_by_code = {b.code: b for b in tel.beverages}
+        self.assertEqual(bev_by_code["0D"].category, "Water")
+        self.assertTrue(bev_by_code["12"].is_double)
+        maint = {m.name: (m.count, m.percent) for m in tel.maintenance}
+        self.assertEqual(
+            maint,
+            {
+                "Cleaning": (142, 40),
+                "FilterChange": (1, None),
+                "Decalc": (108, 30),
+                "CoffeeRinse": (4940, None),
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

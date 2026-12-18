@@ -652,8 +652,8 @@ class JuraBleConnection:
         self,
         mode: int = 0x0001,
         product_mask: int = 0xFFFF,
-        timeout: float = 16.0,
-        poll_interval: float = 0.25,
+        timeout: float = 24.0,
+        poll_interval: float = 0.35,
         retries: int = 2,
     ) -> Optional[bytes]:
         """
@@ -689,10 +689,10 @@ class JuraBleConnection:
                 while loop.time() < deadline:
                     await asyncio.sleep(max(poll_interval, 0.1))
                     # Keep the 10-second BlueFrog P_MODE watchdog alive if a stats read
-                    # takes longer than ~6s (e.g. while the machine is momentarily busy).
+                    # takes longer than ~4s (e.g. older Jura mainboards like WE6 take 12-16s).
                     if (
                         hasattr(self, "_send_heartbeat_unlocked")
-                        and loop.time() - getattr(self, "_last_heartbeat_ts", 0.0) >= 6.0
+                        and loop.time() - getattr(self, "_last_heartbeat_ts", 0.0) >= 4.0
                     ):
                         await self._send_heartbeat_unlocked()
                     try:
@@ -719,8 +719,15 @@ class JuraBleConnection:
                 else:
                     return None
 
-                # BlueFrog TT214H can transiently return ATT error 0x0E (UNLIKELY_ERROR)
-                # on back-to-back GATT reads; retry reading the buffered payload before failing.
+                # Refresh keepalive before reading the 200-byte STATS_DATA buffer
+                # (which itself takes ~2.5s over BLE) and allow a brief settle pause
+                # so BlueFrog TT214H doesn't return transient ATT UNLIKELY_ERROR (14).
+                if (
+                    hasattr(self, "_send_heartbeat_unlocked")
+                    and loop.time() - getattr(self, "_last_heartbeat_ts", 0.0) >= 4.0
+                ):
+                    await self._send_heartbeat_unlocked()
+                await asyncio.sleep(0.15)
                 for data_try in range(3):
                     try:
                         data_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_STATS_DATA)
@@ -756,7 +763,7 @@ class JuraBleConnection:
         self,
         mode: int = 0x0001,
         product_mask: int = 0xFFFF,
-        wait_sec: float = 16.0,
+        wait_sec: float = 24.0,
     ) -> Optional[Dict[str, Any]]:
         """Request and parse product statistics (mode 0x0001 lifetime or 0x0010 daily)."""
         data_dec = self.jura_ble_read_statistics_raw(
@@ -770,7 +777,7 @@ class JuraBleConnection:
         self,
         counter_names: Optional[List[str]] = None,
         percent_names: Optional[List[str]] = None,
-        timeout: float = 14.0,
+        timeout: float = 24.0,
     ) -> List[Dict[str, Any]]:
         """
         Read maintenance cycle counters (mode 0x0004) and remaining percentages

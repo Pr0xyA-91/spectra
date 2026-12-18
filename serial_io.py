@@ -1821,12 +1821,12 @@ class JuraSerialConnection:
     def jura_ble_read_status(self, profile_alerts=None):
         return self._ble_conn.jura_ble_read_status(profile_alerts=profile_alerts) if self._ble_conn is not None else None
 
-    def jura_ble_read_statistics(self, mode: int = 0x0001, product_mask: int = 0xFFFF, wait_sec: float = 16.0):
+    def jura_ble_read_statistics(self, mode: int = 0x0001, product_mask: int = 0xFFFF, wait_sec: float = 24.0):
         return self._ble_conn.jura_ble_read_statistics(
             mode=mode, product_mask=product_mask, wait_sec=wait_sec
         ) if self._ble_conn is not None else None
 
-    def jura_ble_read_maintenance(self, counter_names=None, percent_names=None, timeout: float = 14.0):
+    def jura_ble_read_maintenance(self, counter_names=None, percent_names=None, timeout: float = 24.0):
         if self._ble_conn is None or not hasattr(self._ble_conn, "jura_ble_read_maintenance"):
             return []
         return self._ble_conn.jura_ble_read_maintenance(
