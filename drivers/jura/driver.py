@@ -277,18 +277,31 @@ class JuraDriver(BaseApplianceDriver):
             if hasattr(conn, "jura_ble_read_maintenance"):
                 if progress_cb:
                     progress_cb(0.65, "Requesting Jura BLE maintenance counters & percentages...")
-                c_names = profile.get("maintenance_counters") if isinstance(profile, dict) else None
-                p_names = profile.get("maintenance_percentages") if isinstance(profile, dict) else None
-                raw_maint = conn.jura_ble_read_maintenance(
-                    counter_names=c_names,
-                    percent_names=p_names,
-                ) or []
+                # BlueFrog mode 0x0004/0x0008 always uses the canonical 6-slot wire order
+                # (Cleaning, FilterChange, Decalc, CappuRinse, CoffeeRinse, CappuClean).
+                # Do NOT override slot positions with legacy wired-EEPROM profile labels.
+                raw_maint = conn.jura_ble_read_maintenance() or []
+                profile_mc = profile.get("maintenance_counters") if isinstance(profile, dict) else None
+                profile_mc_low = {str(x).lower() for x in profile_mc} if isinstance(profile_mc, list) else set()
                 for m in raw_maint:
+                    m_name = str(m.get("name", "Maintenance"))
+                    m_count = int(m.get("count", 0))
+                    m_pct = m.get("percent")
+                    # Hide zero-count milk-system slots on coffee-only machines (e.g. WE6)
+                    if (
+                        m_name in ("CappuRinse", "CappuClean")
+                        and m_count == 0
+                        and m_pct is None
+                        and profile_mc_low
+                        and m_name.lower() not in profile_mc_low
+                        and not any("milk" in x or "cappu" in x for x in profile_mc_low)
+                    ):
+                        continue
                     maint_entries.append(
                         MaintenanceMetric(
-                            name=str(m.get("name", "Maintenance")),
-                            count=int(m.get("count", 0)),
-                            percent=m.get("percent"),
+                            name=m_name,
+                            count=m_count,
+                            percent=m_pct,
                         )
                     )
 
@@ -314,7 +327,11 @@ class JuraDriver(BaseApplianceDriver):
                     except (ValueError, TypeError):
                         pass
 
+            from spectra_stats.calibration import is_non_coffee_product
+            from spectra_stats.session import classify_beverage
+
             beverages: List[BeverageCounter] = []
+            coffee_cups = 0
             for code_idx, count in sorted(stats.get("product_counts", {}).items()):
                 # Skip zero-count slots that aren't defined in the machine profile
                 if count == 0 and code_idx not in prod_by_code:
@@ -322,12 +339,17 @@ class JuraDriver(BaseApplianceDriver):
                 hex_code = f"{code_idx:02X}"
                 p_info = prod_by_code.get(code_idx, {})
                 label = p_info.get("name") or f"Product 0x{hex_code}"
+                is_dbl = bool(p_info.get("is_double", False))
+                cnt_int = int(count)
+                if not is_non_coffee_product(label, code_idx):
+                    coffee_cups += (cnt_int * 2) if is_dbl else cnt_int
                 beverages.append(
                     BeverageCounter(
                         code=hex_code,
                         name=label,
-                        count=int(count),
-                        is_double=bool(p_info.get("is_double", False)),
+                        count=cnt_int,
+                        is_double=is_dbl,
+                        category=classify_beverage(label),
                     )
                 )
 
@@ -335,14 +357,16 @@ class JuraDriver(BaseApplianceDriver):
             id_meta = format_jura_ble_identity(about)
 
             total_products = int(stats.get("total_products", 0))
+            total_preps = total_products if total_products > 0 else sum(b.count for b in beverages)
+            total_cups = coffee_cups if beverages else total_preps
             if progress_cb:
                 progress_cb(1.0, "Jura Smart Connect BLE extraction complete.")
             return ApplianceTelemetry(
                 vendor="Jura",
                 model=ident.model,
                 identification=ident,
-                total_cups=total_products,
-                total_preparations=total_products,
+                total_cups=total_cups,
+                total_preparations=total_preps,
                 beverages=beverages,
                 maintenance=maint_entries,
                 switches=ls.get("switches", []),
