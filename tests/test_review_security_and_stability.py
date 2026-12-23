@@ -275,6 +275,41 @@ class TestUpdaterSecurity(unittest.TestCase):
             updater._validate_download_url("http://github.com/Pr0xyA-91/spectra/file.exe")
         with self.assertRaises(updater.UpdateError):
             updater._validate_download_url("https://evil.example/malware.exe")
+        with self.assertRaises(updater.UpdateError):
+            updater._validate_download_url("https://github.com/attacker/evil-repo/releases/download/v1/a.exe")
+        with self.assertRaises(updater.UpdateError):
+            updater._validate_download_url("https://raw.githubusercontent.com/attacker/evil-repo/main/release_manifest.json")
+
+    def test_llama_download_rejects_missing_sha256(self):
+        from spectra_hmi.llama_service import HmiLlamaMixin
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ok, msg = HmiLlamaMixin._download_file_resumable(
+                url="https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
+                dest_path=os.path.join(tmpdir, "model.gguf"),
+                expected_size=1024,
+                expected_sha256="",
+                phase_label="test",
+                model_id="gemma3:1b",
+            )
+            self.assertFalse(ok)
+            self.assertIn("SHA-256", msg)
+
+    def test_hmi_resolve_paths_skips_symlinks(self):
+        from hmi_inspector import KalermHmiInspector
+        with tempfile.TemporaryDirectory() as tmpdir:
+            outside = os.path.join(tmpdir, "outside_secret.bin")
+            with open(outside, "wb") as f:
+                f.write(b"\x7fELF" + b"\x00" * 64)
+            scan_dir = os.path.join(tmpdir, "pkg")
+            os.makedirs(scan_dir)
+            os.symlink(outside, os.path.join(scan_dir, "escape.bin"))
+            insp = KalermHmiInspector.__new__(KalermHmiInspector)
+            insp.binary_path = ""
+            insp.signature_path = None
+            insp.companion_ctr_bin = None
+            insp._resolve_paths(scan_dir)
+            self.assertEqual(insp.binary_path, scan_dir)
+            self.assertIsNone(insp.companion_ctr_bin)
 
     def test_safe_extract_tarball_blocks_symlinks_hardlinks_and_traversal(self):
         with tempfile.TemporaryDirectory() as tmpdir:

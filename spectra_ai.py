@@ -657,10 +657,12 @@ def _query_llama_json(
     }
 
     payload = json.dumps(req_body).encode("utf-8")
+    req_headers = {"Content-Type": "application/json", "User-Agent": "SPECTRA-Direct-Llama"}
+    req_headers.update(hmi_inspector.KalermHmiInspector.get_llama_auth_headers())
     req = urllib.request.Request(
         "http://127.0.0.1:11435/v1/chat/completions",
         data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "SPECTRA-Direct-Llama"},
+        headers=req_headers,
     )
     t_start = time.time()
     t_first_tok: Optional[float] = None

@@ -15,6 +15,7 @@ import {
   UploadCloud,
   ExternalLink,
 } from 'lucide-react';
+import { safeExternalUrl } from '../../utils/urlSafety';
 
 function GuidedProbeView({
   theme,
@@ -820,11 +821,11 @@ function GuidedProbeView({
               }`}
             >
               <div>{contributeNotice.msg}</div>
-              {contributeNotice.url && (
+              {safeExternalUrl(contributeNotice.url) && (
                 <a
-                  href={contributeNotice.url}
+                  href={safeExternalUrl(contributeNotice.url)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 underline text-[#00F0FF] hover:text-cyan-200 break-all"
                 >
                   <ExternalLink className="w-3 h-3 flex-shrink-0" />

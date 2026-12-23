@@ -124,17 +124,21 @@ class PostCloudAiRoutesMixin:
             if bundle is None and raw_data:
                 bundle = raw_data
             elif bundle is None and file_path:
-                abs_p = os.path.abspath(str(file_path))
+                raw_fp = str(file_path)
+                if os.path.islink(raw_fp):
+                    self._send_json({"success": False, "error": "Access denied: symlink capture paths are not permitted."}, status=403)
+                    return True
+                real_p = os.path.realpath(raw_fp)
                 with _capture_cache_lock:
-                    is_known_written = abs_p in _written_capture_paths
+                    is_known_written = real_p in _written_capture_paths
                 if not is_known_written:
                     self._send_json({"success": False, "error": "Access denied: file_path must be a SPECTRA-recorded capture bundle."}, status=403)
                     return True
-                if not os.path.isfile(abs_p):
-                    self._send_json({"success": False, "error": f"File not found: {abs_p}"})
+                if not os.path.isfile(real_p):
+                    self._send_json({"success": False, "error": f"File not found: {real_p}"})
                     return True
                 try:
-                    with open(abs_p, "r", encoding="utf-8") as f:
+                    with open(real_p, "r", encoding="utf-8") as f:
                         bundle = json.load(f)
                 except Exception as e:
                     self._send_json({"success": False, "error": f"Failed to read capture bundle: {e}"})

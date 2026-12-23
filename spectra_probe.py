@@ -1738,6 +1738,7 @@ def upload_capture_to_community_repo(
         return False, "Authentication missing: please sign in with GitHub or provide an access token.", web_url
 
     # 3. Format payload: direct issue body vs Gist fallback (65,536 char limit)
+    import spectra_engine
     sanitized_data = json.loads(json.dumps(data, ensure_ascii=False))
     if isinstance(sanitized_data, dict):
         # Ensure required spectra-captures catalog root keys are always present
@@ -1748,6 +1749,8 @@ def upload_capture_to_community_repo(
         meta_obj.setdefault("timestamp", timestamp)
         meta_obj.setdefault("spectra_build", str(build_val))
         meta_obj.setdefault("probe_version", f"Build {build_val}")
+        if meta_obj.get("port"):
+            meta_obj["port"] = spectra_engine.redact_ble_mac(str(meta_obj["port"]))
         if not isinstance(sanitized_data.get("identity"), dict):
             sanitized_data["identity"] = dict(ident)
         if not isinstance(sanitized_data.get("gateways"), dict):
@@ -1769,7 +1772,9 @@ def upload_capture_to_community_repo(
                 github_auth.sanitize_issue_text(str(ln), max_chars=500)
                 for ln in sanitized_data["joe_ground_truth"]["raw_lines"]
             ]
-    json_str = github_auth.sanitize_issue_text(json.dumps(sanitized_data, indent=2, ensure_ascii=False), max_chars=250000)
+    json_str = spectra_engine.redact_ble_mac(
+        github_auth.sanitize_issue_text(json.dumps(sanitized_data, indent=2, ensure_ascii=False), max_chars=250000)
+    )
     direct_body = (
         header +
         fix_section +

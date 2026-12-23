@@ -41,7 +41,7 @@ fn contains_whole_token(haystack: &str, needle: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = abs + 1;
+        start = abs + haystack[abs..].chars().next().map_or(1, char::len_utf8);
         if start >= haystack.len() {
             break;
         }
@@ -149,5 +149,8 @@ mod tests {
         // Token-bounded model matching: E6 must not match E60 or WE6
         assert!(!matches_connected_machine("EF532M", &[], "E60", "", "", "E6"));
         assert!(!matches_connected_machine("EF532M", &[], "WE6 (EA)", "", "", "E6"));
+        // Non-ASCII multi-byte UTF-8 safety in contains_whole_token (must never panic on char boundary)
+        assert!(!contains_whole_token("aé", "é"));
+        assert!(contains_whole_token("a é", "é"));
     }
 }

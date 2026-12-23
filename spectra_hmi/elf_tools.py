@@ -177,7 +177,7 @@ class HmiElfMixin:
 
             for f in sorted(candidates):
                 fpath = os.path.join(target, f)
-                if not os.path.isfile(fpath):
+                if os.path.islink(fpath) or not os.path.isfile(fpath):
                     continue
                 if f.endswith(".apk"):
                     apk_cands.append(fpath)
@@ -206,21 +206,23 @@ class HmiElfMixin:
                 self.binary_path = target
 
             sig_cand = os.path.join(target, "KLM_SIGN.pem")
-            if os.path.isfile(sig_cand):
+            if not os.path.islink(sig_cand) and os.path.isfile(sig_cand):
                 self.signature_path = sig_cand
         else:
             self.binary_path = target
             parent = os.path.dirname(target)
             if parent and os.path.isdir(parent):
                 sig_cand = os.path.join(parent, "KLM_SIGN.pem")
-                if os.path.isfile(sig_cand):
+                if not os.path.islink(sig_cand) and os.path.isfile(sig_cand):
                     self.signature_path = sig_cand
                 if not target.endswith(".bin"):
                     try:
                         for f in os.listdir(parent):
                             if f.endswith(".bin"):
-                                self.companion_ctr_bin = os.path.join(parent, f)
-                                break
+                                cand_bin = os.path.join(parent, f)
+                                if not os.path.islink(cand_bin) and os.path.isfile(cand_bin):
+                                    self.companion_ctr_bin = cand_bin
+                                    break
                     except Exception:
                         pass
 

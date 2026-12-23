@@ -407,6 +407,10 @@ class PostHardwareRoutesMixin:
                             ollama_model=ollama_model,
                         )
 
+                    if isinstance(bundle, dict) and isinstance(bundle.get("metadata"), dict) and bundle["metadata"].get("port"):
+                        from spectra_engine import redact_ble_mac
+                        bundle["metadata"]["port"] = redact_ble_mac(str(bundle["metadata"]["port"]))
+
                     capture_id = uuid.uuid4().hex[:12]
                     with _capture_cache_lock:
                         _cached_captures[capture_id] = bundle
@@ -479,12 +483,25 @@ class PostHardwareRoutesMixin:
                             })
                             return True
 
-                        with open(saved_path, "w", encoding="utf-8", newline="") as f:
-                            json.dump(bundle, f, indent=2, ensure_ascii=False)
+                        if os.path.islink(saved_path):
+                            raise OSError("Refusing to overwrite symlink destination")
+                        import tempfile
+                        save_dir = os.path.dirname(os.path.abspath(saved_path)) or "."
+                        tmp_fd, tmp_path = tempfile.mkstemp(prefix=".spectra_cap_", suffix=".tmp", dir=save_dir)
+                        try:
+                            with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as f:
+                                json.dump(bundle, f, indent=2, ensure_ascii=False)
+                            os.replace(tmp_path, saved_path)
+                        except Exception:
+                            try:
+                                os.remove(tmp_path)
+                            except OSError:
+                                pass
+                            raise
                         with _capture_cache_lock:
-                            abs_saved = os.path.abspath(saved_path)
-                            if abs_saved not in _written_capture_paths:
-                                _written_capture_paths.append(abs_saved)
+                            real_saved = os.path.realpath(saved_path)
+                            if real_saved not in _written_capture_paths:
+                                _written_capture_paths.append(real_saved)
                         self._send_json({
                             "success": True,
                             "saved_path": saved_path,
@@ -944,6 +961,7 @@ class PostHardwareRoutesMixin:
                     })
                     return True
 
+                from spectra_engine import redact_ble_mac
                 clean_art = article_number if article_number.upper() not in ("", "N/A", "UNKNOWN", "NONE") else ""
                 bundle = {
                     "schema": "spectra.sensor_map.v1",
@@ -953,7 +971,7 @@ class PostHardwareRoutesMixin:
                         "timestamp": datetime.datetime.now().isoformat(),
                         "spectra_build": _ver.BUILD_NUMBER,
                         "probe_version": "guided_probe_v1",
-                        "port": port or "UNKNOWN",
+                        "port": redact_ble_mac(str(port or "UNKNOWN")),
                     },
                     "identity": {
                         "manufacturer": manufacturer,
@@ -1053,8 +1071,12 @@ class PostHardwareRoutesMixin:
                 if not allowed:
                     self._send_json({"success": False, "error": "Access denied: HMI input path outside approved folders"}, status=403)
                     return True
-                fmt = body.get("format") or "md"
-                target_locale = body.get("locale") or "cs-CZ"
+                fmt = str(body.get("format") or "md").strip().lower()
+                if fmt not in ("md", "html", "pdf"):
+                    self._send_json({"success": False, "error": "Unsupported report format (expected md, html, or pdf)"}, status=400)
+                    return True
+                raw_locale = str(body.get("locale") or "cs-CZ").strip()
+                target_locale = re.sub(r"[^A-Za-z0-9_-]", "", raw_locale)[:16] or "cs-CZ"
                 out_path = body.get("output_path")
                 save_dialog = bool(body.get("save_dialog", False))
                 used_save_dialog = False
@@ -1204,9 +1226,9 @@ class PostHardwareRoutesMixin:
 
         # 18. API: Push Frontend Client-Side Error to Debug Buffer
         elif url.path == "/api/debug/client_error":
-            msg = data.get("message", "Unknown client-side error")
-            details = data.get("details", "")
-            src = data.get("source", "FRONTEND")
+            msg = str(data.get("message", "Unknown client-side error"))[:2048]
+            details = str(data.get("details", ""))[:16384]
+            src = str(data.get("source", "FRONTEND"))[:64]
             log_debug_event("ERROR", src, msg, details)
             self._send_json({"success": True})
             return True
