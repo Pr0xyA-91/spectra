@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -563,14 +564,35 @@ _ALLOWED_DOWNLOAD_HOSTS = {
 }
 
 
+_REPO_SCOPED_HOSTS = {
+    "github.com",
+    "raw.githubusercontent.com",
+    "codeload.github.com",
+    "api.github.com",
+}
+
+
 def _validate_download_url(url: str) -> str:
-    """Validate that update download URLs use HTTPS on trusted GitHub hosts."""
+    """Validate that update download URLs use HTTPS on trusted GitHub hosts and expected repo paths."""
     from tls_utils import validate_download_url
 
     ok, _ = validate_download_url(url, _ALLOWED_DOWNLOAD_HOSTS, allow_subdomains=False)
     if not ok:
         raise UpdateError(f"Untrusted update download URL rejected: {url}")
-    return (url or "").strip()
+    cleaned = (url or "").strip()
+    parsed = urllib.parse.urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if host in _REPO_SCOPED_HOSTS:
+        path_lower = (parsed.path or "").lower()
+        repo_lower = PUBLIC_REPO.lower().strip("/")
+        allowed_prefixes = (
+            f"/{repo_lower}/",
+            f"/{repo_lower}.git",
+            f"/repos/{repo_lower}/",
+        )
+        if not any(path_lower.startswith(pfx) for pfx in allowed_prefixes):
+            raise UpdateError(f"Update download URL outside trusted repository '{PUBLIC_REPO}': {url}")
+    return cleaned
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -753,17 +775,29 @@ def _apply_windows_update(
     os._exit(0)
 
 
+_MAX_TARBALL_EXTRACT_BYTES = 512 * 1024 * 1024  # 512 MiB decompression-bomb cap
+_MAX_TARBALL_MEMBERS = 10000
+
+
 def _safe_extract_tarball(tar_path: str, dest_dir: str) -> str:
-    """Safely extract GitHub tarball to dest_dir, preventing path/link traversal, returning root folder."""
+    """Safely extract GitHub tarball to dest_dir, preventing path/link traversal and zip bombs."""
     abs_dest = os.path.realpath(dest_dir)
     root_name = ""
     with tarfile.open(tar_path, "r:gz") as tf:
         members = tf.getmembers()
+        if len(members) > _MAX_TARBALL_MEMBERS:
+            raise UpdateError(f"Update tarball exceeds maximum member count ({len(members)} > {_MAX_TARBALL_MEMBERS})")
+        total_bytes = 0
         for member in members:
             if not root_name and "/" in member.name:
                 root_name = member.name.split("/", 1)[0]
             if member.issym() or member.islnk() or member.isdev() or member.isfifo():
                 raise UpdateError(f"Unsupported special tarball entry: {member.name}")
+            if member.size < 0:
+                raise UpdateError(f"Invalid negative tarball entry size: {member.name}")
+            total_bytes += member.size
+            if total_bytes > _MAX_TARBALL_EXTRACT_BYTES:
+                raise UpdateError(f"Update tarball exceeds maximum uncompressed size ({_MAX_TARBALL_EXTRACT_BYTES} bytes)")
             target = os.path.realpath(os.path.join(abs_dest, member.name))
             if target != abs_dest and not target.startswith(abs_dest + os.sep):
                 raise UpdateError(f"Unsafe tarball member path detected: {member.name}")

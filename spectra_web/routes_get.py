@@ -648,12 +648,25 @@ class GetRoutesMixin:
                         })
                         return True
 
-                    with open(saved_path, "w", encoding="utf-8", newline="") as f:
-                        f.write(content)
+                    if os.path.islink(saved_path):
+                        raise OSError("Refusing to overwrite symlink destination")
+                    import tempfile
+                    save_dir = os.path.dirname(os.path.abspath(saved_path)) or "."
+                    tmp_fd, tmp_path = tempfile.mkstemp(prefix=".spectra_exp_", suffix=".tmp", dir=save_dir)
+                    try:
+                        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as f:
+                            f.write(content)
+                        os.replace(tmp_path, saved_path)
+                    except Exception:
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+                        raise
                     with _capture_cache_lock:
-                        abs_saved = os.path.abspath(saved_path)
-                        if abs_saved not in _written_capture_paths:
-                            _written_capture_paths.append(abs_saved)
+                        real_saved = os.path.realpath(saved_path)
+                        if real_saved not in _written_capture_paths:
+                            _written_capture_paths.append(real_saved)
                     self._send_json({
                         "success": True,
                         "saved_path": saved_path,
