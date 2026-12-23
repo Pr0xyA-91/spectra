@@ -77,17 +77,14 @@ export default function App() {
     const handleWindowClose = () => {
       try {
         const payload = JSON.stringify({ reason: 'window_closed' });
-        if (navigator.sendBeacon) {
-          navigator.sendBeacon('/api/app/close', payload);
-          navigator.sendBeacon('/api/app/window_closed', payload);
-        } else {
-          fetch('/api/app/close', {
-            method: 'POST',
-            keepalive: true,
-            headers: { 'Content-Type': 'application/json' },
-            body: payload,
-          }).catch(() => {});
-        }
+        const opts = {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+        };
+        fetch('/api/app/close', opts).catch(() => {});
+        fetch('/api/app/window_closed', opts).catch(() => {});
       } catch {
         // Ignore during teardown
       }
