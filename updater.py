@@ -261,9 +261,7 @@ def verify_release_manifest_signature(
 ) -> Tuple[bool, str]:
     """
     Verify Ed25519 signature on `release_manifest.json` using `offset_db_sync`.
-    - When `trusted_keys` is non-empty: fail-closed, requires valid `key_id` + `signature_b64`.
-    - When `trusted_keys` is empty (pre-pinning transitional mode): allows unsigned manifests
-      (`unsigned_transitional`), but rejects any manifest claiming a signature without a trusted key.
+    Always fails closed: requires a trusted pinned key, valid `key_id`, and valid `signature_b64`.
     """
     if not isinstance(manifest, dict):
         return False, "Manifest must be a JSON object"
@@ -273,9 +271,7 @@ def verify_release_manifest_signature(
     key_id = str(manifest.get("key_id") or "").strip()
 
     if not keys:
-        if sig_b64:
-            return False, "Untrusted key_id"
-        return True, "unsigned_transitional"
+        return False, "No trusted public keys configured for release_manifest.json"
 
     if not key_id or not sig_b64:
         return False, "Missing key_id or signature_b64 on release_manifest.json"

@@ -677,6 +677,7 @@ fn spawn_python_backend(
     port: u16,
     gw_port: u16,
     sidecar_nonce: &str,
+    api_token: &str,
 ) -> Result<Child, String> {
     let (python_bin, is_embedded) = resolve_python_executable(app_root);
     shell_log(&format!(
@@ -699,7 +700,8 @@ fn spawn_python_backend(
         .stderr(Stdio::piped())
         .env("SPECTRA_NATIVE_SHELL", "1")
         .env("SPECTRA_GATEWAY_PORT", gw_port.to_string())
-        .env("SPECTRA_SIDECAR_NONCE", sidecar_nonce);
+        .env("SPECTRA_SIDECAR_NONCE", sidecar_nonce)
+        .env("SPECTRA_API_TOKEN", api_token);
 
     if is_embedded {
         cmd.env("PYTHONNOUSERSITE", "1");
@@ -752,7 +754,7 @@ fn spawn_python_backend(
     Ok(child)
 }
 
-fn verify_sidecar_nonce(port: u16, expected_nonce: &str) -> Result<bool, String> {
+fn verify_sidecar_nonce(port: u16, expected_nonce: &str, api_token: &str) -> Result<bool, String> {
     use std::io::Read;
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(150)) {
@@ -763,7 +765,7 @@ fn verify_sidecar_nonce(port: u16, expected_nonce: &str) -> Result<bool, String>
     let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
 
     let req = format!(
-        "GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        "GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Spectra-Token: {api_token}\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(req.as_bytes()).is_err() || stream.flush().is_err() {
         return Ok(false);
@@ -807,13 +809,17 @@ fn verify_sidecar_nonce(port: u16, expected_nonce: &str) -> Result<bool, String>
     ))
 }
 
-fn send_shutdown_signal(port: u16) {
+fn send_shutdown_signal(port: u16, api_token: Option<&str>) {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let body = br#"{"reason":"shell_exit","immediate":true}"#;
     if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
         let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+        let token_hdr = api_token
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("X-Spectra-Token: {t}\r\n"))
+            .unwrap_or_default();
         let req = format!(
-            "POST /api/app/close HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /api/app/close HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{token_hdr}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
         let _ = stream.write_all(req.as_bytes());
@@ -822,9 +828,9 @@ fn send_shutdown_signal(port: u16) {
     }
 }
 
-fn stop_backend(child_slot: &Arc<Mutex<Option<Child>>>, port: Option<u16>) {
+fn stop_backend(child_slot: &Arc<Mutex<Option<Child>>>, port: Option<u16>, api_token: Option<&str>) {
     if let Some(p) = port {
-        send_shutdown_signal(p);
+        send_shutdown_signal(p, api_token);
     }
     let mut guard = match child_slot.lock() {
         Ok(g) => g,
@@ -869,6 +875,7 @@ fn stop_backend(child_slot: &Arc<Mutex<Option<Child>>>, port: Option<u16>) {
 fn wait_for_backend_ready(
     port: u16,
     expected_nonce: &str,
+    api_token: &str,
     child_slot: &Arc<Mutex<Option<Child>>>,
     stop_flag: &Arc<AtomicBool>,
     timeout: Duration,
@@ -880,7 +887,7 @@ fn wait_for_backend_ready(
             return Err("Startup cancelled".to_string());
         }
 
-        match verify_sidecar_nonce(port, expected_nonce) {
+        match verify_sidecar_nonce(port, expected_nonce, api_token) {
             Ok(true) => return Ok(()),
             Ok(false) => {}
             Err(err) => return Err(err),
@@ -1181,6 +1188,7 @@ fn main() {
     let child_slot: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
     let stop_flag = Arc::new(AtomicBool::new(false));
     let mut managed_sidecar_port: Option<u16> = None;
+    let mut managed_api_token: Option<String> = None;
     let mut gateway_runtime: Option<tokio::runtime::Runtime> = None;
     let mut gateway_handle: Option<GatewayHandle> = None;
     let mut gateway_boot_error: Option<String> = None;
@@ -1202,10 +1210,21 @@ fn main() {
             .build()
         {
             Ok(rt) => {
+                let api_token_res = generate_sidecar_nonce();
+                let api_token_opt = match api_token_res {
+                    Ok(t) => Some(t),
+                    Err(err) => {
+                        gateway_boot_error = Some(err);
+                        None
+                    }
+                };
+                if let Some(api_token) = api_token_opt {
+                managed_api_token = Some(api_token.clone());
                 let gw_cfg = GatewayConfig {
                     app_root: root.clone(),
                     pure_rust: use_pure_rust,
                     bind_port: cfg.port.or(Some(0)),
+                    api_token: Some(api_token.clone()),
                     ..Default::default()
                 };
                 match rt.block_on(start_gateway_server(gw_cfg)) {
@@ -1225,11 +1244,12 @@ fn main() {
                                 };
                                 if !sidecar_nonce.is_empty() {
                                 let root_bg = root.clone();
+                                let api_token_bg = api_token.clone();
                                 let child_slot_bg = Arc::clone(&child_slot);
                                 let stop_flag_bg = Arc::clone(&stop_flag);
                                 let sidecar_tx = handle.clone_sidecar_sender();
                                 std::thread::spawn(move || {
-                                    match spawn_python_backend(&root_bg, sidecar_port, gw_port, &sidecar_nonce) {
+                                    match spawn_python_backend(&root_bg, sidecar_port, gw_port, &sidecar_nonce, &api_token_bg) {
                                         Ok(child) => {
                                             if let Ok(mut g) = child_slot_bg.lock() {
                                                 *g = Some(child);
@@ -1237,6 +1257,7 @@ fn main() {
                                             match wait_for_backend_ready(
                                                 sidecar_port,
                                                 &sidecar_nonce,
+                                                &api_token_bg,
                                                 &child_slot_bg,
                                                 &stop_flag_bg,
                                                 Duration::from_secs(20),
@@ -1267,6 +1288,9 @@ fn main() {
                         gateway_boot_error = Some(e);
                         None
                     }
+                }
+                } else {
+                    None
                 }
             }
             Err(e) => {
@@ -1350,7 +1374,7 @@ fn main() {
                 capture_window_state(&window, &mut win_state);
                 save_window_state(state_path.as_deref(), &win_state);
                 stop_flag_loop.store(true, Ordering::Relaxed);
-                stop_backend(&child_slot_loop, managed_sidecar_port);
+                stop_backend(&child_slot_loop, managed_sidecar_port, managed_api_token.as_deref());
                 if let Some(gh) = gateway_handle.take() {
                     gh.shutdown();
                 }
@@ -1360,7 +1384,7 @@ fn main() {
             Event::LoopDestroyed => {
                 save_window_state(state_path.as_deref(), &win_state);
                 stop_flag_loop.store(true, Ordering::Relaxed);
-                stop_backend(&child_slot_loop, managed_sidecar_port);
+                stop_backend(&child_slot_loop, managed_sidecar_port, managed_api_token.as_deref());
                 if let Some(gh) = gateway_handle.take() {
                     gh.shutdown();
                 }
