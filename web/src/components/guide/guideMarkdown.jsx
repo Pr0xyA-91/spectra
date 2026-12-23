@@ -476,13 +476,26 @@ function resolveGuideImageSrc(rawSrc) {
   if (!rawSrc || typeof rawSrc !== 'string') return '';
   const trimmed = rawSrc.trim();
   if (!trimmed) return '';
-  // Reject protocol-relative URLs (//...) and external schemes (http:, https:, javascript:, data:, etc.)
+  // Reject backslashes, control chars, protocol-relative URLs (//...), and external schemes
+  if (trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return '';
   if (trimmed.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
     return '';
   }
-  if (trimmed.startsWith('/guide/')) return trimmed;
-  if (trimmed.startsWith('/')) return '';
-  return `/guide/${trimmed.replace(/^\.\//, '')}`;
+  let candidate = '';
+  if (trimmed.startsWith('/guide/')) {
+    candidate = trimmed;
+  } else if (trimmed.startsWith('/')) {
+    return '';
+  } else {
+    candidate = `/guide/${trimmed.replace(/^\.\//, '')}`;
+  }
+  try {
+    const resolved = new URL(candidate, 'http://local');
+    if (!resolved.pathname.startsWith('/guide/')) return '';
+    return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  } catch {
+    return '';
+  }
 }
 
 export function GuideChapterRenderer({

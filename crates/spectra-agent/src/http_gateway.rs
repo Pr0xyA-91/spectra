@@ -292,6 +292,17 @@ pub async fn start_gateway_server(cfg: GatewayConfig) -> Result<GatewayHandle, S
     })
 }
 
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
 impl GatewayShared {
     fn push_log(&self, level: &str, source: &str, message: String, details: String) {
         if let Ok(mut guard) = self.logs.lock() {
@@ -300,10 +311,10 @@ impl GatewayShared {
             }
             guard.push_back(DebugLogEntry {
                 timestamp: format_timestamp_hms(),
-                level: level.to_string(),
-                source: source.to_string(),
-                message,
-                details,
+                level: truncate_utf8(level, 16),
+                source: truncate_utf8(source, 64),
+                message: truncate_utf8(&message, 2048),
+                details: truncate_utf8(&details, 16384),
             });
         }
     }
@@ -608,9 +619,9 @@ fn sanitize_safe_subpath(root: &Path, req_rel: &str) -> Option<PathBuf> {
 
 async fn read_limited_body(body: Incoming) -> Result<Bytes, Box<Response<GatewayBody>>> {
     let limited = Limited::new(body, MAX_REQUEST_BODY_BYTES);
-    match limited.collect().await {
-        Ok(collected) => Ok(collected.to_bytes()),
-        Err(err) => {
+    match tokio::time::timeout(GATEWAY_IO_TIMEOUT, limited.collect()).await {
+        Ok(Ok(collected)) => Ok(collected.to_bytes()),
+        Ok(Err(err)) => {
             let msg = err.to_string();
             if msg.contains("length limit exceeded") {
                 Err(Box::new(json_response(
@@ -624,6 +635,10 @@ async fn read_limited_body(body: Incoming) -> Result<Bytes, Box<Response<Gateway
                 )))
             }
         }
+        Err(_) => Err(Box::new(json_response(
+            StatusCode::REQUEST_TIMEOUT,
+            &json!({"success": false, "error": "Request body read timed out"}),
+        ))),
     }
 }
 
@@ -1058,12 +1073,26 @@ async fn proxy_to_sidecar(
         let _ = conn.await;
     });
 
+    let mut connection_nominated: Vec<String> = Vec::new();
+    for val in req_headers.get_all(http::header::CONNECTION) {
+        if let Ok(s) = val.to_str() {
+            for tok in s.split(',') {
+                let name = tok.trim().to_ascii_lowercase();
+                if !name.is_empty() {
+                    connection_nominated.push(name);
+                }
+            }
+        }
+    }
+
     let mut builder = Request::builder().method(method).uri(target);
     for (k, v) in req_headers {
+        let k_lower = k.as_str().to_ascii_lowercase();
         if k == http::header::HOST
             || k == http::header::CONNECTION
             || k == http::header::TRANSFER_ENCODING
             || k == http::header::CONTENT_LENGTH
+            || connection_nominated.iter().any(|n| n == &k_lower)
         {
             continue;
         }
@@ -1116,6 +1145,7 @@ async fn proxy_to_sidecar(
     let (mut parts, body) = upstream_resp.into_parts();
     parts.headers.remove(http::header::CONNECTION);
     parts.headers.remove(http::header::TRANSFER_ENCODING);
+    parts.headers.remove("x-spectra-nonce");
     attach_security_headers(&mut parts.headers);
     let streamed_body: GatewayBody = UpstreamStreamBody(body).boxed();
     Response::from_parts(parts, streamed_body)
