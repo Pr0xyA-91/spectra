@@ -832,6 +832,100 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             conn.close()
             self.assertFalse(conn.is_open)
 
+    def test_efsp_tier1_telegrams_transport_and_usb_vid_pids(self):
+        """Verify EFSP Tier 1 read-only telegrams (SMS/SMF/SEA/SEG/SRE), SER 0..255, SetBaudrate, NACKs, retries, and VID/PIDs."""
+        from drivers.nivona.driver import build_efsp_telegram
+
+        drv = NivonaDriver()
+        self.assertEqual(drv.supported_baudrates, [9600, 38400, 460800])
+
+        # 1. Demo EFSP round-trip for all new Tier 1 read-only telegrams
+        conn = serial_io.JuraSerialConnection("DEMO / SIMULATION (Nivona NICR768)")
+        try:
+            sms = drv.efsp_query_readonly(conn, "SMS 0")
+            self.assertTrue(sms["ok"])
+            self.assertEqual(sms["text"], "READY")
+
+            smf_on = drv.efsp_query_readonly(conn, "SMF 1")
+            self.assertTrue(smf_on["ok"])
+            self.assertEqual(smf_on["state"], 1)
+            smf_off = drv.efsp_query_readonly(conn, "SMF 2")
+            self.assertTrue(smf_off["ok"])
+            self.assertEqual(smf_off["state"], 0)
+
+            sea = drv.efsp_query_readonly(conn, "SEA 0")
+            self.assertTrue(sea["ok"])
+            self.assertEqual(sea["id_type"], 0)
+            self.assertIn("SIM-GUID", sea["identification_ascii"])
+
+            seg = drv.efsp_query_readonly(conn, "SEG")
+            self.assertTrue(seg["ok"])
+            self.assertEqual((seg["d0"], seg["d1"]), (0x01, 0x00))
+
+            sre = drv.efsp_query_readonly(conn, "SRE")
+            self.assertTrue(sre["ok"])
+            self.assertTrue(sre["legacy"])
+            self.assertEqual(sre["byte_count"], 256)
+
+            # SER cap lifted from 0..15 to 0..255 (block 20 valid; 256 rejected)
+            conn._nivona_mock.blocks[20] = bytes([0xA5]) * 256
+            ser20 = drv.efsp_query_readonly(conn, "SER 20")
+            self.assertTrue(ser20["ok"])
+            self.assertEqual(ser20["block"], 20)
+            self.assertEqual(ser20["byte_count"], 256)
+            with self.assertRaises(ValueError):
+                drv.efsp_query_readonly(conn, "SER 256")
+
+            # Write/actuator commands remain strictly refused
+            for forbidden in ("SEW 0", "SMO 1", "SEY 1", "STR", "STS"):
+                with self.assertRaises(ValueError):
+                    drv.efsp_query_readonly(conn, forbidden)
+
+            # SetBaudrate negotiation ('S' 'R' <u32 BE baud> <u16 BE opt> <chk> 'E')
+            self.assertTrue(drv.efsp_set_baudrate(conn, 460800))
+            self.assertEqual(conn.baudrate, 460800)
+            with self.assertRaises(ValueError):
+                drv.efsp_set_baudrate(conn, 115200)
+        finally:
+            conn.close()
+
+        # 2. Fast-exit on 3-byte ('SNE') and 4-byte ('SN\xb1E') NACK without retrying,
+        #    and retry recovery on transient checksum corruption
+        class ScriptedEfspConn:
+            def __init__(self, responses):
+                self._responses = list(responses)
+                self.writes = 0
+
+            def write(self, data: bytes) -> int:
+                self.writes += 1
+                return len(data)
+
+            def read(self, max_bytes: int = 1024, timeout_sec: float = 0.5) -> bytes:
+                return self._responses.pop(0) if self._responses else b""
+
+        pkt = build_efsp_telegram(ord("E"), ord("G"))
+        nack3 = ScriptedEfspConn([b"SNE", build_efsp_telegram(ord("E"), ord("G"), b"\x01\x02")])
+        self.assertIsNone(drv._efsp_xfer(nack3, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0))
+        self.assertEqual(nack3.writes, 1)
+
+        nack4 = ScriptedEfspConn([b"SN\xb1E", build_efsp_telegram(ord("E"), ord("G"), b"\x01\x02")])
+        self.assertIsNone(drv._efsp_xfer(nack4, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0))
+        self.assertEqual(nack4.writes, 1)
+
+        good_seg = build_efsp_telegram(ord("E"), ord("G"), b"\x05\x0A")
+        bad_seg = bytearray(good_seg)
+        bad_seg[-2] ^= 0xFF
+        flaky = ScriptedEfspConn([bytes(bad_seg), good_seg])
+        res = drv._efsp_xfer(flaky, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0)
+        self.assertEqual(res, good_seg)
+        self.assertEqual(flaky.writes, 2)
+
+        # 3. USB VID/PID adapter discovery for FCS4040 & EF651
+        self.assertEqual(serial_io.identify_known_usb_adapter(0x0483, 0xA115), "Franke FCS4040 Serial Adapter")
+        self.assertEqual(serial_io.identify_known_usb_adapter(0x152A, 0x85A0), "EF651 USBIO Service Interface")
+        self.assertEqual(serial_io.identify_known_usb_adapter(0x1FC9, 0x000C), "EF651 LPC DFU Interface")
+        self.assertIsNone(serial_io.identify_known_usb_adapter(0x1234, 0x5678))
+        self.assertEqual(serial_io._windows_port_rank("COM5 (Franke FCS4040 Serial Adapter)"), 0)
 
     def test_jura_ble_statistics_stale_ack_and_retry(self):
         """Verify JuraBleConnection ignores stale previous-mode ACKs and retries transient 0x0F / ATT 0x0e errors."""
@@ -846,6 +940,7 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
         )
 
         key = 0x0A
+        # Expected maintenance payload: Cleaning=1, FilterChange=10, Decalc=0, CappuRinse=536, CoffeeRinse=5030, CappuClean=14
         maint_plain = struct.pack(">6H", 1, 10, 0, 536, 5030, 14)
         maint_enc = jura_ble_crypt(maint_plain, key)
 
@@ -854,8 +949,10 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
                 self.is_connected = True
                 self.writes = 0
                 self.cmd_reads = [
+                    # Attempt 1: stale mode-0x01 completion ACK (must be ignored), then transient 0x0F error
                     jura_ble_crypt(bytes([0x0E, 0x01, 0xFF, 0xFF, 0xFF]), key),
                     jura_ble_crypt(bytes([0x0F, 0x04, 0xFF, 0xFF, 0xFF]), key),
+                    # Attempt 2: in-progress echo, then valid mode-0x04 completion ACK
                     jura_ble_crypt(bytes([key, 0x00, 0x04, 0xFF, 0xFF]), key),
                     jura_ble_crypt(bytes([0x0E, 0x04, 0xFF, 0xFF, 0xFF]), key),
                 ]
