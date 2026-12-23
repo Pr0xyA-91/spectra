@@ -215,7 +215,7 @@ class NivonaDriver(BaseApplianceDriver):
 
     vendor: str = "Nivona"
     name: str = "Nivona CafeRomatica Module"
-    supported_baudrates: List[int] = [9600, 38400]
+    supported_baudrates: List[int] = [9600, 38400, 460800]
     capabilities: ApplianceCapabilities = ApplianceCapabilities(
         has_live_sensors=True,
         has_thermal_sensors=True,
@@ -239,54 +239,75 @@ class NivonaDriver(BaseApplianceDriver):
         expected_len: int,
         timeout: float = 0.6,
         check_crc: bool = True,
+        retries: int = 1,
+        retry_delay: float = 0.1,
     ) -> Optional[bytes]:
         """Transmit an EFSP binary telegram and read the fixed-length response."""
         if not (hasattr(conn, "write") and hasattr(conn, "read")):
             return None
-        try:
-            if hasattr(conn, "drain_rx"):
-                try:
-                    conn.drain_rx()
-                except Exception:
-                    pass
-            elif hasattr(conn, "flush"):
-                try:
-                    conn.flush()
-                except Exception:
-                    pass
-            conn.write(pkt)
-            buf = bytearray()
-            deadline = time.monotonic() + max(timeout, 0.25)
-            first = True
-            while len(buf) < expected_len:
-                rem = deadline - time.monotonic()
-                if rem <= 0:
-                    break
-                chunk = conn.read(
-                    max(expected_len - len(buf), 64),
-                    timeout_sec=min(rem, 0.25 if first else 0.12),
-                )
-                first = False
-                if not chunk:
-                    if buf:
-                        # Allow one short grace wait if transfer is mid-frame
-                        if deadline - time.monotonic() <= 0:
-                            break
-                        continue
-                    break
-                buf.extend(chunk)
-                # Fast-exit on 4-byte NACK ('S' 'N' 0xB1 'E')
-                if len(buf) == 4 and buf[0] == EFSP_START and buf[1] == EFSP_NACK and buf[3] == EFSP_END:
+        attempts = max(1, int(retries))
+        for attempt in range(attempts):
+            try:
+                if hasattr(conn, "drain_rx"):
+                    try:
+                        conn.drain_rx()
+                    except Exception:
+                        pass
+                elif hasattr(conn, "flush"):
+                    try:
+                        conn.flush()
+                    except Exception:
+                        pass
+                conn.write(pkt)
+                buf = bytearray()
+                eff_timeout = max(float(timeout), 0.12)
+                deadline = time.monotonic() + eff_timeout
+                first = True
+                got_nack = False
+                while len(buf) < expected_len:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        break
+                    chunk = conn.read(
+                        max(expected_len - len(buf), 64),
+                        timeout_sec=min(rem, min(eff_timeout, 0.25) if first else 0.12),
+                    )
+                    first = False
+                    if not chunk:
+                        if buf:
+                            # Allow one short grace wait if transfer is mid-frame
+                            if deadline - time.monotonic() <= 0:
+                                break
+                            continue
+                        break
+                    buf.extend(chunk)
+                    # Fast-exit on 3-byte unchecksummed NACK ('S' 'N' 'E') or
+                    # 4-byte checksummed NACK ('S' 'N' 0xB1 'E')
+                    if (
+                        len(buf) == 3
+                        and buf[0] == EFSP_START
+                        and buf[1] == EFSP_NACK
+                        and buf[2] == EFSP_END
+                    ) or (
+                        len(buf) == 4
+                        and buf[0] == EFSP_START
+                        and buf[1] == EFSP_NACK
+                        and buf[3] == EFSP_END
+                    ):
+                        got_nack = True
+                        break
+                if got_nack:
                     return None
-            raw = bytes(buf)
-            if len(raw) < expected_len:
-                return None
-            raw = raw[:expected_len]
-            if check_crc and not verify_efsp_checksum(raw):
-                return None
-            return raw
-        except Exception:
-            return None
+                raw = bytes(buf)
+                if len(raw) >= expected_len:
+                    raw = raw[:expected_len]
+                    if not check_crc or verify_efsp_checksum(raw):
+                        return raw
+            except Exception:
+                pass
+            if attempt + 1 < attempts and retry_delay > 0:
+                time.sleep(retry_delay)
+        return None
 
     def _efsp_probe(self, conn: Any) -> Optional[ApplianceIdentification]:
         """Probe via authentic EFSP ReadProgramVersion ('SVE') + Ident ('SF') + Serial ('SEL')."""
@@ -294,8 +315,10 @@ class NivonaDriver(BaseApplianceDriver):
             conn,
             build_efsp_telegram(ord("V"), has_checksum=False),
             expected_len=11,
-            timeout=0.35,
+            timeout=0.15,
             check_crc=False,
+            retries=2,
+            retry_delay=0.02,
         )
         parsed = parse_efsp_program_version(ver_raw) if ver_raw else None
         if not parsed:
@@ -305,13 +328,13 @@ class NivonaDriver(BaseApplianceDriver):
 
         # ReadIdentification ('SF<chk>E' -> 20B)
         ident_str = ""
-        id_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("F")), expected_len=20, timeout=0.6)
+        id_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("F")), expected_len=20, timeout=0.6, retries=3)
         if id_raw and id_raw[1] == ord("F"):
             ident_str = id_raw[2:18].split(b"\x00", 1)[0].decode("ascii", errors="replace").rstrip("-").strip()
 
         # ReadSerialNumber ('SEL<chk>E' -> 25B)
         serial_str = ""
-        sn_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("L")), expected_len=25, timeout=0.6)
+        sn_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("L")), expected_len=25, timeout=0.6, retries=3)
         if sn_raw and sn_raw[1] == ord("E") and sn_raw[2] == ord("L"):
             serial_str = sn_raw[3:23].decode("ascii", errors="replace").strip("\x00 ")
 
@@ -330,13 +353,14 @@ class NivonaDriver(BaseApplianceDriver):
         ef_code = f"EF{machine_type.lstrip('0') or machine_type}"
         model_label = matched_model or f"Nivona CafeRomatica ({ident_str or ef_code})"
         raw_ident = f"{machine_type}{sw_pkg}" + (f" ({ident_str})" if ident_str else "")
+        active_baud = int(getattr(conn, "baudrate", 9600) or 9600)
 
         ident = ApplianceIdentification(
             vendor="Nivona",
             model=model_label,
             serial_number=serial_str or None,
             firmware_version=f"{ef_code} {sw_pkg}".strip(),
-            protocol_name="Eugster/Frismag EFSP Binary (9600 8N1)",
+            protocol_name=f"Eugster/Frismag EFSP Binary ({active_baud} 8N1)",
             raw_ident=raw_ident,
         )
         try:
@@ -365,9 +389,24 @@ class NivonaDriver(BaseApplianceDriver):
             build_efsp_telegram(ord("E"), ord("R"), bytes([block_num & 0xFF])),
             expected_len=262,
             timeout=1.0,
+            retries=3,
         )
         if raw and raw[1] == ord("E") and raw[2] == ord("R") and raw[3] == (block_num & 0xFF):
             return raw[4:260]
+        return None
+
+    def _efsp_read_eeprom_block_old(self, conn: Any) -> Optional[bytes]:
+        """Read legacy 256-byte EEPROM block via EFSP ReadEepromBlockTelegramOld ('SRE' -> 260B, no checksum)."""
+        raw = self._efsp_xfer(
+            conn,
+            build_efsp_telegram(ord("R"), has_checksum=False),
+            expected_len=260,
+            timeout=1.0,
+            check_crc=False,
+            retries=3,
+        )
+        if raw and raw[0] == EFSP_START and raw[1] == ord("R") and raw[-1] == EFSP_END:
+            return raw[2:258]
         return None
 
     def _efsp_read_analog(self, conn: Any, channel: int) -> Optional[int]:
@@ -377,6 +416,7 @@ class NivonaDriver(BaseApplianceDriver):
             build_efsp_telegram(ord("M"), ord("A"), bytes([channel & 0xFF])),
             expected_len=8,
             timeout=0.3,
+            retries=3,
         )
         if raw and raw[1] == ord("M") and raw[2] == ord("A") and raw[3] == (channel & 0xFF):
             return (raw[4] << 8) | raw[5]
@@ -389,10 +429,80 @@ class NivonaDriver(BaseApplianceDriver):
             build_efsp_telegram(ord("M"), ord("I"), bytes([channel & 0xFF])),
             expected_len=7,
             timeout=0.25,
+            retries=3,
         )
         if raw and raw[1] == ord("M") and raw[2] == ord("I") and raw[3] == (channel & 0xFF):
             return raw[4]
         return None
+
+    def _efsp_read_digital_feedback(self, conn: Any, channel: int) -> Optional[int]:
+        """Read digital actuator feedback channel via EFSP ReadDigitalFeedback ('SMF<ch><chk>E' -> 7B)."""
+        raw = self._efsp_xfer(
+            conn,
+            build_efsp_telegram(ord("M"), ord("F"), bytes([channel & 0xFF])),
+            expected_len=7,
+            timeout=0.25,
+            retries=3,
+        )
+        if raw and raw[1] == ord("M") and raw[2] == ord("F") and raw[3] == (channel & 0xFF):
+            return raw[4]
+        return None
+
+    def _efsp_read_ascii_string(self, conn: Any, channel: int) -> Optional[str]:
+        """Read 32-byte NUL-terminated live ASCII string via EFSP ReadAsciiString ('SMS<ch><chk>E' -> 38B)."""
+        raw = self._efsp_xfer(
+            conn,
+            build_efsp_telegram(ord("M"), ord("S"), bytes([channel & 0xFF])),
+            expected_len=38,
+            timeout=0.4,
+            retries=3,
+        )
+        if raw and raw[1] == ord("M") and raw[2] == ord("S") and raw[3] == (channel & 0xFF):
+            return raw[4:36].split(b"\x00", 1)[0].decode("ascii", errors="replace").strip()
+        return None
+
+    def _efsp_read_identification_number(self, conn: Any, id_type: int) -> Optional[bytes]:
+        """Read 32-byte module/GUID identification number via EFSP ReadIdentificationNumber ('SEA<u16 BE><chk>E' -> 39B)."""
+        payload = struct.pack(">H", id_type & 0xFFFF)
+        raw = self._efsp_xfer(
+            conn,
+            build_efsp_telegram(ord("E"), ord("A"), payload),
+            expected_len=39,
+            timeout=0.6,
+            retries=3,
+        )
+        if raw and raw[1] == ord("E") and raw[2] == ord("A") and raw[3:5] == payload:
+            return raw[5:37]
+        return None
+
+    def _efsp_read_production_flag(self, conn: Any) -> Optional[Tuple[int, int]]:
+        """Read 2-byte production flags via EFSP ReadProductionFlag ('SEG<chk>E' -> 7B)."""
+        raw = self._efsp_xfer(
+            conn,
+            build_efsp_telegram(ord("E"), ord("G")),
+            expected_len=7,
+            timeout=0.4,
+            retries=3,
+        )
+        if raw and raw[1] == ord("E") and raw[2] == ord("G"):
+            return raw[3], raw[4]
+        return None
+
+    def efsp_set_baudrate(self, conn: Any, baudrate: int, option: int = 0) -> bool:
+        """
+        Negotiate UART baudrate via EFSP SetBaudrateTelegram ('S' 'R' <u32 BE baud> <u16 BE opt> <chk> 'E').
+        Switches the host serial port baudrate only after receiving a valid 4-byte ACK ('S' 'A' <chk> 'E').
+        """
+        target = int(baudrate)
+        if target not in self.supported_baudrates:
+            raise ValueError(f"Unsupported EFSP baudrate {target}; supported: {self.supported_baudrates}")
+        pkt = build_efsp_telegram(ord("R"), data=struct.pack(">IH", target, int(option) & 0xFFFF))
+        ack = self._efsp_xfer(conn, pkt, expected_len=4, timeout=0.4, check_crc=True, retries=2)
+        if not (ack and ack[1] == EFSP_ACK):
+            return False
+        if callable(getattr(conn, "set_baudrate", None)):
+            return bool(conn.set_baudrate(target))
+        return True
 
     def efsp_read_eeprom_blocks(
         self,
@@ -412,10 +522,13 @@ class NivonaDriver(BaseApplianceDriver):
     def efsp_query_readonly(self, conn: Any, raw_cmd: str) -> Dict[str, Any]:
         """
         Safely execute ONLY read-only EFSP commands:
-        SVE, SF, SEL, SEQ, SER <blk>, SMA <ch>, SMI <ch>.
+        SVE, SF, SEL, SEQ, SEG, SRE, SER <blk>, SMA <ch>, SMI <ch>, SMF <ch>, SMS <ch>, SEA <idType>.
         Rejects any write or actuator command with ValueError.
         """
-        err_msg = "Only read-only EFSP commands (SVE, SF, SEL, SEQ, SER <blk>, SMA <ch>, SMI <ch>) are permitted."
+        err_msg = (
+            "Only read-only EFSP commands (SVE, SF, SEL, SEQ, SEG, SRE, "
+            "SER <blk>, SMA <ch>, SMI <ch>, SMF <ch>, SMS <ch>, SEA <idType>) are permitted."
+        )
         cmd_str = str(raw_cmd or "").strip()
         if cmd_str.upper().startswith("EFSP:"):
             cmd_str = cmd_str[5:].strip()
@@ -428,8 +541,10 @@ class NivonaDriver(BaseApplianceDriver):
                 conn,
                 build_efsp_telegram(ord("V"), has_checksum=False),
                 expected_len=11,
-                timeout=0.35,
+                timeout=0.15,
                 check_crc=False,
+                retries=2,
+                retry_delay=0.02,
             )
             prog_str = ""
             if ver_raw:
@@ -445,7 +560,7 @@ class NivonaDriver(BaseApplianceDriver):
             }
 
         if cmd_up == "SF":
-            id_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("F")), expected_len=20, timeout=0.6)
+            id_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("F")), expected_len=20, timeout=0.6, retries=3)
             model_id = ""
             if id_raw and id_raw[1] == ord("F"):
                 model_id = id_raw[2:18].split(b"\x00", 1)[0].decode("ascii", errors="replace").rstrip("-").strip()
@@ -457,7 +572,7 @@ class NivonaDriver(BaseApplianceDriver):
             }
 
         if cmd_up == "SEL":
-            sn_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("L")), expected_len=25, timeout=0.6)
+            sn_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("L")), expected_len=25, timeout=0.6, retries=3)
             serial_str = ""
             if sn_raw and sn_raw[1] == ord("E") and sn_raw[2] == ord("L"):
                 serial_str = sn_raw[3:23].decode("ascii", errors="replace").strip("\x00 ")
@@ -469,7 +584,7 @@ class NivonaDriver(BaseApplianceDriver):
             }
 
         if cmd_up == "SEQ":
-            pcb_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("Q")), expected_len=20, timeout=0.6)
+            pcb_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("Q")), expected_len=20, timeout=0.6, retries=3)
             pcb_serial = ""
             if pcb_raw and pcb_raw[1] == ord("E") and pcb_raw[2] == ord("Q"):
                 pcb_serial = pcb_raw[3:18].decode("ascii", errors="replace").strip("\x00 ")
@@ -480,7 +595,29 @@ class NivonaDriver(BaseApplianceDriver):
                 "raw_hex": pcb_raw.hex() if pcb_raw else "",
             }
 
-        m = re.fullmatch(r"(SER|SMA|SMI)(?:[\s:]+|\()([0-9A-FX]+)\)?", cmd_up)
+        if cmd_up == "SEG":
+            flags = self._efsp_read_production_flag(conn)
+            return {
+                "cmd": "SEG",
+                "ok": flags is not None,
+                "d0": flags[0] if flags is not None else None,
+                "d1": flags[1] if flags is not None else None,
+                "raw_hex": bytes(flags).hex() if flags is not None else "",
+            }
+
+        if cmd_up == "SRE":
+            block = self._efsp_read_eeprom_block_old(conn)
+            return {
+                "cmd": "SRE",
+                "ok": block is not None,
+                "block": 0,
+                "legacy": True,
+                "byte_count": len(block) if block is not None else 0,
+                "block_hex": block.hex() if block is not None else "",
+                "raw_hex": block.hex() if block is not None else "",
+            }
+
+        m = re.fullmatch(r"(SER|SMA|SMI|SMF|SMS|SEA)(?:[\s:]+|\()([0-9A-FX]+)\)?", cmd_up)
         if not m:
             raise ValueError(err_msg)
 
@@ -493,8 +630,9 @@ class NivonaDriver(BaseApplianceDriver):
         except ValueError as exc:
             raise ValueError(err_msg) from exc
 
-        if not (0 <= idx <= 15):
-            raise ValueError(f"{op} index {idx} out of range (0..15).")
+        max_idx = 0xFFFF if op == "SEA" else 255
+        if not (0 <= idx <= max_idx):
+            raise ValueError(f"{op} index {idx} out of range (0..{max_idx}).")
 
         if op == "SER":
             block = self._efsp_read_eeprom_block(conn, idx)
@@ -505,6 +643,40 @@ class NivonaDriver(BaseApplianceDriver):
                 "byte_count": len(block) if block is not None else 0,
                 "block_hex": block.hex() if block is not None else "",
                 "raw_hex": block.hex() if block is not None else "",
+            }
+
+        if op == "SEA":
+            id_bytes = self._efsp_read_identification_number(conn, idx)
+            ascii_val = ""
+            if id_bytes is not None:
+                ascii_val = id_bytes.split(b"\x00", 1)[0].decode("ascii", errors="replace").strip()
+            return {
+                "cmd": f"SEA {idx}",
+                "ok": id_bytes is not None,
+                "id_type": idx,
+                "identification_ascii": ascii_val,
+                "raw_hex": id_bytes.hex() if id_bytes is not None else "",
+            }
+
+        if op == "SMS":
+            text = self._efsp_read_ascii_string(conn, idx)
+            return {
+                "cmd": f"SMS {idx}",
+                "ok": text is not None,
+                "channel": idx,
+                "text": text if text is not None else "",
+                "label": f"ASCII String {idx}",
+            }
+
+        if op == "SMF":
+            fb_val = self._efsp_read_digital_feedback(conn, idx)
+            return {
+                "cmd": f"SMF {idx}",
+                "ok": fb_val is not None,
+                "channel": idx,
+                "state": (1 if fb_val else 0) if fb_val is not None else None,
+                "raw": fb_val,
+                "label": f"Digital Feedback {idx}",
             }
 
         if op == "SMA":

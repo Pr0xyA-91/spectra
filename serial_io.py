@@ -65,12 +65,90 @@ _UNLIKELY_PORT_MARKERS = (
 )
 
 
+# Known commercial/service appliance USB VID:PID adapters (Franke / Eugster / EFSP)
+KNOWN_APPLIANCE_USB_VID_PIDS: Dict[tuple, str] = {
+    (0x0483, 0xA115): "Franke FCS4040 Serial Adapter",
+    (0x152A, 0x85A0): "EF651 USBIO Service Interface",
+    (0x1FC9, 0x000C): "EF651 LPC DFU Interface",
+}
+
+
+def identify_known_usb_adapter(vid: Optional[int], pid: Optional[int]) -> Optional[str]:
+    """Return a human-readable adapter label if (vid, pid) matches a known appliance service interface."""
+    if vid is None or pid is None:
+        return None
+    try:
+        return KNOWN_APPLIANCE_USB_VID_PIDS.get((int(vid) & 0xFFFF, int(pid) & 0xFFFF))
+    except (TypeError, ValueError):
+        return None
+
+
+def _linux_tty_vid_pid(port_path: str) -> tuple:
+    """Best-effort read of (vid, pid) integers from Linux sysfs for /dev/ttyUSB* or /dev/ttyACM*."""
+    if not port_path.startswith("/dev/tty"):
+        return (None, None)
+    dev_name = os.path.basename(port_path)
+    if not re.fullmatch(r"tty(?:USB|ACM)\d+", dev_name):
+        return (None, None)
+    base = f"/sys/class/tty/{dev_name}/device"
+    for rel in ("../..", "..", "../../.."):
+        cand = os.path.realpath(os.path.join(base, rel))
+        vid_p = os.path.join(cand, "idVendor")
+        pid_p = os.path.join(cand, "idProduct")
+        if os.path.isfile(vid_p) and os.path.isfile(pid_p):
+            try:
+                vid = int(open(vid_p, "r", encoding="ascii").read().strip(), 16)
+                pid = int(open(pid_p, "r", encoding="ascii").read().strip(), 16)
+                return (vid, pid)
+            except Exception:
+                return (None, None)
+    return (None, None)
+
+
+def _tune_ftdi_low_latency(port_path: str) -> bool:
+    """
+    Best-effort FTDI low-latency tuning on Linux (sysfs latency_timer -> 0/1 ms instead of default 16 ms).
+    Silently returns False on non-FTDI ports, non-Linux hosts, or insufficient permissions.
+    """
+    if os.name != "posix" or not isinstance(port_path, str):
+        return False
+    dev_name = os.path.basename(port_path)
+    if not re.fullmatch(r"ttyUSB\d+", dev_name):
+        return False
+    sysfs_path = f"/sys/bus/usb-serial/devices/{dev_name}/latency_timer"
+    if not os.path.isfile(sysfs_path):
+        return False
+    for target in ("0", "1"):
+        try:
+            with open(sysfs_path, "w", encoding="ascii") as fh:
+                fh.write(target)
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def _windows_port_rank(label: str) -> int:
     """0 = likely USB adapter, 1 = other, 2 = known unlikely (Bluetooth, AMT SOL, modem)."""
     up = f" {label.upper()} "
     if any(m in up for m in _UNLIKELY_PORT_MARKERS):
         return 2
-    if any(m in up for m in ("USB", "FTDI", "CH340", "CH341", "CP210", "PL2303", "UART")):
+    if any(
+        m in up
+        for m in (
+            "USB",
+            "FTDI",
+            "CH340",
+            "CH341",
+            "CP210",
+            "PL2303",
+            "UART",
+            "FRANKE",
+            "FCS4040",
+            "EF651",
+            "EUGSTER",
+        )
+    ):
         return 0
     return 1
 
@@ -84,7 +162,16 @@ def list_serial_ports() -> List[str]:
         if HAS_PYSERIAL:
             try:
                 for p in serial.tools.list_ports.comports():
-                    desc = f" ({p.description})" if p.description and p.description != "n/a" else ""
+                    known_lbl = identify_known_usb_adapter(getattr(p, "vid", None), getattr(p, "pid", None))
+                    raw_desc = p.description if (p.description and p.description != "n/a") else ""
+                    if known_lbl and raw_desc and known_lbl.lower() not in raw_desc.lower():
+                        desc = f" ({known_lbl} — {raw_desc})"
+                    elif known_lbl:
+                        desc = f" ({known_lbl})"
+                    elif raw_desc:
+                        desc = f" ({raw_desc})"
+                    else:
+                        desc = ""
                     ports.append(f"{p.device}{desc}")
             except Exception:
                 pass
@@ -130,6 +217,9 @@ def list_serial_ports() -> List[str]:
                         ports.append(r_port)
             except Exception:
                 pass
+
+        # Prioritize known appliance VID/PID adapters first on Linux while keeping bare /dev/tty* paths
+        ports.sort(key=lambda p: 0 if identify_known_usb_adapter(*_linux_tty_vid_pid(p)) else 1)
 
     if sys.platform.startswith("win"):
         # Stable sort: USB adapters first, Bluetooth / AMT SOL / modems last.
@@ -331,6 +421,16 @@ class MockNivonaEFSPMachine:
             12: 230,    # 230 V Mains AC
         }
         self.digital_ok_channels = frozenset({3, 7, 9, 11})
+        self.digital_feedback_channels = frozenset({1, 3})
+        self.ascii_strings: Dict[int, str] = {
+            0: "READY",
+            1: "NICR768-SIM",
+        }
+        self.identification_numbers: Dict[int, bytes] = {
+            0: b"SIM-GUID-0000-EF573".ljust(32, b"\x00"),
+            1: b"SIM-MOD-MAINBOARD-01".ljust(32, b"\x00"),
+        }
+        self.production_flags: tuple = (0x01, 0x00)
         self.blocks: Dict[int, bytes] = self._build_initial_blocks()
 
     @classmethod
@@ -406,18 +506,33 @@ class MockNivonaEFSPMachine:
     def _dispatch_frame(self, frame: bytes) -> bytes:
         if frame == b"SVE":
             return self.program_version
+        if frame == b"SRE":
+            # Legacy ReadEepromBlockTelegramOld: 'S' 'R' <256B block0> <0x00> 'E' (260B, no checksum)
+            return bytes([self.EFSP_START, ord("R")]) + self.blocks[0] + bytes([0x00, self.EFSP_END])
         cmd = frame[1]
         if cmd == ord("F") and len(frame) == 4:
             return self._build_frame(ord("F"), data=self.ident_payload)
+        if cmd == ord("R") and len(frame) == 10:
+            # SetBaudrateTelegram: 'S' 'R' <u32 BE baud> <u16 BE opt> <chk> 'E' -> 4B ACK
+            baud = struct.unpack_from(">I", frame, 2)[0]
+            if baud in (9600, 38400, 460800):
+                return self._build_frame(0x41)  # 'A' ACK
+            return self._build_frame(self.EFSP_NACK)
         if cmd == ord("E") and len(frame) >= 5:
             sub = frame[2]
             if sub == ord("L") and len(frame) == 5:
                 return self._build_frame(ord("E"), ord("L"), data=self.serial_number.encode("ascii"))
             if sub == ord("Q") and len(frame) == 5:
                 return self._build_frame(ord("E"), ord("Q"), data=self.pcb_serial)
+            if sub == ord("G") and len(frame) == 5:
+                return self._build_frame(ord("E"), ord("G"), data=bytes(self.production_flags))
+            if sub == ord("A") and len(frame) == 7:
+                id_type = struct.unpack_from(">H", frame, 3)[0]
+                payload = self.identification_numbers.get(id_type, f"SIM-ID-{id_type:04X}".encode("ascii").ljust(32, b"\x00"))
+                return self._build_frame(ord("E"), ord("A"), data=frame[3:5] + payload[:32].ljust(32, b"\x00"))
             if sub == ord("R") and len(frame) == 6:
                 blk = frame[3]
-                if 0 <= blk < 16:
+                if blk in self.blocks:
                     return self._build_frame(ord("E"), ord("R"), data=bytes([blk]) + self.blocks[blk])
                 return self._build_frame(self.EFSP_NACK)
         if cmd == ord("M") and len(frame) == 6:
@@ -429,6 +544,12 @@ class MockNivonaEFSPMachine:
             if sub == ord("I"):
                 state = 1 if ch in self.digital_ok_channels else 0
                 return self._build_frame(ord("M"), ord("I"), data=bytes([ch, state]))
+            if sub == ord("F"):
+                state = 1 if ch in self.digital_feedback_channels else 0
+                return self._build_frame(ord("M"), ord("F"), data=bytes([ch, state]))
+            if sub == ord("S"):
+                txt = self.ascii_strings.get(ch, f"CH{ch}-OK").encode("ascii", errors="ignore")[:32].ljust(32, b"\x00")
+                return self._build_frame(ord("M"), ord("S"), data=bytes([ch]) + txt)
         return self._build_frame(self.EFSP_NACK)
 
     def process_bytes(self, data: bytes) -> bytes:
@@ -452,20 +573,25 @@ class MockNivonaEFSPMachine:
             if len(self._rx_buf) < 3:
                 break
 
-            if bytes(self._rx_buf[:3]) == b"SVE":
+            if bytes(self._rx_buf[:3]) in (b"SVE", b"SRE"):
+                cmd3 = bytes(self._rx_buf[:3])
                 del self._rx_buf[:3]
-                out.extend(self._dispatch_frame(b"SVE"))
+                out.extend(self._dispatch_frame(cmd3))
                 continue
 
             cmd = self._rx_buf[1]
             expected_len: Optional[int] = None
             if cmd == ord("F"):
                 expected_len = 4
-            elif cmd == ord("E") and self._rx_buf[2] in (ord("L"), ord("Q")):
+            elif cmd == ord("R"):
+                expected_len = 10
+            elif cmd == ord("E") and self._rx_buf[2] in (ord("L"), ord("Q"), ord("G")):
                 expected_len = 5
             elif cmd == ord("E") and self._rx_buf[2] == ord("R"):
                 expected_len = 6
-            elif cmd == ord("M") and self._rx_buf[2] in (ord("A"), ord("I")):
+            elif cmd == ord("E") and self._rx_buf[2] == ord("A"):
+                expected_len = 7
+            elif cmd == ord("M") and self._rx_buf[2] in (ord("A"), ord("I"), ord("F"), ord("S")):
                 expected_len = 6
 
             if expected_len is not None:
@@ -838,12 +964,17 @@ class JuraSerialConnection:
                     57600: termios.B57600,
                     115200: termios.B115200,
                 }
+                for extra_baud in (230400, 460800):
+                    b_const = getattr(termios, f"B{extra_baud}", None)
+                    if b_const is not None:
+                        baud_constants[extra_baud] = b_const
                 baud = baud_constants.get(self.baudrate, termios.B9600)
                 attrs[4] = baud
                 attrs[5] = baud
                 attrs[6][termios.VMIN] = 0
                 attrs[6][termios.VTIME] = 0
                 termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+                _tune_ftdi_low_latency(self.port_name)
                 self.is_open = True
                 self._try_attach_bus_pirate()
                 return
@@ -906,6 +1037,7 @@ class JuraSerialConnection:
                                 f"Serial port {self.port_name} is locked by another SPECTRA process."
                             )
                 self._applied_timeout = self.timeout
+                _tune_ftdi_low_latency(self.port_name)
                 self.is_open = True
                 self._try_attach_bus_pirate()
             except SerialPortLockedError:

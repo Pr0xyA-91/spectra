@@ -215,8 +215,8 @@ class PostHardwareRoutesMixin:
             cmd_upper = cmd_stripped.upper()
             is_efsp_cmd = (
                 cmd_upper.startswith("EFSP:")
-                or cmd_upper in ("SVE", "SF", "SEL", "SEQ")
-                or bool(re.match(r"^(?:SER|SMA|SMI)(?:\s+|:|\(|$)", cmd_upper))
+                or cmd_upper in ("SVE", "SF", "SEL", "SEQ", "SEG", "SRE")
+                or bool(re.match(r"^(?:SER|SMA|SMI|SMF|SMS|SEA)(?:\s+|:|\(|$)", cmd_upper))
             )
 
             norm_port = _canonical_port(port)
@@ -251,7 +251,8 @@ class PostHardwareRoutesMixin:
                                 {
                                     "error": (
                                         f"Refusing Jura ASCII/wire command '{cmd_stripped}' on active Nivona session. "
-                                        "Nivona EFSP uses read-only commands: SVE, SF, SEL, SEQ, SER <blk>, SMA <ch>, SMI <ch>."
+                                        "Nivona EFSP uses read-only commands: SVE, SF, SEL, SEQ, SEG, SRE, "
+                                        "SER <blk>, SMA <ch>, SMI <ch>, SMF <ch>, SMS <ch>, SEA <idType>."
                                     ),
                                     "success": False,
                                 },
@@ -294,10 +295,18 @@ class PostHardwareRoutesMixin:
                                     resp = f"efsp:SEL {efsp_res.get('serial_number') or ''}".strip()
                                 elif "pcb_serial" in efsp_res:
                                     resp = f"efsp:SEQ {efsp_res.get('pcb_serial') or ''}".strip()
+                                elif "d0" in efsp_res and "d1" in efsp_res:
+                                    resp = f"efsp:SEG D0=0x{int(efsp_res['d0']):02X} D1=0x{int(efsp_res['d1']):02X}"
+                                elif "identification_ascii" in efsp_res:
+                                    id_txt = efsp_res.get("identification_ascii") or efsp_res.get("raw_hex", "")[:32]
+                                    resp = f"efsp:SEA({efsp_res.get('id_type')}) {id_txt}".strip()
+                                elif "text" in efsp_res and str(efsp_res.get("cmd", "")).startswith("SMS"):
+                                    resp = f"efsp:SMS({efsp_res.get('channel')}) {efsp_res.get('text') or ''}".strip()
                                 elif "block_hex" in efsp_res:
                                     blk_hex = str(efsp_res.get("block_hex") or "")
                                     preview = blk_hex[:32] + ("..." if len(blk_hex) > 32 else "")
-                                    resp = f"efsp:SER({efsp_res.get('block')}) [{efsp_res.get('byte_count', 0)}B] {preview}"
+                                    tag = "SRE" if efsp_res.get("legacy") else f"SER({efsp_res.get('block')})"
+                                    resp = f"efsp:{tag} [{efsp_res.get('byte_count', 0)}B] {preview}"
                                 elif "decoded_value" in efsp_res:
                                     resp = (
                                         f"efsp:SMA({efsp_res.get('channel')}) "
@@ -305,8 +314,9 @@ class PostHardwareRoutesMixin:
                                         f"({efsp_res.get('label', '')})"
                                     ).strip()
                                 elif "state" in efsp_res:
+                                    op_tag = str(efsp_res.get("cmd", "SMI")).split()[0]
                                     resp = (
-                                        f"efsp:SMI({efsp_res.get('channel')}) "
+                                        f"efsp:{op_tag}({efsp_res.get('channel')}) "
                                         f"{efsp_res.get('state')} ({efsp_res.get('label', '')})"
                                     ).strip()
                                 else:

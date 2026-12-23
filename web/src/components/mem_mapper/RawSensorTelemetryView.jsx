@@ -17,10 +17,15 @@ const FRAME_LABELS = {
   RE_0028: 'RE:0028 (Fault Latch)',
   SMA: 'SMA: (EFSP Analog Channels)',
   SMI: 'SMI: (EFSP Digital Inputs)',
+  SMF: 'SMF: (EFSP Digital Feedback)',
+  SMS: 'SMS: (EFSP Live ASCII Strings)',
   SVE: 'SVE: (EFSP Firmware Version)',
-  SF: 'SF: (EFSP Serial / Identity)',
-  SEL: 'SEL: (EFSP Error Log)',
-  SEQ: 'SEQ: (EFSP Equipment Info)',
+  SF: 'SF: (EFSP Model Identification)',
+  SEL: 'SEL: (EFSP Serial Number)',
+  SEQ: 'SEQ: (EFSP PCB Serial Number)',
+  SEA: 'SEA: (EFSP Module / GUID ID)',
+  SEG: 'SEG: (EFSP Production Flags)',
+  SRE: 'SRE: (EFSP Legacy EEPROM Block)',
 };
 
 const JURA_FRAME_ORDER = ['HZ', 'AS', 'CS', 'RE_0028', 'IC'];
