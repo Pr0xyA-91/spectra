@@ -86,6 +86,7 @@ pub struct GatewayConfig {
     pub bind_port: Option<u16>,
     pub default_build: String,
     pub default_edition: String,
+    pub api_token: Option<String>,
 }
 
 impl Default for GatewayConfig {
@@ -96,6 +97,7 @@ impl Default for GatewayConfig {
             bind_port: Some(0),
             default_build: "20261114.0020".to_string(),
             default_edition: "Rust Gateway & Hybrid Engine".to_string(),
+            api_token: None,
         }
     }
 }
@@ -153,6 +155,7 @@ struct GatewayShared {
     started_epoch_ms: u64,
     logs: Mutex<VecDeque<DebugLogEntry>>,
     profiles_cache: OnceLock<Vec<CachedProfileEntry>>,
+    api_token: Option<String>,
 }
 
 fn now_epoch_ms() -> u64 {
@@ -228,6 +231,7 @@ pub async fn start_gateway_server(cfg: GatewayConfig) -> Result<GatewayHandle, S
     let now_ms = now_epoch_ms();
     let shared = Arc::new(GatewayShared {
         dist_root: cfg.app_root.join("web").join("dist"),
+        api_token: cfg.api_token.filter(|t| !t.trim().is_empty()),
         app_root: cfg.app_root,
         gw_port: port,
         pure_rust: cfg.pure_rust,
@@ -408,14 +412,19 @@ fn extract_loopback_origin_port(raw: &str) -> Option<u16> {
     port_str.parse::<u16>().ok()
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn is_allowed_origin_for_port(origin: &str, gw_port: u16) -> bool {
     let trimmed = origin.trim().trim_end_matches('/');
-    if matches!(
-        trimmed,
-        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
-    ) {
-        return true;
-    }
     let Some(port) = extract_loopback_origin_port(trimmed) else {
         return false;
     };
@@ -450,7 +459,13 @@ fn is_allowed_origin(origin: &str, headers: &HeaderMap, gw_port: u16) -> bool {
     is_allowed_origin_for_port(trimmed, gw_port)
 }
 
-fn validate_request_security(headers: &HeaderMap, path: &str, gw_port: u16) -> Result<(), Box<Response<GatewayBody>>> {
+fn validate_request_security(
+    headers: &HeaderMap,
+    method: &Method,
+    path: &str,
+    gw_port: u16,
+    api_token: Option<&str>,
+) -> Result<(), Box<Response<GatewayBody>>> {
     let host_ok = headers
         .get(http::header::HOST)
         .and_then(|v| v.to_str().ok())
@@ -465,11 +480,24 @@ fn validate_request_security(headers: &HeaderMap, path: &str, gw_port: u16) -> R
 
     if path.starts_with("/api/") {
         if let Some(sec_fetch) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-            if sec_fetch.trim().eq_ignore_ascii_case("cross-site") {
+            let sf = sec_fetch.trim();
+            if sf.eq_ignore_ascii_case("cross-site") {
                 return Err(Box::new(json_response(
                     StatusCode::FORBIDDEN,
                     &json!({"success": false, "error": "Forbidden: cross-site API request rejected"}),
                 )));
+            }
+            if sf.eq_ignore_ascii_case("same-site") {
+                let ref_ok = headers
+                    .get(http::header::REFERER)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|r| is_allowed_origin_for_port(r, gw_port));
+                if !ref_ok {
+                    return Err(Box::new(json_response(
+                        StatusCode::FORBIDDEN,
+                        &json!({"success": false, "error": "Forbidden: cross-port same-site API request rejected"}),
+                    )));
+                }
             }
         }
         if let Some(origin) = headers.get(http::header::ORIGIN).and_then(|v| v.to_str().ok()) {
@@ -478,6 +506,21 @@ fn validate_request_security(headers: &HeaderMap, path: &str, gw_port: u16) -> R
                     StatusCode::FORBIDDEN,
                     &json!({"success": false, "error": "Forbidden: non-loopback or cross-port Origin rejected"}),
                 )));
+            }
+        }
+        if method != Method::OPTIONS {
+            if let Some(expected) = api_token {
+                let provided = headers
+                    .get("x-spectra-token")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.trim())
+                    .unwrap_or("");
+                if !constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+                    return Err(Box::new(json_response(
+                        StatusCode::UNAUTHORIZED,
+                        &json!({"success": false, "error": "Unauthorized: missing or invalid X-Spectra-Token"}),
+                    )));
+                }
             }
         }
     }
@@ -653,7 +696,13 @@ async fn handle_request(req: Request<Incoming>, state: Arc<GatewayShared>) -> Re
         .unwrap_or_else(|| "/".to_string());
     let method = req.method().clone();
 
-    if let Err(resp) = validate_request_security(req.headers(), &path, state.gw_port) {
+    if let Err(resp) = validate_request_security(
+        req.headers(),
+        &method,
+        &path,
+        state.gw_port,
+        state.api_token.as_deref(),
+    ) {
         return *resp;
     }
 
@@ -674,7 +723,20 @@ async fn handle_request(req: Request<Incoming>, state: Arc<GatewayShared>) -> Re
     // 1. Static assets served natively in Rust with zero Python dependency
     if method == Method::GET && !path.starts_with("/api/") {
         if let Some((file_path, is_html)) = resolve_static_asset(&state, &path) {
-            if let Ok(bytes) = tokio::fs::read(&file_path).await {
+            if let Ok(mut bytes) = tokio::fs::read(&file_path).await {
+                if is_html {
+                    if let Some(ref tok) = state.api_token {
+                        if let Ok(html_str) = String::from_utf8(bytes.clone()) {
+                            let meta_tag = format!(r#"<meta name="spectra-api-token" content="{tok}">"#);
+                            let injected = if let Some(idx) = html_str.find("</head>") {
+                                format!("{}{meta_tag}{}", &html_str[..idx], &html_str[idx..])
+                            } else {
+                                format!("{meta_tag}{html_str}")
+                            };
+                            bytes = injected.into_bytes();
+                        }
+                    }
+                }
                 let mime = mime_type_for_path(&file_path);
                 let cache = if is_html {
                     "no-store, no-cache, must-revalidate"
@@ -1396,5 +1458,69 @@ mod tests {
                 "Expected 60s standard timeout for {fast_path}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_gateway_enforces_api_token_and_injects_meta_tag() {
+        let root = make_temp_app();
+        fs::write(
+            root.join("web").join("dist").join("index.html"),
+            "<html><head><title>SPECTRA</title></head><body>UI</body></html>",
+        )
+        .unwrap();
+        let token = "deadbeef0123456789abcdef01234567";
+        let handle = start_gateway_server(GatewayConfig {
+            app_root: root.clone(),
+            pure_rust: true,
+            bind_port: Some(0),
+            api_token: Some(token.to_string()),
+            ..Default::default()
+        })
+        .await
+        .expect("gateway starts");
+        let port = handle.port;
+
+        // 1. HTML index injects <meta name="spectra-api-token">
+        let html_resp = http_call(
+            port,
+            &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(html_resp.contains("200 OK"), "html_resp={html_resp}");
+        assert!(
+            html_resp.contains(&format!(r#"<meta name="spectra-api-token" content="{token}">"#)),
+            "expected injected meta token in html_resp={html_resp}"
+        );
+
+        // 2. /api/version without X-Spectra-Token -> 401
+        let unauth = http_call(
+            port,
+            &format!("GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(unauth.contains("401 Unauthorized"), "unauth={unauth}");
+
+        // 3. /api/version with valid X-Spectra-Token -> 200
+        let auth = http_call(
+            port,
+            &format!(
+                "GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Spectra-Token: {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(auth.contains("200 OK"), "auth={auth}");
+
+        // 4. Cross-port same-site GET without matching Referer -> 403
+        let same_site = http_call(
+            port,
+            &format!(
+                "GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: same-site\r\nX-Spectra-Token: {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(same_site.contains("403 Forbidden"), "same_site={same_site}");
+
+        handle.shutdown();
+        let _ = fs::remove_dir_all(&root);
     }
 }

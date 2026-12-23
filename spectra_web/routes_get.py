@@ -1205,6 +1205,10 @@ class GetRoutesMixin:
             self._send_json({"error": "Forbidden cross-site API request", "success": False}, status=403)
             return
 
+        if not self._is_valid_api_token(url.path):
+            self._send_json({"error": "Unauthorized: missing or invalid X-Spectra-Token", "success": False}, status=401)
+            return
+
         if self._get_telemetry_and_exports(url, params):
             return
         if self._get_mapper(url, params):

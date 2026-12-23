@@ -71,6 +71,27 @@ _capture_cache_lock = threading.Lock()
 _cached_captures: Dict[str, Dict[str, Any]] = {}
 _written_capture_paths: collections.deque = collections.deque(maxlen=200)
 _CONNECTION_SEMAPHORE = threading.BoundedSemaphore(64)
+_session_api_token: str = (os.environ.get("SPECTRA_API_TOKEN") or "").strip()
+
+
+def get_session_api_token() -> str:
+    """Return active per-session API token (empty string if disabled in unit tests)."""
+    env_tok = (os.environ.get("SPECTRA_API_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    return _session_api_token
+
+
+def ensure_session_api_token() -> str:
+    """Ensure a random CSPRNG session API token is set for live server runs."""
+    global _session_api_token
+    existing = get_session_api_token()
+    if existing:
+        _session_api_token = existing
+        return existing
+    import secrets
+    _session_api_token = secrets.token_hex(24)
+    return _session_api_token
 
 
 def touch_heartbeat():
