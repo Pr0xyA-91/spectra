@@ -372,15 +372,27 @@ export default function SpectraWorkspace({
     setShowGuideModal(true);
   }, [showGuideOnStartup]);
 
-  const handleOpenServiceReport = useCallback((includeAiSummary = false) => {
+  const handleOpenServiceReport = useCallback(async (includeAiSummary = false) => {
     const port = activePortRef.current;
     if (!port) return;
     const aiParam = includeAiSummary && aiEnabled ? '&ai_summary=1' : '';
-    window.open(
-      `/api/service_report?port=${encodeURIComponent(port)}&lang=${encodeURIComponent(langRef.current)}${aiParam}`,
-      '_blank',
-      'noopener,noreferrer'
-    );
+    const reportUrl = `/api/service_report?port=${encodeURIComponent(port)}&lang=${encodeURIComponent(langRef.current)}${aiParam}`;
+    const win = window.open('about:blank', '_blank');
+    try {
+      const resp = await fetch(reportUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const html = await resp.text();
+      const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+      if (win) {
+        win.opener = null;
+        win.location.replace(blobUrl);
+      } else {
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      }
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch {
+      if (win) win.close();
+    }
   }, [aiEnabled, activePortRef]);
 
   const handleOpenExportModal = useCallback(() => setShowExportModal(true), []);
