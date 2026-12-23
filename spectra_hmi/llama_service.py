@@ -2,6 +2,7 @@
 """SPECTRA direct llama.cpp (llama-server) runtime, GGUF model manager & auto-updater (Linux)."""
 
 import atexit
+import base64
 import glob
 import hashlib
 import hmac
@@ -33,6 +34,40 @@ _ALLOWED_DOWNLOAD_HOSTS = (
 )
 
 _MAX_ARCHIVE_EXTRACT_BYTES = 512 * 1024 * 1024  # 512 MiB decompression-bomb cap
+AI_MANIFEST_DOMAIN_PREFIX = b"SPECTRA-AI-MANIFEST-V1\n"
+
+
+def verify_ai_manifest_signature(
+    manifest: Dict[str, Any],
+    trusted_keys: Optional[Dict[str, bytes]] = None,
+) -> Tuple[bool, str]:
+    """
+    Verify Ed25519 signature on a remote `ai_manifest.json` using `offset_db_sync`.
+    Always fails closed: unsigned or tampered remote manifests are rejected so the caller
+    falls back cleanly to the bundled `spectra_hmi/ai_manifest.json`.
+    """
+    if not isinstance(manifest, dict):
+        return False, "AI manifest must be a JSON object"
+    import offset_db_sync
+
+    keys = trusted_keys if trusted_keys is not None else offset_db_sync.get_trusted_public_keys()
+    if not keys:
+        return False, "No trusted public keys configured for ai_manifest.json"
+    key_id = str(manifest.get("key_id") or "").strip()
+    sig_b64 = str(manifest.get("signature_b64") or "").strip()
+    if not key_id or not sig_b64:
+        return False, "Missing key_id or signature_b64 on remote ai_manifest.json"
+    pubkey = keys.get(key_id)
+    if pubkey is None:
+        return False, f"Untrusted key_id: {key_id!r}"
+    try:
+        sig = base64.b64decode(sig_b64, validate=True)
+    except Exception:
+        return False, "Malformed base64 signature_b64 in ai_manifest.json"
+    msg = AI_MANIFEST_DOMAIN_PREFIX + offset_db_sync.canonical_json_bytes(manifest)
+    if not offset_db_sync.ed25519_verify(pubkey, msg, sig):
+        return False, "Invalid Ed25519 signature on ai_manifest.json"
+    return True, "verified"
 
 
 def _validate_download_url(url: str) -> Tuple[bool, str]:
@@ -214,7 +249,7 @@ class HmiLlamaMixin:
 
     @classmethod
     def fetch_remote_manifest(cls, timeout: float = 6.0) -> Optional[Dict[str, Any]]:
-        """Fetch latest ai_manifest.json from remote URL (cached for 15 minutes)."""
+        """Fetch latest ai_manifest.json from remote URL (Ed25519-verified, cached for 15 minutes)."""
         global _remote_manifest_cache, _remote_manifest_fetched_at
         now = time.time()
         with _manifest_cache_lock:
@@ -232,6 +267,9 @@ class HmiLlamaMixin:
                 if resp.status == 200:
                     parsed = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8"))
                     if isinstance(parsed, dict) and isinstance(parsed.get("models"), list) and parsed.get("engine"):
+                        ok_sig, _reason = verify_ai_manifest_signature(parsed)
+                        if not ok_sig:
+                            return None
                         with _manifest_cache_lock:
                             _remote_manifest_cache = parsed
                             _remote_manifest_fetched_at = now

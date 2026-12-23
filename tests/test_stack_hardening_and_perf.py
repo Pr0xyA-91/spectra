@@ -234,10 +234,9 @@ class TestSec07ReleaseManifestSigningAndRedirectBlocking(unittest.TestCase):
             "main_build": "20990101.1200",
             "assets": {},
         }
-        # Transitional mode when no trusted keys configured
-        ok_t, msg_t = updater.verify_release_manifest_signature(unsigned_manifest, trusted_keys={})
-        self.assertTrue(ok_t)
-        self.assertEqual(msg_t, "unsigned_transitional")
+        # Always fails closed when no trusted keys configured
+        ok_t, _msg_t = updater.verify_release_manifest_signature(unsigned_manifest, trusted_keys={})
+        self.assertFalse(ok_t)
 
         # When trusted keys exist, unsigned manifest MUST fail closed
         ok_req, _ = updater.verify_release_manifest_signature(unsigned_manifest, trusted_keys=trusted)

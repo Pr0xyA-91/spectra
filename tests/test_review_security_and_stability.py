@@ -311,6 +311,34 @@ class TestUpdaterSecurity(unittest.TestCase):
             self.assertEqual(insp.binary_path, scan_dir)
             self.assertIsNone(insp.companion_ctr_bin)
 
+    def test_pinned_ed25519_key_and_ai_manifest_signature_verification(self):
+        import base64
+        import offset_db_sync
+        from spectra_hmi.llama_service import AI_MANIFEST_DOMAIN_PREFIX, verify_ai_manifest_signature
+
+        # Production Ed25519 key is pinned and loads cleanly
+        keys = offset_db_sync.get_trusted_public_keys()
+        self.assertIn("spectra-offsets-ed25519-20261223-v1", keys)
+        self.assertEqual(len(keys["spectra-offsets-ed25519-20261223-v1"]), 32)
+
+        seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        pub = offset_db_sync.ed25519_public_key_from_seed(seed)
+        kid = "test-ai-key-v1"
+        trusted = {kid: pub}
+
+        unsigned = {"schema_version": 1, "engine": {"tag": "b12927"}, "models": []}
+        self.assertFalse(verify_ai_manifest_signature(unsigned, trusted_keys=trusted)[0])
+        self.assertFalse(verify_ai_manifest_signature(unsigned, trusted_keys={})[0])
+
+        signed = dict(unsigned, key_id=kid)
+        sig = offset_db_sync.ed25519_sign(seed, AI_MANIFEST_DOMAIN_PREFIX + offset_db_sync.canonical_json_bytes(signed))
+        signed["signature_b64"] = base64.b64encode(sig).decode("ascii")
+        ok, reason = verify_ai_manifest_signature(signed, trusted_keys=trusted)
+        self.assertTrue(ok, reason)
+
+        tampered = dict(signed, schema_version=2)
+        self.assertFalse(verify_ai_manifest_signature(tampered, trusted_keys=trusted)[0])
+
     def test_safe_extract_tarball_blocks_symlinks_hardlinks_and_traversal(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tar_sym = os.path.join(tmpdir, "sym.tar.gz")
