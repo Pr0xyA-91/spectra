@@ -316,7 +316,9 @@ LOCAL_TRUSTED_KEYS_FILE = os.path.join(os.path.expanduser("~/.config/spectra"), 
 
 # Pinned production Ed25519 public keys (key_id -> 64-char hex or base64 of 32-byte pubkey).
 # Maintainer generates keypair locally in `spectra-hub` and pins the public key here before release.
-TRUSTED_OFFSET_DB_PUBLIC_KEYS: Dict[str, str] = {}
+TRUSTED_OFFSET_DB_PUBLIC_KEYS: Dict[str, str] = {
+    "spectra-offsets-ed25519-20261223-v1": "aa2349a262b28a9af5822ba732f877e5fb77469e5b91dda712f0f6fa64513305",
+}
 
 _ALLOWED_PACK_HOSTS: Set[str] = {
     "raw.githubusercontent.com",

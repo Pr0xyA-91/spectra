@@ -168,12 +168,34 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
             return False
         return bool(self._ALLOWED_HOST_RE.match(host))
 
+    def _is_valid_api_token(self, path: str) -> bool:
+        if not path.startswith("/api/"):
+            return True
+        expected = _wstate.get_session_api_token()
+        if not expected:
+            return True
+        import hmac
+        provided = (self.headers.get("X-Spectra-Token") or "").strip()
+        return hmac.compare_digest(provided, expected)
+
     def _is_allowed_get_request(self, path: str) -> bool:
         if not path.startswith("/api/"):
             return True
         sec_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
         if sec_site == "cross-site":
             return False
+        if sec_site == "same-site":
+            referer = (self.headers.get("Referer") or "").strip()
+            ref_ok = False
+            if referer:
+                try:
+                    ref_parsed = urlparse(referer)
+                    ref_origin = f"{ref_parsed.scheme}://{ref_parsed.netloc}".rstrip("/")
+                    ref_ok = ref_origin in self._allowed_origins()
+                except Exception:
+                    ref_ok = False
+            if not ref_ok:
+                return False
         origin = (self.headers.get("Origin") or "").strip().rstrip("/")
         if origin and origin not in self._allowed_origins():
             return False
@@ -188,7 +210,7 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
         else:
             self.send_header("Access-Control-Allow-Origin", f"http://127.0.0.1:{port}")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Spectra-Token")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header(
@@ -379,6 +401,10 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
             self._send_json({"error": "Forbidden cross-origin request", "success": False}, status=403)
             return
 
+        if not self._is_valid_api_token(url.path):
+            self._send_json({"error": "Unauthorized: missing or invalid X-Spectra-Token", "success": False}, status=401)
+            return
+
         try:
             content_length = int(self.headers.get("Content-Length", 0))
         except ValueError:
@@ -480,7 +506,18 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
             self.end_headers()
             try:
                 with open(file_path, "rb") as f:
-                    self.wfile.write(f.read())
+                    raw_bytes = f.read()
+                if lower_path.endswith(".html"):
+                    api_tok = _wstate.get_session_api_token()
+                    if api_tok:
+                        html_str = raw_bytes.decode("utf-8", errors="replace")
+                        meta_tag = f'<meta name="spectra-api-token" content="{api_tok}">'
+                        if "</head>" in html_str:
+                            html_str = html_str.replace("</head>", meta_tag + "</head>", 1)
+                        else:
+                            html_str = meta_tag + html_str
+                        raw_bytes = html_str.encode("utf-8")
+                self.wfile.write(raw_bytes)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ConnectionError):
                 pass
         else:
@@ -553,6 +590,7 @@ def bind_http_server(
 def main(auto_open: bool = False):
     _ensure_serial_group()
     install_tee_streams()
+    _wstate.ensure_session_api_token()
     try:
         import tls_utils
         tls_utils.configure_process_tls_env()

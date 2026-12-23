@@ -84,10 +84,18 @@ class TestCheckForUpdates(unittest.TestCase):
                 },
             ],
         }
+        import base64
+        import offset_db_sync
+
+        test_seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        test_pub = offset_db_sync.ed25519_public_key_from_seed(test_seed)
+        test_kid = "test-release-key-v1"
         manifest_payload = {
             "build": "20990101.1200",
             "main_build": "20990101.1200",
             "windows_build": "20990101.1200",
+            "key_id": test_kid,
+            "signature_alg": "Ed25519",
             "assets": {
                 "spectra_update.exe": {
                     "url": "https://example.invalid/spectra_update.exe",
@@ -96,6 +104,11 @@ class TestCheckForUpdates(unittest.TestCase):
                 }
             },
         }
+        sig_bytes = offset_db_sync.ed25519_sign(
+            test_seed,
+            updater.RELEASE_MANIFEST_DOMAIN_PREFIX + offset_db_sync.canonical_json_bytes(manifest_payload),
+        )
+        manifest_payload["signature_b64"] = base64.b64encode(sig_bytes).decode("ascii")
 
         def fake_get_bytes(url, timeout=4.0, headers=None):
             if "releases/latest" in url:
@@ -108,7 +121,9 @@ class TestCheckForUpdates(unittest.TestCase):
 
         with patch.object(updater, "_http_get_bytes", side_effect=fake_get_bytes), patch.object(
             updater, "get_local_build", return_value="20261117.1320"
-        ), patch.object(updater, "_current_platform", return_value="windows"):
+        ), patch.object(updater, "_current_platform", return_value="windows"), patch.object(
+            offset_db_sync, "get_trusted_public_keys", return_value={test_kid: test_pub}
+        ):
             res = updater.check_for_updates(force=True)
 
         self.assertTrue(res["ok"])
@@ -650,10 +665,9 @@ class TestReleaseManifestSignatureVerification(unittest.TestCase):
             },
         }
 
-        # 1) Pre-pinning transitional mode: unsigned passes, unpinned signature rejected
-        ok_trans, reason_trans = updater.verify_release_manifest_signature(unsigned_manifest, trusted_keys={})
-        self.assertTrue(ok_trans)
-        self.assertEqual(reason_trans, "unsigned_transitional")
+        # 1) Fail-closed when no trusted keys are configured (unsigned and signed both rejected)
+        ok_trans, _reason_trans = updater.verify_release_manifest_signature(unsigned_manifest, trusted_keys={})
+        self.assertFalse(ok_trans)
 
         signed_base = dict(unsigned_manifest)
         signed_base["key_id"] = key_id
@@ -663,9 +677,8 @@ class TestReleaseManifestSignatureVerification(unittest.TestCase):
         signed_manifest = dict(signed_base)
         signed_manifest["signature_b64"] = base64.b64encode(sig).decode("ascii")
 
-        ok_unpinned, reason_unpinned = updater.verify_release_manifest_signature(signed_manifest, trusted_keys={})
+        ok_unpinned, _reason_unpinned = updater.verify_release_manifest_signature(signed_manifest, trusted_keys={})
         self.assertFalse(ok_unpinned)
-        self.assertEqual(reason_unpinned, "Untrusted key_id")
 
         # 2) Post-pinning fail-closed mode: unsigned rejected, valid signature verified, tampered rejected
         pinned = {key_id: pubkey}
