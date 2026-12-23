@@ -82,7 +82,8 @@ fn set_windows_app_user_model_id(app_id: &str) {
 }
 
 /// Generates a 128-bit cryptographic hex nonce used to authenticate the spawned Python sidecar.
-fn generate_sidecar_nonce() -> String {
+/// Fails closed if the OS CSPRNG is unavailable.
+fn generate_sidecar_nonce() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     let mut filled = false;
 
@@ -113,26 +114,7 @@ fn generate_sidecar_nonce() -> String {
     }
 
     if !filled {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let now_nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let stack_addr = bytes.as_ptr() as usize as u64;
-        let s1 = RandomState::new();
-        let mut h1 = s1.build_hasher();
-        h1.write_u32(std::process::id());
-        h1.write_u64(stack_addr);
-        let a = h1.finish().to_le_bytes();
-        let s2 = RandomState::new();
-        let mut h2 = s2.build_hasher();
-        h2.write_u64(now_nanos as u64);
-        h2.write_u64((now_nanos >> 64) as u64);
-        let b = h2.finish().to_le_bytes();
-        bytes[..8].copy_from_slice(&a);
-        bytes[8..].copy_from_slice(&b);
+        return Err("OS CSPRNG unavailable while generating sidecar nonce".to_string());
     }
 
     let mut hex = String::with_capacity(32);
@@ -140,7 +122,7 @@ fn generate_sidecar_nonce() -> String {
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    hex
+    Ok(hex)
 }
 
 /// Decodes a PNG-compressed or uncompressed 32-bit BGRA entry from an `.ico` buffer into top-down RGBA bytes.
@@ -284,12 +266,26 @@ const SPLASH_HTML: &str = r#"<!doctype html>
 </body>
 </html>"#;
 
+fn is_valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 fn is_allowed_loopback_url(url: &str) -> bool {
     let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
     let Some(rest) = trimmed.strip_prefix("http://") else {
         return false;
     };
-    let authority = rest.split('/').next().unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') {
         return false;
     }
@@ -310,7 +306,10 @@ fn is_allowed_navigation_url(url: &str) -> bool {
 
 fn is_allowed_external_https_url(url: &str) -> bool {
     let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if trimmed.is_empty()
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return false;
     }
     let Some(rest) = trimmed.strip_prefix("https://") else {
@@ -329,6 +328,12 @@ fn is_allowed_external_https_url(url: &str) -> bool {
         authority
     };
     let host_lower = host.to_ascii_lowercase();
+    if host_lower.is_empty()
+        || host_lower.len() > 253
+        || !host_lower.split('.').all(is_valid_dns_label)
+    {
+        return false;
+    }
     host_lower == "github.com" || host_lower.ends_with(".github.com")
 }
 
@@ -588,11 +593,70 @@ fn resolve_python_executable(app_root: &Path) -> (PathBuf, bool) {
     }
 }
 
-/// Appends a line to `%TEMP%/spectra_shell.log`. The shell is a GUI-subsystem binary on
+/// Returns a per-user private log directory (0700 on Unix, %LOCALAPPDATA%\SPECTRA on Windows)
+/// to avoid multi-user symlink clobbering or world-readable logs in shared temp directories.
+fn private_shell_log_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let dir = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("SPECTRA").join("logs"))
+        .unwrap_or_else(|| env::temp_dir().join("spectra_logs"));
+
+    #[cfg(not(target_os = "windows"))]
+    let dir = env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".local").join("state"))
+        })
+        .or_else(|| {
+            env::var_os("XDG_RUNTIME_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .map(|p| p.join("spectra"))
+        .unwrap_or_else(|| env::temp_dir().join("spectra_logs"));
+
+    if let Err(_) = fs::create_dir_all(&dir) {
+        return env::temp_dir();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    dir
+}
+
+fn open_private_log_file(path: &Path, append: bool) -> Option<fs::File> {
+    if fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true);
+    if append {
+        opts.append(true);
+    } else {
+        opts.write(true).truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path).ok()
+}
+
+/// Appends a line to the per-user `spectra_shell.log`. The shell is a GUI-subsystem binary on
 /// Windows, so stderr is invisible; this is where silent decisions get recorded.
 fn shell_log(msg: &str) {
-    let path = env::temp_dir().join("spectra_shell.log");
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+    let path = private_shell_log_dir().join("spectra_shell.log");
+    if let Some(mut f) = open_private_log_file(&path, true) {
         let _ = writeln!(f, "{msg}");
     }
     eprintln!("{msg}");
@@ -661,18 +725,13 @@ fn spawn_python_backend(
     })?;
 
     if let Some(mut stderr_pipe) = child.stderr.take() {
-        let log_path = env::temp_dir().join("spectra_sidecar_stderr.log");
+        let log_path = private_shell_log_dir().join("spectra_sidecar_stderr.log");
         let _ = std::thread::Builder::new()
             .name("spectra-sidecar-stderr-drain".to_string())
             .spawn(move || {
                 use std::io::Read;
                 const MAX_LOG_BYTES: usize = 256 * 1024;
-                let mut file = fs::OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(true)
-                    .open(&log_path)
-                    .ok();
+                let mut file = open_private_log_file(&log_path, false);
                 let mut written: usize = 0;
                 let mut buf = [0u8; 4096];
                 while let Ok(n) = stderr_pipe.read(&mut buf) {
@@ -1156,7 +1215,15 @@ fn main() {
                         if !use_pure_rust {
                             if let Ok(sidecar_port) = pick_free_port() {
                                 managed_sidecar_port = Some(sidecar_port);
-                                let sidecar_nonce = generate_sidecar_nonce();
+                                let sidecar_nonce = match generate_sidecar_nonce() {
+                                    Ok(n) => n,
+                                    Err(err) => {
+                                        let _ = handle.clone_sidecar_sender().send(SidecarState::Failed(err.clone()));
+                                        let _ = proxy.send_event(ShellEvent::BackendError(err));
+                                        String::new()
+                                    }
+                                };
+                                if !sidecar_nonce.is_empty() {
                                 let root_bg = root.clone();
                                 let child_slot_bg = Arc::clone(&child_slot);
                                 let stop_flag_bg = Arc::clone(&stop_flag);
@@ -1189,6 +1256,7 @@ fn main() {
                                         }
                                     }
                                 });
+                                }
                             }
                         }
                         gateway_handle = Some(handle);
@@ -1506,6 +1574,10 @@ mod tests {
         assert!(!is_allowed_external_https_url("https://evilgithub.com/login"));
         assert!(!is_allowed_external_https_url("https://github.com@evil.example/"));
         assert!(!is_allowed_external_https_url("https://github.com:8443/login"));
+        assert!(!is_allowed_external_https_url("https://evil.example\\.github.com/"));
+        assert!(!is_allowed_external_https_url("https://-bad.github.com/"));
         assert!(!is_allowed_external_https_url("javascript:alert(1)"));
+        assert!(!is_allowed_loopback_url("http://127.0.0.1\\@evil.example/"));
+        assert!(generate_sidecar_nonce().map(|n| n.len() == 32).unwrap_or(false));
     }
 }

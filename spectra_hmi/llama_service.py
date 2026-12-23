@@ -4,10 +4,12 @@
 import atexit
 import glob
 import hashlib
+import hmac
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import tarfile
@@ -20,7 +22,7 @@ import urllib.request
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from tls_utils import validate_download_url
+from tls_utils import get_ssl_context, validate_download_url
 
 
 _ALLOWED_DOWNLOAD_HOSTS = (
@@ -48,7 +50,10 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_SAFE_URL_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+_SAFE_URL_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPSHandler(context=get_ssl_context()),
+    _SafeRedirectHandler(),
+)
 
 
 def _validate_safe_filename(name: str) -> Tuple[bool, str]:
@@ -856,12 +861,51 @@ class HmiLlamaMixin:
         }
 
     @classmethod
+    def get_llama_api_key(cls) -> str:
+        """Return (creating if absent) a per-user 0600 API key for loopback llama-server auth."""
+        cached = getattr(cls, "_llama_api_key", None)
+        if isinstance(cached, str) and len(cached) >= 32:
+            return cached
+        key_path = os.path.join(cls.get_llama_base_dir(), ".api_key")
+        try:
+            if os.path.isfile(key_path) and not os.path.islink(key_path):
+                with open(key_path, "r", encoding="utf-8") as kf:
+                    val = kf.read().strip()
+                if len(val) >= 32 and re.fullmatch(r"[0-9a-fA-F]+", val):
+                    cls._llama_api_key = val
+                    return val
+        except OSError:
+            pass
+        val = secrets.token_hex(24)
+        try:
+            os.makedirs(os.path.dirname(key_path), exist_ok=True)
+            if os.name != "nt":
+                fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as kf:
+                    kf.write(val)
+            else:
+                with open(key_path, "w", encoding="utf-8") as kf:
+                    kf.write(val)
+        except OSError:
+            pass
+        cls._llama_api_key = val
+        return val
+
+    @classmethod
+    def get_llama_auth_headers(cls) -> Dict[str, str]:
+        """Return Authorization header for loopback llama-server requests."""
+        key = cls.get_llama_api_key()
+        return {"Authorization": f"Bearer {key}"} if key else {}
+
+    @classmethod
     def _probe_llama_health(cls, timeout: float = 0.35) -> Tuple[bool, str]:
         """Lightweight loopback GET /health probe (zero disk I/O)."""
         try:
+            headers = {"User-Agent": "SPECTRA-Llama-Client"}
+            headers.update(cls.get_llama_auth_headers())
             req = urllib.request.Request(
                 f"{LLAMA_SERVER_BASE_URL}/health",
-                headers={"User-Agent": "SPECTRA-Llama-Client"},
+                headers=headers,
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read(65536).decode("utf-8"))
@@ -880,9 +924,11 @@ class HmiLlamaMixin:
     def _probe_llama_loaded_model(cls, timeout: float = 0.5) -> str:
         """Query /v1/models on the live loopback llama-server to verify which model is loaded."""
         try:
+            headers = {"User-Agent": "SPECTRA-Llama-Client"}
+            headers.update(cls.get_llama_auth_headers())
             req = urllib.request.Request(
                 f"{LLAMA_SERVER_BASE_URL}/v1/models",
-                headers={"User-Agent": "SPECTRA-Llama-Client"},
+                headers=headers,
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read(131072).decode("utf-8"))
@@ -1013,6 +1059,10 @@ class HmiLlamaMixin:
         if existing > 0:
             headers["Range"] = f"bytes={existing}-"
 
+        if not expected_sha256 or not re.fullmatch(r"[0-9a-fA-F]{64}", str(expected_sha256).strip()):
+            return False, f"Missing or invalid pinned SHA-256 digest for {os.path.basename(dest_path)}."
+        expected_sha256 = str(expected_sha256).strip().lower()
+
         req = urllib.request.Request(url, headers=headers)
         t0 = time.time()
         session_bytes = 0
@@ -1020,6 +1070,14 @@ class HmiLlamaMixin:
             with _SAFE_URL_OPENER.open(req, timeout=30.0) as resp:
                 status = getattr(resp, "status", 200)
                 if status == 206:
+                    cr_hdr = str(resp.headers.get("Content-Range") or "").strip()
+                    m_cr = re.match(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", cr_hdr, re.IGNORECASE)
+                    if not m_cr or int(m_cr.group(1)) != existing:
+                        try:
+                            os.remove(part_path)
+                        except OSError:
+                            pass
+                        return False, f"Resume Content-Range mismatch for {os.path.basename(dest_path)} (expected offset {existing}, got '{cr_hdr}')."
                     mode = "ab"
                     content_len = int(resp.headers.get("Content-Length") or 0)
                     file_total = existing + content_len if content_len > 0 else expected_size
@@ -1074,23 +1132,35 @@ class HmiLlamaMixin:
         except Exception as e:
             return False, f"Download error for {os.path.basename(dest_path)}: {e}"
 
-        if expected_sha256:
-            cls._update_dl_state(
-                status="VERIFYING",
-                phase_label=f"Verifying SHA-256 ({os.path.basename(dest_path)})...",
-                status_text=f"Checking SHA-256 integrity of {os.path.basename(dest_path)}...",
-            )
-            actual_sha = _sha256_file(part_path)
-            if actual_sha.lower() != expected_sha256.lower():
+        if expected_size > 0:
+            actual_size = os.path.getsize(part_path) if os.path.isfile(part_path) else -1
+            if actual_size != expected_size:
                 try:
                     os.remove(part_path)
                 except OSError:
                     pass
                 return (
                     False,
-                    f"SHA-256 mismatch for {os.path.basename(dest_path)} "
-                    f"(expected {expected_sha256[:12]}..., got {actual_sha[:12]}...).",
+                    f"Size mismatch for {os.path.basename(dest_path)} "
+                    f"(expected {expected_size} bytes, got {actual_size} bytes).",
                 )
+
+        cls._update_dl_state(
+            status="VERIFYING",
+            phase_label=f"Verifying SHA-256 ({os.path.basename(dest_path)})...",
+            status_text=f"Checking SHA-256 integrity of {os.path.basename(dest_path)}...",
+        )
+        actual_sha = _sha256_file(part_path)
+        if not hmac.compare_digest(actual_sha.lower(), expected_sha256):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+            return (
+                False,
+                f"SHA-256 mismatch for {os.path.basename(dest_path)} "
+                f"(expected {expected_sha256[:12]}..., got {actual_sha[:12]}...).",
+            )
 
         os.replace(part_path, dest_path)
         return True, "OK"
@@ -1693,6 +1763,7 @@ class HmiLlamaMixin:
                         bin_path,
                         "--host", LLAMA_SERVER_HOST,
                         "--port", str(LLAMA_SERVER_PORT),
+                        "--api-key", cls.get_llama_api_key(),
                         "-m", model_info["gguf_path"],
                         "-c", str(max(2048, int(ctx_size))),
                         "-np", "1",
