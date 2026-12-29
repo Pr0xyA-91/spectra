@@ -88,11 +88,29 @@ class TestWE8Mapping(unittest.TestCase):
             self.assertEqual(session.maint_counts[4], 775)     # Milk system rinsing
             self.assertEqual(session.maint_counts[5], 377)     # Milk system cleaning
 
-            # Cockpit percentages: [Cleaning, Descaling, Coffee Rinse, Filter Change, Milk Rinse, Milk Clean]
-            self.assertEqual(session.maint_pcts[0], 30)   # Cleaning %
-            self.assertEqual(session.maint_pcts[1], 0)    # Descaling %
+            # Cockpit percentages are derived from universal 0x000F/0x0016 & 0x000D/0x0017/0x001F progress
+            # registers (DEMO-WE8 has 0 in those registers, so None rather than bogus 0x0163/0x01E1 bytes)
+            self.assertIsNone(session.maint_pcts[0])      # Cleaning %
+            self.assertIsNone(session.maint_pcts[1])      # Descaling %
             self.assertIsNone(session.maint_pcts[2])      # Coffee Rinse %
-            self.assertEqual(session.maint_pcts[3], 10)   # Filter %
+            self.assertIsNone(session.maint_pcts[3])      # Filter %
+
+    def test_universal_maintenance_percentage_derivation_from_eeprom(self):
+        from spectra_stats.session import compute_maintenance_percentages_from_eeprom
+        # Live WE8 (EF533M V02.09) ground truth: 0x000F=225, 0x0016=45 (overdue -> 100%);
+        # 0x000D=118 dl, 0x0017=0, 0x001F=238 dl -> 50%
+        clean_pct, decalc_pct = compute_maintenance_percentages_from_eeprom({
+            0x000F: 225, 0x0016: 45, 0x000D: 118, 0x0017: 0, 0x001F: 238
+        })
+        self.assertEqual(clean_pct, 100)
+        self.assertEqual(decalc_pct, 50)
+
+        # Partial cleaning progress (90 / 180 = 50%) and overdue descaling (alarm > 0 -> 100%)
+        clean_pct2, decalc_pct2 = compute_maintenance_percentages_from_eeprom({
+            0x000F: 90, 0x0016: 0, 0x000D: 250, 0x0017: 12, 0x001F: 238
+        })
+        self.assertEqual(clean_pct2, 50)
+        self.assertEqual(decalc_pct2, 100)
 
 
 if __name__ == "__main__":

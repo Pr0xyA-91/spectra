@@ -318,8 +318,8 @@ class TestUpdaterSecurity(unittest.TestCase):
 
         # Production Ed25519 key is pinned and loads cleanly
         keys = offset_db_sync.get_trusted_public_keys()
-        self.assertIn("spectra-offsets-ed25519-20261223-v1", keys)
-        self.assertEqual(len(keys["spectra-offsets-ed25519-20261223-v1"]), 32)
+        self.assertIn("spectra-offsets-ed25519-20261229-v1", keys)
+        self.assertEqual(len(keys["spectra-offsets-ed25519-20261229-v1"]), 32)
 
         seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
         pub = offset_db_sync.ed25519_public_key_from_seed(seed)

@@ -229,6 +229,8 @@ for pkg_dir in drivers spectra_mapper spectra_stats spectra_web spectra_hmi; do
         cp -r "$ROOT_DIR/$pkg_dir" "$UPDATE_BUNDLE_DIR/"
     fi
 done
+# Strip dev-only private catalog from public Windows EXE bundles (matches publish_release.sh PRIVATE_ITEMS)
+rm -f "$UPDATE_BUNDLE_DIR/spectra_stats/jura_legacy_catalog.json"
 
 for pkg in serial certifi bleak winrt; do
     if [ -d "$PYEMBED_DIR/$pkg" ]; then

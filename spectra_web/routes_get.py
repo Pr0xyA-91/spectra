@@ -271,7 +271,74 @@ class GetRoutesMixin:
         # 3. API: Full Interrogation & Statistics
         elif url.path == "/api/stats":
             port = params.get("port", [""])[0].strip()
-            self._handle_stats_request(port)
+            include_health = params.get("health", ["0"])[0].strip().lower() in ("1", "true", "yes")
+            self._handle_stats_request(port, include_health=include_health)
+            return True
+
+        # 3b. API: On-Demand Live Hardware Health Check (decoupled from fast data-pull)
+        elif url.path == "/api/stats/health":
+            port = params.get("port", [""])[0].strip()
+            norm_port = _canonical_port(port)
+            if not norm_port:
+                self._send_json({"success": False, "error": "Missing port parameter"}, status=400)
+                return True
+            with long_hardware_operation(), _session_lock:
+                try:
+                    if _wstate._active_session is None or _canonical_port(_wstate._current_port) != norm_port:
+                        if _wstate._active_session is not None:
+                            try:
+                                _wstate._active_session.close()
+                            except Exception:
+                                pass
+                        _wstate._active_session = sc.JuraStatsSession(port_name=norm_port)
+                        _wstate._current_port = norm_port
+                    if _wstate._active_session.conn is None or not _wstate._active_session.conn.is_open:
+                        _wstate._active_session.conn = serial_io.JuraSerialConnection(norm_port)
+
+                    _sess_prof = _wstate._active_session.profile if isinstance(getattr(_wstate._active_session, "profile", None), dict) else {}
+                    _sess_telem = getattr(_wstate._active_session, "telemetry", None)
+                    _sess_art = (_sess_telem.get("article_number") if isinstance(_sess_telem, dict) else None) or _sess_prof.get("article_number")
+                    eff_mfr = str(getattr(_wstate._active_session, "detected_vendor", "") or "auto").lower()
+
+                    live_data = sc.query_live_sensors(
+                        port_name=norm_port,
+                        conn=_wstate._active_session.conn,
+                        profile=_sess_prof or None,
+                        is_legacy=bool(getattr(_wstate._active_session, "is_legacy_cleartext", False)),
+                        fast_poll=False,
+                        manufacturer=eff_mfr,
+                        article_number=_sess_art,
+                    )
+                    if hasattr(_wstate._active_session, "live_sensors"):
+                        _wstate._active_session.live_sensors = live_data
+
+                    updated = dict(_wstate._last_stats_cache) if isinstance(_wstate._last_stats_cache, dict) else {}
+                    updated["live_sensors"] = live_data
+                    if isinstance(live_data, dict) and live_data.get("alerts"):
+                        updated["active_alerts"] = [
+                            {
+                                "bit": 0,
+                                "blocking": a.get("blocking", True),
+                                "name": a.get("message") or (f"{a.get('name')}: {a.get('details', '')}" if a.get("name") else str(a)),
+                            }
+                            for a in live_data["alerts"]
+                        ]
+                    score, cards = compute_advisor_health(updated, live_data if isinstance(live_data, dict) else {})
+                    updated["health_score"] = score
+                    updated["advisor_cards"] = cards
+                    updated["live_health_checked"] = True
+                    _wstate._last_stats_cache = updated
+                    _wstate._last_sensor_payload = live_data
+                    self._send_json({
+                        "success": True,
+                        "live_sensors": live_data,
+                        "health_score": score,
+                        "advisor_cards": cards,
+                        "live_health_checked": True,
+                        "stats": updated,
+                    })
+                except Exception as e:
+                    self._send_json({"success": False, "error": str(e)}, status=500)
             return True
 
         # 4. API: Optical Bean Threshold Calibration Info

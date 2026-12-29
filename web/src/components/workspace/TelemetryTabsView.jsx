@@ -149,9 +149,9 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
   totalPreps,
   filterSw,
 }) {
-  const isJuraBle = String(statsData?.protocol_mode || statsData?.telemetry?.protocol || '')
-    .toLowerCase()
-    .includes('ble');
+  const protoStr = String(statsData?.protocol_mode || statsData?.telemetry?.protocol || '').toLowerCase();
+  const isJuraBle = protoStr.includes('ble');
+  const isJuraAscii = protoStr.includes('ascii');
   const maintList = Array.isArray(statsData?.maintenance) ? statsData.maintenance : [];
   const cleanEntry = maintList.find((m) => {
     const k = String(m.name || m.label || '').toLowerCase();
@@ -167,13 +167,13 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
   });
 
   // Normalize to 0..100 wear% (0 = fresh, 100 = due/red).
-  // Jura Smart Connect BLE mode 0x0008 reports wear% directly (100 = due/red);
-  // wired Jura EEPROM/@TG:C0 reports life remaining% (0 = due/red).
+  // Jura Smart Connect BLE mode 0x0008 and universal ASCII EEPROM wear counters report wear% directly (100 = due/red);
+  // encrypted Smart Connect @TG:C0 reports life remaining% (0 = due/red).
   const toWearPct = (entry) => {
     const raw = entry?.percent ?? entry?.percentage;
     if (raw === null || raw === undefined || Number.isNaN(Number(raw))) return null;
     const clamped = Math.max(0, Math.min(100, Number(raw)));
-    return isJuraBle ? clamped : 100 - clamped;
+    return (isJuraBle || isJuraAscii) ? clamped : 100 - clamped;
   };
   const wearStyle = (pct, fallbackBar, fallbackText) => {
     if (pct === null) return { bar: fallbackBar, text: fallbackText };
@@ -334,26 +334,36 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
               </div>
 
               {/* Filter */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-gray-300">{t('maintClarisFilter')}</span>
-                  <span className={`${filterColors.text} font-bold`}>
-                    {filterWear != null
-                      ? `${filterWear}%${filterEntry?.count != null ? ` · ${t('maintTotalCycles', { count: filterEntry.count })}` : ''}`
-                      : filterSw?.active
-                      ? t('maintFilterActive')
-                      : t('maintFilterBypass')}
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full ${filterColors.bar} transition-all`}
-                    style={{
-                      width: `${filterWear != null ? filterWear : filterSw?.active ? 60 : 0}%`,
-                    }}
-                  />
-                </div>
-              </div>
+              {(() => {
+                const clarisSetting = statsData?.machine_settings?.claris_filter_active;
+                const clarisActiveFromEeprom =
+                  clarisSetting && typeof clarisSetting === 'object'
+                    ? Boolean(clarisSetting.active)
+                    : false;
+                const isFilterActive = Boolean(filterSw?.active) || clarisActiveFromEeprom;
+                return (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs font-mono">
+                      <span className="text-gray-300">{t('maintClarisFilter')}</span>
+                      <span className={`${filterColors.text} font-bold`}>
+                        {filterWear != null
+                          ? `${filterWear}%${filterEntry?.count != null ? ` · ${t('maintTotalCycles', { count: filterEntry.count })}` : ''}`
+                          : isFilterActive
+                          ? t('maintFilterActive')
+                          : t('maintFilterBypass')}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full ${filterColors.bar} transition-all`}
+                        style={{
+                          width: `${filterWear != null ? filterWear : isFilterActive ? 60 : 0}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -384,6 +394,95 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
               )}
             </div>
           </div>
+
+          {/* Extended Mechanical & Wear Telemetry (EEPROM 74-EF catalog) */}
+          {(() => {
+            const wt = statsData?.wear_telemetry && typeof statsData.wear_telemetry === 'object'
+              ? statsData.wear_telemetry
+              : {};
+            const tel = statsData?.telemetry && typeof statsData.telemetry === 'object'
+              ? statsData.telemetry
+              : {};
+            const buInits = wt.bu_initializations ?? tel.bu_initializations;
+            const buRatio = wt.bu_inits_per_100_cups ?? tel.bu_inits_per_100_cups;
+            const opHours = wt.operating_hours ?? tel.operating_hours;
+            const switchOns = wt.switch_ons ?? tel.switch_ons;
+            const grinderFmt = wt.grinder_formatted ?? tel.grinder_formatted;
+            const grinderSec = wt.grinder_seconds ?? tel.grinder_seconds;
+            const coffeeWaterL = wt.coffee_water_liters ?? tel.coffee_water_liters ?? tel.water_dispensed_liters;
+            const filterWaterL = wt.filter_water_liters ?? tel.filter_water_liters;
+            const waterHard = wt.water_hardness_dh ?? tel.water_hardness_dh;
+
+            const wearCards = [
+              buInits != null && {
+                key: 'bu',
+                label: 'Brew Unit Initializations',
+                val: `${Number(buInits).toLocaleString()} cycles`,
+                sub: buRatio != null ? `${buRatio} / 100 cups` : null,
+                cls: buRatio != null && buRatio > 180 ? 'text-amber-300' : 'text-sky-300',
+              },
+              opHours != null && {
+                key: 'hours',
+                label: 'Machine Operating Time',
+                val: `${Number(opHours).toLocaleString()} h`,
+                sub: null,
+                cls: 'text-emerald-300',
+              },
+              (grinderFmt || grinderSec != null) && {
+                key: 'grinder',
+                label: 'Grinder Runtime',
+                val: grinderFmt || `${Number(grinderSec).toLocaleString()} s`,
+                sub: grinderSec != null ? `${Number(grinderSec).toLocaleString()} sec` : null,
+                cls: grinderSec != null && Number(grinderSec) >= 36000 ? 'text-amber-300' : 'text-white',
+              },
+              switchOns != null && {
+                key: 'switchons',
+                label: 'Machine Switch-Ons',
+                val: `${Number(switchOns).toLocaleString()} cycles`,
+                sub: null,
+                cls: 'text-zinc-200',
+              },
+              coffeeWaterL != null && {
+                key: 'cwater',
+                label: 'Total Coffee Water',
+                val: `${Number(coffeeWaterL).toLocaleString()} L`,
+                sub: null,
+                cls: 'text-cyan-300',
+              },
+              filterWaterL != null && {
+                key: 'fwater',
+                label: 'Filter Water Consumed',
+                val: `${Number(filterWaterL).toLocaleString()} L`,
+                sub: null,
+                cls: 'text-cyan-300',
+              },
+              waterHard != null && Number(waterHard) > 0 && {
+                key: 'hardness',
+                label: 'Water Hardness',
+                val: `${waterHard} °dH`,
+                sub: null,
+                cls: 'text-zinc-200',
+              },
+            ].filter(Boolean);
+
+            if (wearCards.length === 0) return null;
+            return (
+              <div className="md:col-span-2 p-3 bg-black/40 border border-gray-800 rounded space-y-2">
+                <div className="text-xs font-bold text-gray-400 uppercase font-mono">
+                  Extended Mechanical &amp; Wear Telemetry
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 font-mono text-xs">
+                  {wearCards.map((c) => (
+                    <div key={c.key} className="p-2.5 bg-black/50 border border-gray-800/80 rounded space-y-0.5">
+                      <div className="text-[10px] text-gray-400 uppercase">{c.label}</div>
+                      <div className={`text-sm font-bold ${c.cls}`}>{c.val}</div>
+                      {c.sub && <div className="text-[10px] text-gray-500">{c.sub}</div>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>
@@ -482,10 +581,17 @@ export const AlertsTabView = React.memo(function AlertsTabView({
           )}
 
           {(() => {
-            const errEntries =
-              statsData?.error_counters && typeof statsData.error_counters === 'object'
-                ? Object.entries(statsData.error_counters)
-                : [];
+            const rawErrObj =
+              statsData?.error_counters && typeof statsData.error_counters === 'object' && Object.keys(statsData.error_counters).length > 0
+                ? statsData.error_counters
+                : statsData?.live_sensors?.error_counters && typeof statsData.live_sensors.error_counters === 'object'
+                  ? statsData.live_sensors.error_counters
+                  : null;
+            const errEntries = rawErrObj ? Object.entries(rawErrObj) : [];
+            const historyList = Array.isArray(statsData?.error_history) ? statsData.error_history : [];
+            const bitModeLabels = new Set(
+              historyList.filter((h) => h && h.mode === 'bit' && h.tripped).map((h) => h.label)
+            );
             const tel = statsData?.telemetry || {};
             const nivonaFaults = [
               { key: 'ntc_faults', label: 'NTC Sensor Faults', val: tel.ntc_faults },
@@ -496,8 +602,16 @@ export const AlertsTabView = React.memo(function AlertsTabView({
             ].filter((r) => r.val !== undefined && r.val !== null);
             const faultRows =
               errEntries.length > 0
-                ? errEntries.map(([label, val]) => ({ key: label, label, val }))
-                : nivonaFaults;
+                ? errEntries.map(([label, val]) => ({
+                    key: label,
+                    label,
+                    val: bitModeLabels.has(label) ? 'Latched' : val,
+                    isTripped: bitModeLabels.has(label) || (Number.isFinite(Number(val)) && Number(val) > 0),
+                  }))
+                : nivonaFaults.map((r) => ({
+                    ...r,
+                    isTripped: Number.isFinite(Number(r.val)) && Number(r.val) > 0,
+                  }));
             if (faultRows.length === 0) return null;
             return (
               <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-2">
@@ -506,8 +620,7 @@ export const AlertsTabView = React.memo(function AlertsTabView({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {faultRows.map((row) => {
-                    const num = Number(row.val);
-                    const hasFaults = Number.isFinite(num) && num > 0;
+                    const hasFaults = Boolean(row.isTripped);
                     return (
                       <div
                         key={row.key}
@@ -614,6 +727,35 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
               <span className="text-gray-400">{t('lblFirmwareString')}</span>
               <strong className="text-sky-400">{statsData?.firmware_string || '---'}</strong>
             </div>
+            {statsData?.telemetry?.software_version_display &&
+              statsData.telemetry.software_version_display !== 'N/A' && (
+              <div className="flex justify-between items-center py-1 border-b border-gray-800/60 gap-2">
+                <span className="text-gray-400">Display / Sub-MCU (TY$:):</span>
+                <span className="flex items-center gap-1.5">
+                  <strong className="text-cyan-300">{statsData.telemetry.software_version_display}</strong>
+                  {(() => {
+                    const bi = statsData?.board_interlock || statsData?.telemetry?.board_interlock;
+                    if (!bi || !bi.status || bi.status === 'not_applicable') return null;
+                    const badgeCfg =
+                      bi.status === 'mismatch'
+                        ? { cls: 'bg-rose-950/80 border-rose-600 text-rose-300', label: 'INTERLOCK MISMATCH' }
+                        : bi.status === 'warning'
+                          ? { cls: 'bg-amber-950/80 border-amber-600 text-amber-300', label: 'REVISION WARN' }
+                          : bi.status === 'verified'
+                            ? { cls: 'bg-emerald-950/80 border-emerald-600 text-emerald-300', label: 'INTERLOCK OK' }
+                            : { cls: 'bg-sky-950/70 border-sky-700/60 text-sky-300', label: 'FAMILY MATCH' };
+                    return (
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded border font-bold uppercase ${badgeCfg.cls}`}
+                        title={bi.message || ''}
+                      >
+                        {badgeCfg.label}
+                      </span>
+                    );
+                  })()}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between py-1 border-b border-gray-800/60">
               <span className="text-gray-400">{t('lblEfCode')}</span>
               <strong className="text-amber-400">{statsData?.ef_code || '---'}</strong>
@@ -699,6 +841,60 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
               <strong className="text-white">{selectedPort}</strong>
             </div>
           </div>
+          {(() => {
+            const bi = statsData?.board_interlock || statsData?.telemetry?.board_interlock;
+            if (!bi || (bi.status !== 'mismatch' && bi.status !== 'warning')) return null;
+            const isErr = bi.status === 'mismatch';
+            return (
+              <div
+                className={`md:col-span-2 p-3 rounded border flex items-start gap-2.5 ${
+                  isErr
+                    ? 'bg-rose-950/40 border-rose-600/70 text-rose-200'
+                    : 'bg-amber-950/30 border-amber-600/60 text-amber-200'
+                }`}
+              >
+                <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${isErr ? 'text-rose-400' : 'text-amber-400'}`} />
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider">
+                    {isErr ? 'Board Interlock Mismatch Detected' : 'Board Interlock Firmware Revision Warning'}
+                  </div>
+                  <div className="text-xs opacity-90">{bi.message}</div>
+                </div>
+              </div>
+            );
+          })()}
+          {(() => {
+            const ms = statsData?.machine_settings && typeof statsData.machine_settings === 'object'
+              ? Object.entries(statsData.machine_settings).filter(([, v]) => v && typeof v === 'object' && v.value != null)
+              : [];
+            if (ms.length === 0) return null;
+            return (
+              <div className="md:col-span-2 p-3 bg-black/40 border border-gray-800 rounded space-y-2">
+                <div className="text-gray-500 font-bold uppercase text-[10px]">
+                  Machine Settings Snapshot (EEPROM Configuration)
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                  {ms.map(([k, item]) => (
+                    <div key={k} className="p-2 bg-black/50 border border-gray-800/80 rounded space-y-0.5">
+                      <div className="text-[10px] text-gray-400 uppercase truncate" title={item.label || k}>
+                        {item.label || k}
+                      </div>
+                      <div
+                        className={`text-xs font-bold truncate ${
+                          k === 'claris_filter_active'
+                            ? (item.active ? 'text-emerald-300' : 'text-zinc-400')
+                            : 'text-white'
+                        }`}
+                        title={String(item.value)}
+                      >
+                        {String(item.value)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
           {Array.isArray(statsData?.candidate_models) && statsData.candidate_models.length > 1 && onConfirmModel && (
             <div className={`md:col-span-2 p-3 rounded border space-y-2 ${
               statsData?.detection_confidence !== 'high'

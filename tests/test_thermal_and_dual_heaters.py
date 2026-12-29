@@ -538,7 +538,7 @@ class TestJuraThermalAndDualHeaters(unittest.TestCase):
         """Test that ASCII EEPROM mode and Smart Connect mode map maintenance and beverage labels accurately."""
         # 1. ASCII EEPROM Demo (S8)
         sess_ascii = sc.JuraStatsSession("DEMO / SIMULATION (Jura S8)")
-        self.assertTrue(sess_ascii.run_interrogation())
+        self.assertTrue(sess_ascii.run_interrogation(include_live_sensors=True))
         sum_ascii = sess_ascii.get_structured_summary()
         maint_ascii = {m["label"]: m["count"] for m in sum_ascii["maintenance"]}
         self.assertEqual(maint_ascii.get("Cleaning"), 166)

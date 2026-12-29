@@ -41,6 +41,8 @@ function DiagnosticAdvisorTab({
   onOpenExport,
   onInterrogate,
   isInterrogating,
+  onRunHealthCheck = null,
+  isRunningHealthCheck = false,
   aiEnabled = false,
   aiModel = '',
   onToggleAi = null,
@@ -533,8 +535,9 @@ function DiagnosticAdvisorTab({
     currentLiveData?.telemetry?.is_dual_heater === false;
   const isNivonaVendor = statsData?.vendor === 'Nivona';
 
-  // Calculate health score & cards from real interrogated statsData
-  const healthScore = statsData.health_score ?? 95;
+  // Calculate health score & cards from real interrogated statsData (only after on-demand health check)
+  const hasHealthScore = typeof statsData.health_score === 'number';
+  const healthScore = hasHealthScore ? statsData.health_score : null;
   const advisorCards = statsData.advisor_cards || [];
   const beverages = statsData.beverages || [];
   const totalPreps = statsData.total_preparations || 0;
@@ -542,6 +545,7 @@ function DiagnosticAdvisorTab({
 
   // Health Score Color
   const getScoreColor = (sc) => {
+    if (sc === null) return 'text-zinc-400 border-zinc-600';
     if (sc >= 90) return 'text-emerald-400 border-emerald-500';
     if (sc >= 75) return 'text-amber-400 border-amber-500';
     return 'text-rose-400 border-rose-500';
@@ -571,22 +575,37 @@ function DiagnosticAdvisorTab({
             {/* Circular / Pill Health Score Badge */}
             <div className="flex items-center space-x-3">
               <div className={`w-16 h-16 rounded-full border-4 flex flex-col items-center justify-center font-mono ${getScoreColor(healthScore)} bg-black/40`}>
-                <span className="text-xl font-black leading-none">{healthScore}</span>
+                <span className="text-xl font-black leading-none">{hasHealthScore ? healthScore : '--'}</span>
                 <span className="text-[9px] font-bold uppercase text-gray-400">/ 100</span>
               </div>
               <div>
-                <div className={`text-xs font-bold uppercase ${healthScore >= 90 ? 'text-emerald-400' : (healthScore >= 75 ? 'text-amber-400' : 'text-rose-400')}`}>
-                  {healthScore >= 90 ? t('healthExcellent') : (healthScore >= 75 ? t('healthAttention') : t('healthCritical'))}
+                <div className={`text-xs font-bold uppercase ${!hasHealthScore ? 'text-zinc-400' : (healthScore >= 90 ? 'text-emerald-400' : (healthScore >= 75 ? 'text-amber-400' : 'text-rose-400'))}`}>
+                  {!hasHealthScore ? t('healthNotRun') : (healthScore >= 90 ? t('healthExcellent') : (healthScore >= 75 ? t('healthAttention') : t('healthCritical')))}
                 </div>
                 <div className="text-[10px] text-gray-500">
-                  {healthScore >= 90 ? t('healthExcellentDesc') : t('healthAttentionDesc')}
+                  {!hasHealthScore ? t('healthNotRunDesc') : (healthScore >= 90 ? t('healthExcellentDesc') : t('healthAttentionDesc'))}
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Quick Action Buttons for Reports */}
+          {/* Quick Action Buttons for Reports & On-Demand Health Check */}
           <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-gray-800">
+            {onRunHealthCheck && (
+              <button
+                onClick={() => onRunHealthCheck()}
+                disabled={isRunningHealthCheck || isInterrogating || !selectedPort}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-500/60 text-emerald-200 font-bold text-xs rounded transition-colors cursor-pointer disabled:opacity-50"
+                title={statsData?.live_health_checked ? t('healthLiveVerified') : t('healthEepromOnly')}
+              >
+                <ShieldCheck className={`w-3.5 h-3.5 ${isRunningHealthCheck ? 'animate-spin' : ''}`} />
+                <span>{isRunningHealthCheck ? t('btnRunningHealthCheck') : t('btnRunHealthCheck')}</span>
+                <span className={`ml-1 px-1.5 py-0.5 text-[9px] rounded font-mono uppercase ${statsData?.live_health_checked ? 'bg-emerald-500/20 text-emerald-300' : 'bg-zinc-800 text-zinc-400'}`}>
+                  {statsData?.live_health_checked ? t('healthLiveVerified') : t('healthEepromOnly')}
+                </span>
+              </button>
+            )}
+
             <button
               onClick={() => onOpenServiceReport(false)}
               className="flex items-center space-x-1.5 px-3 py-1.5 bg-sky-950/60 hover:bg-sky-900 border border-sky-600/60 text-sky-200 font-bold text-xs rounded transition-colors cursor-pointer"
@@ -628,6 +647,11 @@ function DiagnosticAdvisorTab({
           </div>
 
           <div className="space-y-2.5">
+            {advisorCards.length === 0 && !statsData?.live_health_checked && (
+              <div className="p-3 border border-zinc-800 bg-zinc-900/40 rounded text-xs text-zinc-400 leading-relaxed">
+                {t('advisorNotRunDesc')}
+              </div>
+            )}
             {advisorCards.map((rawCard, idx) => {
               const card = txAdvisorCard(lang, rawCard);
               const borderCol =

@@ -1,6 +1,6 @@
 # SPECTRA User Guide (English)
 
-> **Friendly Workshop & Service Manual** · Applies to **SPECTRA Build `20261215.1435`** and newer.
+> **Friendly Workshop & Service Manual** · Applies to **SPECTRA Build `20261229.1715`** and newer.
 >
 > This guide is written in plain, everyday English — no engineering background required. It walks you step by step through starting SPECTRA, reading a coffee machine safely, printing customer service certificates, exporting files, connecting to GitHub, and reporting issues.
 
@@ -165,7 +165,7 @@ Tabs are arranged from everyday workshop screens (`01` through `06`) to speciali
 
 Your main home screen after clicking **`⚡ INTERROGATE`**. At the top (see Chapter 3 screenshot) you get:
 - **Executive Appliance Health Scorecard (`0–100`)** — an instant health score (e.g. `95 / 100 EXCELLENT HEALTH`), detected model name, protocol, and power rating.
-- Quick action buttons: **`VIEW / PRINT SERVICE CERTIFICATE`** and **`EXPORT DIAGNOSTIC DATA`**.
+- Quick action buttons: **`RUN LIVE HEALTH CHECK`** *(tagged `EEPROM ONLY` right after a fast data-pull — click it whenever you want to run live hardware sensor & DIN-ISO tolerance checks without slowing down routine reads)*, **`VIEW / PRINT SERVICE CERTIFICATE`**, and **`EXPORT DIAGNOSTIC DATA`**.
 - **Beverage Recipe Analytics** (right column) — visual bar breakdown of every drink prepared, color-coded by coffee, milk specialties, and hot water.
 
 Scrolling down on `01 // OVERVIEW` reveals three more practical workshop panels:
@@ -214,17 +214,17 @@ Full table of every beverage counter stored in the machine's memory, with search
 
 ### `04 // MAINTENANCE` *(Everyday Work)*
 
-Shows all completed maintenance cycles (coffee cleaning, thermoblock descaling, CLARIS filter status, milk-system cleaning) plus wear bars.
+Shows all completed maintenance cycles (coffee cleaning, thermoblock descaling, CLARIS filter status, milk-system cleaning) plus universal EEPROM wear progress bars (`100%` = service due) and the **Extended Mechanical & Wear Telemetry** panel (operating hours, cumulative grinder runtime, coffee & filter water liters, power-on cycles, Brew Unit initializations + per-100-cups ratio, and configured water hardness).
 
 ![04 Maintenance tab showing cleaning and descaling cycles](images_en/05_maintenance.webp)
 
-This tab makes it easy to review maintenance history with a customer and verify whether regular cleaning and descaling have been performed.
+This tab makes it easy to review maintenance history and mechanical wear with a customer and verify whether regular cleaning and descaling have been performed.
 
 ---
 
 ### `05 // ALERTS` *(Everyday Work)*
 
-Displays active blocking alerts (e.g., drip tray missing, empty water tank, full grounds container) alongside historical hardware fault register status.
+Displays active blocking alerts (e.g., drip tray missing, empty water tank, full grounds container) alongside decoded EEPROM historical error counters and safety register status.
 
 ![05 Alerts tab showing nominal ready status and historical register audit](images_en/06a_alerts.webp)
 
@@ -239,7 +239,7 @@ The machine's electronic "birth certificate" — all identification details gath
 
 ![06 Identity tab showing model name, firmware TY string, EF code, and serial number](images_en/06b_identity.webp)
 
-Includes **Machine Model**, **Firmware String (`TY:`)**, **EF Code** *(essential when ordering replacement logic boards!)*, **Protocol Mode**, **Power Rating**, **Serial / EAN**, and **Active Port**.
+Includes **Machine Model**, **Firmware String (`TY:`)**, **EF Code** *(essential when ordering replacement logic boards!)*, **Display / Sub-MCU (`TY$:`) & Board Interlock verification** *(flags mismatched mainboard and display boards)*, **Protocol Mode**, **Power Rating**, **Serial / EAN**, **Active Port**, and the **Machine Settings Snapshot (EEPROM Configuration)** grid (language, auto switch-off timer, CLARIS filter active state, volume unit, water hardness, energy save mode, rinse settings, clock format, display brightness, and MDB payment).
 
 ---
 

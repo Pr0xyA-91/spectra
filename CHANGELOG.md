@@ -7,16 +7,43 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
 
 ## 📦 Public Release Delta Summary (Since Last Public Sync)
 
-> Comparing **`Build 20261216.1413`** against the previous public snapshots:
-> - **Linux (`public/main`)**: Last synced at **`Build 20261209.0955`**
-> - **Windows (`public/windows`)**: Last synced at **`Build 20261209.0955`**
+> Comparing **`Build 20261229.1715`** against the previous public snapshots:
+> - **Linux (`public/main`)**: Last synced at **`Build 20261216.1413`**
+> - **Windows (`public/windows`)**: Last synced at **`Build 20261216.1413`**
 >
-> **Summary of Major Capabilities & Fixes Since Build 20261209.0955**:
-> 1. **Nivona RJ12 Binary Protocol (EFSP) Full-Suite Parity & Live Verification (`drivers/nivona/driver.py`, `serial_io.py`, `machine_library.py`)**: Live-verified framed binary protocol (`0x53 'S' ... 0x45 'E'`, `9600 8N1` with `38400` baud fallback) on Nivona NICR 758 (`0573` / `EF573`), expanded catalog coverage to **42 Nivona models** (**224** total cataloged models with **182** Jura + **16** verified specs), added offline `MockNivonaEFSPMachine` (`SIM-RANDOM`), and wired full EFSP parity across Web UI, Digital Twin, Oscilloscope, read-only Command Injector (with Jura 4:1 & write refusal), 2048-word Memory Mapper & Guided Probe, 16-block Capture Bundles, CLI (`--sensors`, `--diff`, `--list-models`), Local AI diagnostics, and `contrib/` CSV export + restore safety guards.
-> 2. **Wireless BLE Transports (`drivers/nivona/ble_transport.py`, `drivers/jura/ble_transport.py`, `WorkspaceHeader.jsx`, `routes_get.py`)**: Added live-verified **Nivona BLE (`H*` binary transport)** (`ble://<addr>` / `ble://demo`, Just-Works pairing, RC4 `HU/HV/HX/Hp/HR/HA` + `HR 500..504` fault counters, strict write/brew refusal), live-verified **Jura Smart Connect BLE (BlueFrog TT214H)** read-only GATT transport (`ble://jura:<addr>` / `ble://jura:demo`, `5a401523-...`, 8 s `P_MODE` keepalive, `ABOUT_MACHINE`, `MACHINE_STATUS`, async `STATISTICS` lifetime beverages + maintenance counters & percentages, BLE connection reuse), top-bar **`USB` | `BLE`** mode toggle, `GET /api/ports?ble=1` scanner, `DISCONNECT` button, and out-of-the-box bundled `bleak` support on Linux & Windows.
-> 3. **Multi-Manufacturer Auto-Detection (`drivers/__init__.py`, `spectra_engine.py`, `cli.py`, `spectra_web/`)**: Wired `detect_driver()` across the Web API, live sensors, and CLI with `38400` baud fallback.
-> 4. **Guided Hardware Probe (`08 // MEM MAPPER` → `03 // GUIDED HARDWARE PROBE`)**: Interactive multi-cycle sensor discovery wizard (`spectra_mapper/guided_probe.py`, `GuidedProbeView.jsx`) with live testing, `Skip` / `Not Tracked`, optional Local AI synthesis, and shareable `sensor_map` & `capabilities` export.
-> 5. **Modern Smart Connect (`@`-Protocol) Fixes & XDG File Picker**: Strict command-prefix reply validation, `@T3:` 4-hex article decoding, `@TF:` switch capture, 16-bank sweeps (`0..63`), canonical `@TG:43` / `@TG:C0` decoding, Jura X4 (`EF1105`) codes, and explicit CSV/text MIME types on Linux WebKitGTK file pickers.
+> **Summary of Major Capabilities & Fixes Since Build 20261216.1413**:
+> 1. **Faster Data-Pull & On-Demand Live Hardware Health Check (`GET /api/stats/health`, `DiagnosticAdvisorTab.jsx`, `useHardwareTelemetry.js`)**: Decoupled live sensor polling and DIN-ISO scorecard evaluation from the default `INTERROGATE` data-pull so machine reads finish significantly faster; added an on-demand **`RUN LIVE HEALTH CHECK`** button (with `EEPROM ONLY` status badge until live sensors are run) in `01 // OVERVIEW`.
+> 2. **Universal EEPROM Maintenance Wear Bars & Extended Mechanical/Wear Telemetry (`spectra_stats/session.py`, `TelemetryTabsView.jsx`, `spectra_web/sensors.py`)**: Added universal EEPROM maintenance progress decoding (`Cleaning`, `Descaling`, `CLARIS Filter`, `Milk/Cappu Rinse`) across wired ASCII and BLE transports, fixed wired-ASCII wear bar polarity, and added an **Extended Mechanical & Wear Telemetry** panel in `04 // MAINTENANCE` (Operating Hours, Grinder Cumulative Runtime, Coffee & Filter Water Volume, Switch-Ons, Brew Unit Initializations + ratio per 100 cups, Water Hardness) with advisor diagnostics.
+> 3. **Mainboard ↔ Display Sub-MCU Interlock Verification & Machine Settings Snapshot (`profiles_db.py`, `spectra_stats/session.py`, `TelemetryTabsView.jsx`)**: Added universal hardware family & firmware revision interlock checks between mainboard (`TY:`) and display/sub-MCU (`TY$:`), plus a **Machine Settings Snapshot (EEPROM Configuration)** panel in `06 // IDENTITY` (language, auto switch-off, CLARIS filter active state, volume unit, water hardness, energy save mode, switch-on rinse, milk rinse mode, clock format, display brightness, MDB payment).
+> 4. **Dynamic Error History, Verified `IMPRESSA F50` Spec & Calibration Fixes (`docs/models/EF513_V01_18_IMPRESSA_F50.json`, `profiles_db.py`, `spectra_stats/calibration.py`)**: Wired EEPROM historical error counters into fast data-pull and `05 // ALERTS`, added hardware-verified `EF513 V01.18` `IMPRESSA F50` (`13661`/`13660`) spec + `SPDL 0x0100` fallback (**17** verified specs, **45** Python test suites), fixed 4 article-to-model calibration entries and missing 2-digit EF prefixes.
+> 5. **Security, BLE & Nivona Hardening (`updater.py`, `spectra_web/`, `drivers/jura/ble_transport.py`, `drivers/nivona/driver.py`, `crates/`)**: Pinned Ed25519 manifest signing key with fail-closed verification, enforced `X-Spectra-Token` API auth (including `service_report` and close beacons), hardened updater/llama downloads, BLE MAC address redaction in exports/reports, Jura BLE 14-digit GS1 serial/EAN assembly, slow-mainboard BLE timeouts & 2x double cup counts, Nivona EFSP Tier 1 read-only telegrams & USB VID/PIDs, and `vite` 6.4.6 bump.
+
+---
+
+## [Build 20261229.1715] — 2026-12-29
+
+### ⚡ Fast Data-Pull, On-Demand Health Check, Wear Telemetry, Interlock & Settings Snapshot
+- **On-Demand Live Hardware Health Check (`spectra_web/routes_get.py`, `spectra_web/handler.py`, `DiagnosticAdvisorTab.jsx`, `useHardwareTelemetry.js`)**:
+  - Decoupled live hardware sensor interrogation (`query_live_sensors()`) and DIN-ISO scorecard evaluation from the default `INTERROGATE` data-pull so machine reads complete much faster without blocking on live sensor sweeps.
+  - Added `GET /api/stats/health` and an explicit **`RUN LIVE HEALTH CHECK`** button (marked `EEPROM ONLY` until live checks are run) directly in `01 // OVERVIEW`.
+- **Universal EEPROM Maintenance Progress & Extended Wear Telemetry (`spectra_stats/session.py`, `spectra_web/sensors.py`, `TelemetryTabsView.jsx`)**:
+  - Added universal EEPROM maintenance wear-percentage decoding (`0x000D`/`0x000F`/`0x0016`/`0x0017`/`0x001F`) across wired ASCII Jura models, replacing model-specific byte heuristics and aligning wear-bar polarity (`100%` = due) across wired ASCII and Jura BLE transports.
+  - Added **Extended Mechanical & Wear Telemetry** in `04 // MAINTENANCE` (`Operating Hours`, `Grinder Runtime`, `Coffee Water (L)`, `Filter Water (L)`, `Switch-Ons`, `BU Initializations` + per-100-cups ratio, and `Water Hardness`), with Health Advisor alerts for elevated BU init ratios and high cumulative grinder runtime (`>= 10 h`).
+- **Mainboard ↔ Display Sub-MCU Interlock Verification (`profiles_db.py`, `spectra_stats/session.py`, `spectra_web/sensors.py`, `TelemetryTabsView.jsx`)**:
+  - Added `verify_board_interlock(mainboard_fw, display_fw)` to verify hardware family and firmware compatibility between mainboard (`TY:`) and display/sub-MCU (`TY$:`), surfacing a **Board Interlock** status badge in `06 // IDENTITY` and flagging mismatched boards in the Health Advisor.
+- **Machine Settings Snapshot (`spectra_stats/session.py`, `TelemetryTabsView.jsx`)**:
+  - Added `decode_machine_settings_from_eeprom()` to surface non-volatile EEPROM configuration in `06 // IDENTITY` (`Language`, `Auto Switch-Off`, `CLARIS Filter Active`, `Volume Unit`, `Water Hardness`, `Energy Save Mode`, `Switch-On Rinse`, `Milk Rinse Mode`, `Clock Format`, `Display Brightness`, and `MDB Payment`) and wired `claris_filter_active` into `04 // MAINTENANCE`.
+- **Historical Error Counters, `IMPRESSA F50` Spec & Calibration Fixes (`docs/models/EF513_V01_18_IMPRESSA_F50.json`, `profiles_db.py`, `spectra_stats/calibration.py`)**:
+  - Wired decoded EEPROM historical error counters into the fast data-pull and `05 // ALERTS` tab.
+  - Added verified hardware spec for **IMPRESSA F50** (`EF513 V01.18`, articles `13661`/`13660`) with universal `SPDL 0x0100` fallback (bringing `docs/models/` to **17** verified JSON specs and `tests/` to **45** Python test suites), added base-EF fallback for `V02+` firmware revisions, and corrected 4 article-to-model mapping artifacts plus missing 2-digit EF prefixes.
+
+### 🛡️ Security Hardening, BLE Polish & Nivona EFSP Tier 1 Parity
+- **API & Supply-Chain Security (`offset_db_sync.py`, `updater.py`, `spectra_hmi/llama_service.py`, `spectra_web/`, `crates/`)**:
+  - Pinned the Ed25519 signing public key, enforced fail-closed manifest verification, required `X-Spectra-Token` authentication on local API endpoints (routing `service_report` and close beacons through authenticated `fetch`), hardened updater/llama downloads and UI URLs, and bumped `vite` to `6.4.6`, `semver` to `6.3.2`, and `postcss-selector-parser`.
+- **Jura BLE & Privacy Improvements (`drivers/jura/ble_transport.py`, `spectra_stats/session.py`, `TelemetryTabsView.jsx`)**:
+  - Assembled 14-digit GS1 serial numbers, EAN codes, and article numbers from `ABOUT_MACHINE`, surfaced production/UCHI/EAN/dongle metadata in UI, redacted BLE MAC addresses in exports & service reports, and hardened slow-mainboard BLE timeouts, canonical maintenance slots, and 2x double-cup counts.
+- **Nivona EFSP Tier 1 Read-Only Telegrams (`drivers/nivona/driver.py`, `serial_io.py`, `spectra_web/routes_post_hw.py`)**:
+  - Synchronized Nivona EFSP Tier 1 read-only telegrams, transport timing tuning, and USB VID/PIDs across both Linux and Windows builds.
 
 ---
 
