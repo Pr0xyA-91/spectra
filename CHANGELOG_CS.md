@@ -1,7 +1,27 @@
 # SPECTRA Diagnostics Suite — Seznam změn (od Build 20261102.1738)
 
-Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261216.1413`**.
+Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261229.1715`**.
 V souladu s pravidly projektu jsou verze označovány výhradně **číslem sestavení** (`Build YYYYMMDD.HHMM`).
+
+---
+
+## [Build 20261229.1715] — 2026-12-29
+
+### ⚡ Rychlejší načítání, kontrola zdraví na vyžádání, telemetrie opotřebení, párování desek a snímek nastavení
+1. **Rychlejší načtení stroje a kontrola zdraví hardwaru na vyžádání (`GET /api/stats/health`, `DiagnosticAdvisorTab.jsx`, `useHardwareTelemetry.js`)**:
+   - Živé čtení senzorů a vyhodnocení DIN-ISO skóre byly odděleny od výchozího načtení paměti (`⚡ NAČÍST STROJ`), takže vyčtení dat z kávovaru probíhá výrazně rychleji.
+   - Na záložku **`01 // PŘEHLED`** přibylo tlačítko **`SPUSTIT ŽIVOU KONTROLU ZDRAVÍ`** (`RUN LIVE HEALTH CHECK` se štítkem `EEPROM ONLY` do spuštění živé kontroly).
+2. **Univerzální ukazatele údržby z EEPROM a rozšířená telemetrie mechanického opotřebení (`spectra_stats/session.py`, `spectra_web/sensors.py`, `TelemetryTabsView.jsx`)**:
+   - Sjednocen výpočet procent opotřebení údržby (`Čištění`, `Odvápnění`, `Filtr CLARIS`, `Proplach mléka`) pro kabelový ASCII i BLE režim a opravena polarita ukazatelů (`100 %` = vyžaduje údržbu).
+   - Na záložce **`04 // ÚDRŽBA`** přibyl panel **Rozšířená mechanická a opotřebovací telemetrie** (provozní hodiny, celková doba běhu mlýnku, objem vody na kávu a přes filtr v litrech, počty zapnutí, inicializace spařovací jednotky + poměr na 100 šálků a tvrdost vody) napojený na diagnostického poradce.
+3. **Ověření kompatibility hlavní a displejové desky (`TY:` ↔ `TY$:`) a Snímek nastavení stroje (`profiles_db.py`, `spectra_stats/session.py`, `TelemetryTabsView.jsx`)**:
+   - Přidána kontrola hardwarové rodiny a revize firmwaru mezi hlavní deskou a displejovým/sub-MCU modulem s indikátorem **Board Interlock** v záložce **`06 // IDENTITA`** a varováním v poradci při neshodě desek.
+   - Na záložku **`06 // IDENTITA`** přidán přehled **Snímek nastavení stroje (EEPROM)** (jazyk, automatické vypnutí, stav filtru CLARIS, jednotky objemu, tvrdost vody, úsporný režim, proplach při zapnutí, proplach mléka, formát času, jas displeje a platby MDB).
+4. **Historie chybových čítačů, specifikace `IMPRESSA F50` a opravy kalibrace (`docs/models/EF513_V01_18_IMPRESSA_F50.json`, `profiles_db.py`, `spectra_stats/calibration.py`)**:
+   - Historické chybové čítače z EEPROM jsou automaticky načítány při rychlém čtení a zobrazeny v záložce **`05 // VÝSTRAHY`**.
+   - Přidána ověřená hardwarová specifikace **IMPRESSA F50 (`EF513 V01.18`, artikly `13661`/`13660`)** se záložním `SPDL 0x0100` (celkem **17** ověřených JSON specifikací a **45** testovacích sad), přidán fallback základního EF pro `V02+` firmware a opraveny 4 starší záznamy mapování artiklů.
+5. **Bezpečnostní zpřísnění, BLE vylepšení a Nivona EFSP Tier 1 (`offset_db_sync.py`, `updater.py`, `spectra_web/`, `drivers/`)**:
+   - Připnut veřejný podpisový klíč Ed25519 (fail-closed ověření manifestů), vynucena hlavička `X-Spectra-Token` na lokálním API (včetně servisního protokolu a ukončovacích požadavků), zakrytí BLE MAC adres v exportech a protokolech, skládání 14místného GS1 sériového čísla a EAN na Jura BLE, oprava 2x dvojitých šálků a timeoutů pomalejších desek, synchronizace Nivona EFSP Tier 1 čtecích telegramů pro Linux i Windows a aktualizace `vite` na `6.4.6`.
 
 ---
 

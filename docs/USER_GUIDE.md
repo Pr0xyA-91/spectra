@@ -1,6 +1,6 @@
 # SPECTRA Operator & Field Technician Guide
 
-> **Applies to**: SPECTRA Build `20261215.1435` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
+> **Applies to**: SPECTRA Build `20261229.1715` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
 > **Supported Platforms**: **224 cataloged machines (182 Jura + 42 Nivona)** — Plain-ASCII Optical & Encrypted `@` Smart Connect Jura, Nivona CafeRomatica (RJ12 & BLE) — plus **Kalerm / Lamanti-KL** and **Jetinno / Lamanti-JN** driver support
 > **Česká verze / Czech Guide**: [Jednoduchá uživatelská příručka v češtině](USER_GUIDE_CS.md)
 
@@ -150,12 +150,12 @@ Select any of the **11 wired demo models** in `USB` mode (`Jura Impressa XJ5`, `
 8. **CLEANINGS** & **DECALCS**: Total lifetime cleaning and descaling cycles.
 
 ### The 9 Diagnostic Tabs
-1. **`01 // OVERVIEW`**: Overall machine health scorecard, top beverage mix analytics, **Local AI Bench Triage & Customer Summary**, and the inline **EEPROM Offset Calibrator** (`Wrong Counters? Fix Machine Offsets`).
+1. **`01 // OVERVIEW`**: Overall machine health scorecard, on-demand **`RUN LIVE HEALTH CHECK`** button (live hardware sensor & DIN-ISO scorecard check is decoupled from fast `INTERROGATE` EEPROM reads and runs whenever you click it), top beverage mix analytics, **Local AI Bench Triage & Customer Summary**, and the inline **EEPROM Offset Calibrator** (`Wrong Counters? Fix Machine Offsets`).
 2. **`02 // SENSORS & OSCILLOSCOPE`**: Real-time **multi-topology Digital Twin Schematic** (adapting automatically to Jura Single/Dual/Smart Connect, Nivona RJ12/BLE, Kalerm Modbus Dual, and Jetinno Vending IO), live `TB1`/`TB2` temperature strip-chart oscilloscope, flow pulses, brew encoder telemetry, and Coffee Heater NTC $+6\%$ resistor shunt self-test (`AS:`).
 3. **`03 // BEVERAGES`**: Complete decoded drink table with single vs `[2x]` double-cup flags, preparation counts, and % share bars.
-4. **`04 // MAINTENANCE`**: Cleaning, descaling, CLARIS filter replacement intervals, grinder runtime, and remaining capacity bars.
-5. **`05 // ALERTS`**: Separates **active physical lockouts** (tray missing, tank empty, grounds full, active filling loop) from **historical EEPROM fault latches** (`RE:0028`, `0x01B0`–`0x01B6` trip counters). Notice: historical faults never wrongly mark a healthy warm machine as blocked!
-6. **`06 // IDENTITY`**: 14-digit Jura factory barcode / serial number, production date, article number, country code, firmware version (`TY:`), and Display Sub-MCU identification (`EF518D` / `FlashDisplayZeta`).
+4. **`04 // MAINTENANCE`**: Cleaning, descaling, CLARIS filter replacement status, universal EEPROM wear progress gauges (`100%` = due), and **Extended Mechanical & Wear Telemetry** (operating hours, cumulative grinder runtime, coffee/filter water liters, switch-on cycles, Brew Unit initializations + per-100-cups ratio, and water hardness).
+5. **`05 // ALERTS`**: Separates **active physical lockouts** (tray missing, tank empty, grounds full, active filling loop) from **historical EEPROM fault latches** (`RE:0028`, `0x01B0`–`0x01B6`) and dynamic EEPROM error history counters. Notice: historical faults never wrongly mark a healthy warm machine as blocked!
+6. **`06 // IDENTITY`**: 14-digit Jura factory barcode / serial number, production date, article number, country code, firmware version (`TY:`), Display Sub-MCU (`TY$:`) + **Mainboard ↔ Display Board Interlock** verification badge, and **Machine Settings Snapshot (EEPROM Configuration)** (language, auto switch-off, CLARIS filter active state, volume unit, water hardness, energy save mode, rinse modes, clock format, display brightness, and MDB payment).
 7. **`07 // COMMAND INJECTOR`**: Safe, serialized console for direct read-only commands — both Jura (`TY:`, `HZ:`, `CS:`, `IC:`, `RT:0000`, `$:` sub-bus probes) and Nivona read-only binary commands (`SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`) — with echo stripping, wire pacing, and strict backend write refusal.
 8. **`08 // MEM MAPPER`**: Read-only **512-word Jura & 2048-word Nivona** EEPROM hex matrix across 3 sub-tabs: **`01 // EEPROM REGISTER MATRIX`** (traffic-light classifier, live before/after **Diff**, and **AI Diff Explainer** `✦ Explain Diff`), **`02 // RAW SENSOR WIRE TELEMETRY & MAPPER`**, and **`03 // GUIDED HARDWARE PROBE`** (multi-cycle physical switch verification + live test + **`Contribute Sensor Map`**). All write commands are strictly blocked for physical safety (see [JURA_MEMORY_MAP.md](JURA_MEMORY_MAP.md)).
 9. **`09 // FIRMWARE INSPECTOR`**: Multi-format `ELF32`, Android `APK`, and `MCU .bin` firmware analyzer with **`~/Downloads` auto-scan (`AUTO-SCAN`)**, **`RSA-2048` (`KLM_SIGN.pem`) signature detection**, and 3 sub-tabs (**Audit Findings**, **3-Tier Offline AI Semantic Audit**, and **Phrase / Pointer Explorer**) plus non-destructive lab binary patching.

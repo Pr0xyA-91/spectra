@@ -695,6 +695,57 @@ def compute_advisor_health(summary: Dict[str, Any], live_sensors: Optional[Dict[
             "severity": "warn",
         })
 
+    # 6. Mainboard <-> Display Board Interlock Verification
+    board_interlock = summary.get("board_interlock") or telem.get("board_interlock")
+    if isinstance(board_interlock, dict):
+        bi_status = str(board_interlock.get("status") or "").lower()
+        bi_msg = str(board_interlock.get("message") or "")
+        if bi_status == "mismatch":
+            score -= 20
+            cards.append({
+                "icon": "🔴",
+                "title": "Board Interlock Mismatch (Mainboard ↔ Display)",
+                "desc": bi_msg or "Mainboard and display sub-MCU belong to different hardware families.",
+                "action": "Action: Verify board part numbers before powering actuators; replace incompatible board.",
+                "severity": "error",
+            })
+        elif bi_status == "warning":
+            score -= 8
+            cards.append({
+                "icon": "⚠️",
+                "title": "Board Interlock Firmware Revision Warning",
+                "desc": bi_msg or "Mainboard and display firmware pairing is outside the factory interlock matrix.",
+                "action": "Action: Verify display/mainboard firmware compatibility if UI or bus timeouts occur.",
+                "severity": "warn",
+            })
+
+    # 7. Extended Mechanical Wear Telemetry (Brew Unit Inits & Grinder Runtime)
+    bu_inits = _read_int_metric("bu_initializations")
+    switch_ons = _read_int_metric("switch_ons")
+    total_cups = int(summary.get("total_cups") or telem.get("total_cups") or 0)
+    if bu_inits > 0 and total_cups >= 200:
+        if bu_inits > int(total_cups * 1.8) and bu_inits > (total_cups + switch_ons * 2 + 500):
+            score -= 5
+            ratio = round((bu_inits / float(total_cups)) * 100.0, 1)
+            cards.append({
+                "icon": "🔧",
+                "title": f"Elevated Brew Unit Initializations ({bu_inits:,} cycles)",
+                "desc": f"Brew unit initialized {ratio} times per 100 cups ({total_cups:,} total cups), suggesting frequent re-homing or sticky travel.",
+                "action": "Action: Inspect brew unit encoder, motor current, and silicone O-ring drag during bench service.",
+                "severity": "warn",
+            })
+
+    grinder_sec = _read_int_metric("grinder_seconds")
+    if grinder_sec >= 36000:
+        g_hrs = round(grinder_sec / 3600.0, 1)
+        cards.append({
+            "icon": "⚙️",
+            "title": f"High Grinder Cumulative Runtime ({g_hrs} h)",
+            "desc": f"Grinder motor has logged {grinder_sec:,} seconds ({g_hrs} hours) of cumulative milling.",
+            "action": "Action: Inspect conical burr sharpness and grind fineness calibration.",
+            "severity": "info",
+        })
+
     final_score = max(20, min(100, score))
     return final_score, cards
 

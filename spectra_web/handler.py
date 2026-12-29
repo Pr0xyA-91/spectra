@@ -232,7 +232,7 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
     def do_HEAD(self):
         self.do_GET()
 
-    def _handle_stats_request(self, port: str):
+    def _handle_stats_request(self, port: str, include_health: bool = False):
         if not port or not is_valid_port(port):
             self._send_json({"error": "Invalid or missing serial port"})
             return
@@ -297,7 +297,7 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                     sess = sc.JuraStatsSession(port_name=norm_port)
                     sess.conn = conn
                     sess.detected_vendor = "jura"
-                    sess.run_interrogation()
+                    sess.run_interrogation(include_live_sensors=include_health)
                     data = sess.get_structured_summary()
 
                 _wstate._active_session = sess
@@ -312,9 +312,16 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                 data = {"error": str(e)}
 
         if not err_occurred and isinstance(data, dict):
-            score, cards = compute_advisor_health(data, data.get("live_sensors") or {})
-            data["health_score"] = score
-            data["advisor_cards"] = cards
+            live_payload = data.get("live_sensors") if isinstance(data.get("live_sensors"), dict) else {}
+            if include_health:
+                score, cards = compute_advisor_health(data, live_payload)
+                data["health_score"] = score
+                data["advisor_cards"] = cards
+                data["live_health_checked"] = bool(live_payload)
+            else:
+                data["health_score"] = None
+                data["advisor_cards"] = []
+                data["live_health_checked"] = False
             with _session_lock:
                 _wstate._last_stats_cache = data
 

@@ -66,11 +66,11 @@ DEFAULT_OPTICAL_BEAN_HYSTERESIS = 5
 ARTICLE_MODEL_MAP: Dict[str, Tuple[str, str, str]] = {
     "15133": ("A1", "15133 A1 Piano Black", "A-Line"),
     "15171": ("A1", "15171 A1 Piano White", "A-Line"),
-    "15125": ("A1", "15125 A1", "A-Line"),
+    "15125": ("A7", "15125 A7 OT Aroma G3 Piano White EU", "A-Line"),
     "15110": ("ENA Micro 101 Aroma+", "15110 ENA Micro 101 Aroma+", "ENA Micro"),
     "13594": ("ENA Micro 1", "13594 ENA Micro 1 Micro Black", "ENA Micro"),
-    "13636": ("ENA Micro 1", "13636 ENA Micro 1 Micro Silver", "ENA Micro"),
-    "13735": ("ENA Micro 1", "13735 ENA Micro 1", "ENA Micro"),
+    "13636": ("IMPRESSA XJ9 Professional", "13636 IMPRESSA XJ9 Professional EU", "XJ-Line"),
+    "13735": ("IMPRESSA XS9 Professional", "13735 IMPRESSA XS9 Professional OT LOW Aroma+ Sysko AU", "XS-Line"),
     "15221": ("D4", "15221 D4 Piano Black", "D-Line"),
     "13356": ("IMPRESSA Z5", "13356 IMPRESSA Z5 230V CH", "Z-Line"),
     "15420": ("WE8 (EA)", "15420 WE8 (EA)", "WE-Line"),
@@ -80,20 +80,24 @@ ARTICLE_MODEL_MAP: Dict[str, Tuple[str, str, str]] = {
     "15109": ("E8", "15109 E8 Piano Black", "E-Line"),
     "15084": ("E8", "15084 E8 Chrome", "E-Line"),
     "13500": ("ENA 7", "13500 ENA 7 Ristretto Black EU 230V/50Hz", "ENA-Line"),
-    "13760": ("ENA 7", "13760 ENA 7 Blossom White EU 230V/50Hz", "ENA-Line"),
+    "13760": ("ENA 7", "13760 ENA 7 Aroma+ Rot EU", "ENA-Line"),
     "13501": ("ENA 7", "13501 ENA 7", "ENA-Line"),
     "13524": ("ENA 7", "13524 ENA 7", "ENA-Line"),
     "15008": ("IMPRESSA F505", "15008 IMPRESSA F505 Fust Aroma+ Platin", "F-Line"),
+    "13661": ("IMPRESSA F50 EUP Classic", "13661 IMPRESSA F50 EUP Classic EU", "F-Line"),
+    "13660": ("IMPRESSA F50 EUP Classic", "13660 IMPRESSA F50 EUP Classic CH", "F-Line"),
 }
 
 # ---------------------------------------------------------------------------
 # Jura Top-Tronic 8-bit EEPROM Models (2-digit hex addressing: RT:xx / RE:xx)
 # ---------------------------------------------------------------------------
 TWO_DIGIT_ADDRESS_EFS = {
-    "EF509M", "EF511", "EF511M", "EF527M", "EF631D", "EF632D",
-    "EF642D", "EF642M", "EF643D", "EF644D", "EPSILON", "IOTA",
-    "UFO", "E90", "ALPHAM", "ALPHAD", "C1300", "E1300", "E100",
-    "E-LINE",
+    "EF509M", "EF509P", "EF511", "EF511M", "EF527M", "EF527P",
+    "EF631D", "EF632D", "EF642D", "EF642M", "EF643D", "EF644D",
+    "EPSILON", "IOTA", "ETA", "THETA", "UFO", "NEST", "PELICAN",
+    "080820", "652", "655", "A150", "C200", "E30", "E70", "E90",
+    "E100", "E200", "E900", "E1300", "E4000", "C1300", "F700",
+    "ALPHAM", "ALPHAD", "E-LINE",
 }
 
 _optical_bean_threshold = DEFAULT_OPTICAL_BEAN_THRESHOLD

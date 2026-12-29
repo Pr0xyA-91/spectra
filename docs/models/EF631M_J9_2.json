@@ -80,6 +80,11 @@
     ],
     "maintenance": [
       {
+        "name": "Rinses",
+        "addr": 7,
+        "addr_hex": "0x0007"
+      },
+      {
         "name": "Cleaning",
         "addr": 8,
         "addr_hex": "0x0008"
@@ -93,6 +98,11 @@
         "name": "Cappuccino Cleaning",
         "addr": 33,
         "addr_hex": "0x0021"
+      },
+      {
+        "name": "Filter Changes",
+        "addr": 34,
+        "addr_hex": "0x0022"
       }
     ]
   },
@@ -139,6 +149,13 @@
       "unit": "preparations",
       "status": "mapped"
     },
+    "0007": {
+      "name": "Rinses_Count",
+      "description": "Maintenance counter - total coffee rinses (from p631.tcr)",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
     "0008": {
       "name": "Cleaning_Count",
       "description": "Maintenance counter - verified against the machine's maintenance screen",
@@ -170,6 +187,13 @@
     "0021": {
       "name": "Cappuccino_Cleaning_Count",
       "description": "Maintenance counter - verified against the machine's maintenance screen",
+      "category": "maintenance",
+      "unit": "cycles",
+      "status": "mapped"
+    },
+    "0022": {
+      "name": "Filter_Changes_Count",
+      "description": "Maintenance counter - total filter changes (from p631.tcr)",
       "category": "maintenance",
       "unit": "cycles",
       "status": "mapped"

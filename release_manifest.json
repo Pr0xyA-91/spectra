@@ -1,24 +1,27 @@
 {
-  "build": "20261216.1413",
-  "main_build": "20261216.1413",
-  "windows_build": "20261216.1413",
-  "published_at": "2026-12-16T14:47:23Z",
-  "release_notes": "- chore(hygiene): remove proprietary tool/adapter comments and use synthetic test placeholders\n- chore(release): prepare Build 20261216.1413 (Nivona EFSP + Nivona/Jura BLE + USB/BLE UI)\n- fix(jura-ble): live-verified TT214H BlueFrog offsets, async stats polling, maintenance counters & BLE conn reuse\n- docs: refresh README, specs, architecture, EN/CS guides, Interactive Tour, and 46 WebP screenshots for Build 20261215.1435 + BLE\n- feat(ble): read Nivona HR 500..504 fault counters & bundle out-of-the-box BLE deps\n- feat(ui): add USB/BLE wireless switch and /api/ports?ble=1 scanner",
   "assets": {
-    "spectra_update.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261216.1413/spectra_update.exe",
-      "sha256": "d1698fa586d1d52b06d87ddb0f84c861bdebbe534605ebf5ab31e06b93d4f76b",
-      "size": 7229952
+    "spectra_linux.tar.gz": {
+      "sha256": "ffb06d955028b87e4b4fcae6a0eb4b7afc1688ee47490743351faf7f76e80a26",
+      "size": 9959202,
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261229.1715/spectra_linux.tar.gz"
     },
     "spectra_setup.exe": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261216.1413/spectra_setup.exe",
-      "sha256": "90beea82fc53cf5566033072a9ab92989d2661e45cf072c1b7d914cfe4d618e4",
-      "size": 18160640
+      "sha256": "20444966ddc845c1dcbcd26413783a647361ff2d38ad87a2788f2edff0c68542",
+      "size": 18185216,
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261229.1715/spectra_setup.exe"
     },
-    "spectra_linux.tar.gz": {
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261216.1413/spectra_linux.tar.gz",
-      "sha256": "c34d1c155ce3fc9b5c3bac4d5cef5d2c6852a57e6f1543dcd77bda94c0f8fd40",
-      "size": 9911694
+    "spectra_update.exe": {
+      "sha256": "2d39496c39625960a0e6afc6f16ca2794c8364909d5fb2a28244ada56f687057",
+      "size": 7254528,
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261229.1715/spectra_update.exe"
     }
-  }
+  },
+  "build": "20261229.1715",
+  "key_id": "spectra-offsets-ed25519-20261229-v1",
+  "main_build": "20261229.1715",
+  "published_at": "2026-12-29T17:07:32Z",
+  "release_notes": "- security: rotate pinned Ed25519 signing public key to spectra-offsets-ed25519-20261229-v1\n- chore(release): prepare Build 20261229.1715 (on-demand health check, wear telemetry, board interlock, settings snapshot & refreshed EN/CS docs)\n- Add EEPROM machine settings snapshot across 73 Jura EF families\n- Add extended wear telemetry and mainboard-display interlock verification\n- Use universal EEPROM maintenance progress and base-EF catalog fallback\n- Add dynamic 74-EF error history, catalog v2, and calibration fixes",
+  "signature_alg": "Ed25519",
+  "signature_b64": "O1q6W5Pd5CVLI4zK3d699ixWR/dtZuzS3bAaeG0XOoJ6d3+BYZDyv8aBesoKg7r4Ia2bVpmWyfOvPjuNRGZzCQ==",
+  "windows_build": "20261229.1715"
 }

@@ -223,6 +223,7 @@ export default function SpectraWorkspace({
     isPolling,
     setIsPolling,
     isInterrogating,
+    isRunningHealthCheck,
     hardwareError,
     setHardwareError,
     connectionStatusText,
@@ -243,6 +244,7 @@ export default function SpectraWorkspace({
     querySensors,
     fetchPorts,
     runFullInterrogation,
+    runHealthCheck,
     disconnectSession,
     handleTransmitCommand,
     confirmMachineModel,
@@ -529,6 +531,7 @@ export default function SpectraWorkspace({
     isReconnectingAfterUpdate,
     updateProgress,
     isInterrogating,
+    isRunningHealthCheck,
     interrogationProgress,
     interrogationStage,
     selectedPort,
@@ -764,6 +767,8 @@ export default function SpectraWorkspace({
               onOpenExport={handleOpenExportModal}
               onInterrogate={runFullInterrogation}
               isInterrogating={isInterrogating}
+              onRunHealthCheck={runHealthCheck}
+              isRunningHealthCheck={isRunningHealthCheck}
               aiEnabled={aiEnabled}
               aiModel={aiModel}
               onToggleAi={handleToggleAi}

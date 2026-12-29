@@ -1,6 +1,6 @@
 # SPECTRA — Jednoduchá uživatelská příručka (Čeština)
 
-> **Platí pro:** SPECTRA Build `20261215.1435` (Windows & Linux)
+> **Platí pro:** SPECTRA Build `20261229.1715` (Windows & Linux)
 > **Pro koho je tento návod:** Pro servisní techniky i běžné uživatele kávovarů, kteří nechtějí řešit složité programátorské detaily. Návod vás krok za krokem provede základním používáním programu, zapnutím místní AI a opravou špatných počitadel nápojů.
 > **Podporované kávovary:** **224 katalogizovaných modelů (182 Jura + 42 Nivona)** a navíc podpora ovladačů **Kalerm / Lamanti-KL** a **Jetinno / Lamanti-JN** (přes kabel i bezdrátové BLE).
 
@@ -93,12 +93,12 @@ Po připojení portu se v horní části okna ihned začnou automaticky aktualiz
 - **`NASTAVENÍ`** — otevírá okno nastavení (jazyk, stahování AI modelů, knihovna **224 katalogizovaných kávovarů**, opravy počitadel, GitHub).
 
 ### Přehled hlavních záložek
-- **`01 // PŘEHLED`** — hlavní stránka: celkové hodnocení zdraví kávovaru (0–100), automatická doporučení (např. kdy odvápnit), kontrolní seznam pro technika, **AI diagnostika** a **oprava špatných počitadel**.
+- **`01 // PŘEHLED`** — hlavní stránka: celkové hodnocení zdraví kávovaru (0–100), tlačítko **`SPUSTIT ŽIVOU KONTROLU ZDRAVÍ`** na vyžádání (rychlé vyčtení paměti EEPROM nezdržuje živé skenování senzorů), automatická doporučení (např. kdy odvápnit), kontrolní seznam pro technika, **AI diagnostika** a **oprava špatných počitadel**.
 - **`02 // SENZORY A OSCILOSKOP`** — **vícetopologické digitální dvojče** (přizpůsobí se modelům Jura Single/Dual/Smart Connect, Nivona RJ12/BLE, Kalerm a Jetinno), živý graf teploty v čase a seznam všech spínačů a bezpečnostních testů.
 - **`03 // NÁPOJE`** — tabulka všech druhů nápojů (Espresso, Káva, Cappuccino…) s přesnými počty a procentuálním podílem.
-- **`04 // ÚDRŽBA`** — přehled cyklů čištění, odvápnění a stavu vodního filtru CLARIS.
-- **`05 // VÝSTRAHY`** — aktuální blokace (chybějící miska, prázdná nádržka) a případné poruchy.
-- **`06 // IDENTITA`** — přesný název modelu, verze firmwaru a sériové číslo kávovaru.
+- **`04 // ÚDRŽBA`** — přehled cyklů čištění, odvápnění, stavu vodního filtru CLARIS, univerzálních ukazatelů opotřebení (`100 %` = nutná údržba) a **Rozšířené mechanické telemetrie** (provozní hodiny, doba běhu mlýnku, objem vody v litrech, zapnutí, inicializace spařovací jednotky a tvrdost vody).
+- **`05 // VÝSTRAHY`** — aktuální blokace (chybějící miska, prázdná nádržka) a historické chybové čítače vyčtené z EEPROM.
+- **`06 // IDENTITA`** — přesný název modelu, verze firmwaru hlavní desky (`TY:`) i displeje (`TY$:`) s ověřením kompatibility (**Board Interlock**), sériové číslo a **Snímek nastavení stroje (EEPROM)** (jazyk, auto-vypnutí, filtr CLARIS, tvrdost vody, úsporný režim, proplachy, jas a platby MDB).
 - **`07 // PŘÍKAZOVÁ KONZOLE`** *(pokročilý nástroj)* — přímé čtecí příkazy pro Jura (`TY:`, `HZ:`, `CS:`, `IC:`, `RT:`) i binární čtecí příkazy Nivona (`SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`) s přísným odmítáním jakéhokoli zápisu.
 - **`08 // MEM MAPPER`** *(pokročilý nástroj)* — 512slovné (Jura) a 2048slovné (Nivona) mapy EEPROM ve 3 podzáložkách (**`01 // EEPROM REGISTER MATRIX`** včetně Diff a AI vysvětlení **`✦ Explain Diff`**, **`02 // RAW SENSOR WIRE TELEMETRY & MAPPER`** a **`03 // GUIDED HARDWARE PROBE`** pro interaktivní mapování spínačů a sdílení přes **`Contribute Sensor Map`**).
 - **`09 // INSPEKTOR FIRMWARU`** *(pokročilý nástroj)* — analýza HMI firmwaru (`.elf`, `.apk`, `.bin`) s automatickým skenováním složky **`~/Downloads`**, detekcí podpisů **`RSA-2048`** a 3 podzáložkami (**Audit Findings**, **3-Tier Offline AI Semantic Audit**, **Phrase / Pointer Explorer**).

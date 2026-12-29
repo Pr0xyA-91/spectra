@@ -1,6 +1,6 @@
 # Uživatelská příručka SPECTRA (Čeština)
 
-> **Přehledná příručka pro servisní dílnu a tým** · Platí pro **SPECTRA Build `20261215.1435`** a novější.
+> **Přehledná příručka pro servisní dílnu a tým** · Platí pro **SPECTRA Build `20261229.1715`** a novější.
 >
 > Tato příručka je napsaná lidsky a bez zbytečného technického žargonu. Provede vás od prvního spuštění programu přes čtení kávovaru, tisk protokolu pro zákazníka a export dat až po připojení ke GitHubu a nahlášení chyby.
 
@@ -165,7 +165,7 @@ Záložky jsou seřazené od nejjednodušších pro běžnou dílenskou práci (
 
 Hlavní souhrnná obrazovka, na které strávíte nejvíce času. Nahoře (viz obrázek v kapitole 3) vidíte:
 - **Celkové hodnocení stavu kávovaru (`0–100`)** — rychlá známka kondice stroje (např. `95 / 100 VÝBORNÝ STAV`), název modelu, komunikační protokol a napájení.
-- Rychlá tlačítka **`ZOBRAZIT / VYTISKNOUT SERVISNÍ PROTOKOL`** a **`EXPORTOVAT DIAGNOSTICKÁ DATA`**.
+- Rychlá tlačítka **`SPUSTIT ŽIVOU KONTROLU ZDRAVÍ`** *(po rychlém načtení EEPROM nese štítek `EEPROM ONLY` — kliknutím kdykoli spustíte živý test senzorů a tolerancí DIN-ISO, aniž by zdržoval běžné vyčtení dat)*, **`ZOBRAZIT / VYTISKNOUT SERVISNÍ PROTOKOL`** a **`EXPORTOVAT DIAGNOSTICKÁ DATA`**.
 - **Přehled připravených nápojů** (pravý sloupec) — přehledný sloupcový graf, jaké nápoje se na kávovaru připravovaly nejčastěji (barevně rozlišená káva, mléčné speciality a horká voda).
 
 Když na záložce `01 // PŘEHLED` sjedete níže, najdete další tři užitečné panely:
@@ -214,17 +214,17 @@ Kompletní tabulka všech naprogramovaných nápojů z paměti kávovaru s přes
 
 ### `04 // ÚDRŽBA` *(Každodenní práce)*
 
-Přehled všech servisních a čisticích cyklů, které na kávovaru proběhly za celou dobu jeho provozu.
+Přehled všech servisních a čisticích cyklů, které na kávovaru proběhly za celou dobu jeho provozu, univerzální ukazatele opotřebení (`100 %` = nutná údržba) a panel **Rozšířená mechanická a opotřebovací telemetrie** (provozní hodiny, celková doba běhu mlýnku, objem vody na kávu a přes filtr v litrech, počty zapnutí, inicializace spařovací jednotky včetně poměru na 100 šálků a nastavená tvrdost vody).
 
 ![Záložka 04 Údržba — historie čisticích a odvápňovacích cyklů](images_cs/05_maintenance.webp)
 
-Najdete zde počty **čištění kávových cest**, **odvápnění**, případně **výměn filtru** nebo **čištění mléčného systému** (podle výbavy konkrétního modelu). Je to nejlepší podklad při jednání se zákazníkem o tom, jak byla prováděna pravidelná údržba.
+Najdete zde počty **čištění kávových cest**, **odvápnění**, případně **výměn filtru** nebo **čištění mléčného systému** (podle výbavy konkrétního modelu). Je to nejlepší podklad při jednání se zákazníkem o tom, jak byla prováděna pravidelná údržba a jak je stroj mechanicky opotřebený.
 
 ---
 
 ### `05 // VÝSTRAHY` *(Každodenní práce)*
 
-Zobrazuje aktuální blokace, které brání kávovaru v přípravě nápoje (např. vytažená miska, prázdná voda, plná sedlina), a také shrnutí historických chybových registrů desky.
+Zobrazuje aktuální blokace, které brání kávovaru v přípravě nápoje (např. vytažená miska, prázdná voda, plná sedlina), a také dekódované historické chybové čítače a bezpečnostní registry z EEPROM.
 
 ![Záložka 05 Výstrahy — stav blokací a bezpečnostních registrů](images_cs/06a_alerts.webp)
 
@@ -239,7 +239,7 @@ Elektronický „rodný list“ připojeného kávovaru — všechny identifika�
 
 ![Záložka 06 Identita — model, firmware, EF kód a sériové číslo](images_cs/06b_identity.webp)
 
-Obsahuje **Model kávovaru**, **Verzi firmwaru (`TY:`)** a **EF kód řídicí desky** *(velmi důležité při objednávání náhradní elektroniky!)*, **Režim protokolu**, **Napájení / Příkon**, **Sériové číslo / EAN** a **Aktivní port**.
+Obsahuje **Model kávovaru**, **Verzi firmwaru (`TY:`)** a **EF kód řídicí desky** *(velmi důležité při objednávání náhradní elektroniky!)*, **Displej / Sub-MCU (`TY$:`) a kontrolu párování desek (`Board Interlock`)** *(upozorní na nekompatibilní dvojici hlavní a displejové desky)*, **Režim protokolu**, **Napájení / Příkon**, **Sériové číslo / EAN**, **Aktivní port** a přehled **Snímek nastavení stroje (EEPROM)** (jazyk, automatické vypnutí, stav filtru CLARIS, jednotky objemu, tvrdost vody, úsporný režim, režim proplachů, formát času, jas displeje a platby MDB).
 
 ---
 

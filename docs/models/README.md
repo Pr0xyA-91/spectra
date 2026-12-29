@@ -9,6 +9,7 @@ This directory contains verified, model-specific hardware specifications, EEPROM
 | Model Family / Commercial Name | Logic Board (`ef_code`) | Display MCU | Article No. | Offsets / Features | Specification File(s) |
 | :--- | :---: | :---: | :---: | :--- | :--- |
 | **A1** | `EF509M` | — | `15133` (+6) | Registers | [`EF509M_A1.json`](EF509M_A1.json), [`EF509M_A1.md`](EF509M_A1.md) |
+| **IMPRESSA F50** | `EF513 V01.18` | — | `13661` / `13660` | Verified offsets, `SPDL 0x0100` fallback | [`EF513_V01_18_IMPRESSA_F50.json`](EF513_V01_18_IMPRESSA_F50.json) |
 | **IMPRESSA F505** | `EF513 V01.18` | — | `15008` | Verified offsets | [`EF513_V01_18_IMPRESSA_F505.json`](EF513_V01_18_IMPRESSA_F505.json) |
 | **IMPRESSA XF50 EuP Classic** | `EF513 V01.18` | — | `13671` | Verified offsets | [`EF513_V01_18_IMPRESSA_XF50.json`](EF513_V01_18_IMPRESSA_XF50.json) |
 | **ENA 9 One Touch Metallic** | `EF515 V01.33` | — | `13526` | Verified offsets | [`EF515_V01_33_ENA_9_OT.json`](EF515_V01_33_ENA_9_OT.json) |

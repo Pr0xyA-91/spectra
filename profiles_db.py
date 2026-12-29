@@ -15,6 +15,7 @@ import threading
 from typing import Optional, Dict, Any, List
 
 DATA_FILE = os.path.join(os.path.dirname(__file__), "profiles_data.json")
+LEGACY_CATALOG_FILE = os.path.join(os.path.dirname(__file__), "spectra_stats", "jura_legacy_catalog.json")
 DOCS_MODELS_DIR = os.path.join(os.path.dirname(__file__), "docs", "models")
 EEPROM_OVERRIDES_FILE = os.path.join(os.path.expanduser("~/.config/spectra"), "eeprom_overrides.json")
 SENSOR_OVERRIDES_FILE = os.path.join(os.path.expanduser("~/.config/spectra"), "sensor_overrides.json")
@@ -66,6 +67,7 @@ DEFAULT_PROFILE = {
 }
 
 _PROFILES_CACHE = None
+_LEGACY_CATALOG_CACHE = None
 _MODEL_SPECS_CACHE = None
 _MODEL_SPECS_BY_EF_LIST = None
 _MODEL_SPECS_BY_EF_ART = None
@@ -76,8 +78,9 @@ _CACHE_LOCK = threading.RLock()
 
 def invalidate_model_specs_cache() -> None:
     """Thread-safe invalidation of model specs and profile lookup caches."""
-    global _MODEL_SPECS_CACHE, _MODEL_SPECS_BY_EF_LIST, _MODEL_SPECS_BY_EF_ART, _OVERRIDES_CACHE, _OVERRIDES_CACHE_MTIME, _OVERRIDES_CACHE_PATH, _SENSOR_OV_CACHE, _SENSOR_OV_CACHE_MTIME, _SENSOR_OV_CACHE_PATH
+    global _LEGACY_CATALOG_CACHE, _MODEL_SPECS_CACHE, _MODEL_SPECS_BY_EF_LIST, _MODEL_SPECS_BY_EF_ART, _OVERRIDES_CACHE, _OVERRIDES_CACHE_MTIME, _OVERRIDES_CACHE_PATH, _SENSOR_OV_CACHE, _SENSOR_OV_CACHE_MTIME, _SENSOR_OV_CACHE_PATH
     with _CACHE_LOCK:
+        _LEGACY_CATALOG_CACHE = None
         _MODEL_SPECS_CACHE = None
         _MODEL_SPECS_BY_EF_LIST = None
         _MODEL_SPECS_BY_EF_ART = None
@@ -280,6 +283,280 @@ def _is_generic_placeholder_products(products: Any) -> bool:
     return "1 special coffee / ristretto" in names or "2 special coffees" in names
 
 
+def load_legacy_catalog() -> Dict[str, Any]:
+    """Load optional dev-only Jura legacy catalog (911 articles + 74 EF EEPROM maps)."""
+    global _LEGACY_CATALOG_CACHE
+    with _CACHE_LOCK:
+        if _LEGACY_CATALOG_CACHE is not None:
+            return _LEGACY_CATALOG_CACHE
+        if os.path.exists(LEGACY_CATALOG_FILE):
+            try:
+                with open(LEGACY_CATALOG_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    _LEGACY_CATALOG_CACHE = data
+                    return _LEGACY_CATALOG_CACHE
+            except Exception as e:
+                print(f"Error loading legacy catalog: {e}")
+        _LEGACY_CATALOG_CACHE = {}
+        return _LEGACY_CATALOG_CACHE
+
+
+def lookup_legacy_catalog_entry(
+    raw_model_or_ef: str, article_number: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """
+    Resolve an exact article number and/or TY: prefix against the optional dev-only
+    Jura legacy catalog. Returns a normalized spec-shaped dict or None.
+    """
+    cat = load_legacy_catalog()
+    if not cat:
+        return None
+    articles = cat.get("articles") or {}
+    routes = cat.get("ty_routes") or []
+    tcr_maps = cat.get("tcr_maps") or {}
+
+    art_clean = _clean_article_number(article_number)
+    art_entry = articles.get(art_clean) if art_clean else None
+
+    raw_up = str(raw_model_or_ef or "").strip().upper()
+    best_tcr = None
+    best_len = 0
+    if raw_up:
+        for r in routes:
+            pref = str(r.get("ty_prefix") or "").strip().upper()
+            if pref and raw_up.startswith(pref) and len(pref) > best_len:
+                best_len = len(pref)
+                best_tcr = str(r.get("tcr") or "").lower()
+        # Base-EF fallback for newer firmware revisions (e.g. EF533M V02.09 -> EF533M V01. / ef533.tcr)
+        if not best_tcr:
+            m_ef = re.search(r'(EF\w+)', raw_up)
+            base_ef = m_ef.group(1) if m_ef else raw_up.split()[0]
+            for r in routes:
+                pref = str(r.get("ty_prefix") or "").strip().upper()
+                pref_base = pref.split()[0] if pref else ""
+                if pref_base and pref_base == base_ef:
+                    best_tcr = str(r.get("tcr") or "").lower()
+                    break
+
+    tcr_data = tcr_maps.get(best_tcr) if best_tcr else None
+    if not art_entry and not tcr_data:
+        return None
+
+    out: Dict[str, Any] = {"_legacy_catalog": True}
+    if art_entry:
+        out["article_number"] = art_entry.get("article_number", art_clean)
+        out["article_numbers"] = [out["article_number"]]
+        out["model_family"] = art_entry.get("model_family") or f"Jura {art_clean}"
+        out["appliance_type"] = art_entry.get("appliance_type") or f"{art_clean} {out['model_family']}"
+        if art_entry.get("market_regions"):
+            out["market_regions"] = list(art_entry["market_regions"])
+        if art_entry.get("address_width") in (2, 4):
+            out["address_width"] = int(art_entry["address_width"])
+        if art_entry.get("max_words"):
+            out["max_words"] = int(art_entry["max_words"])
+        out["_legacy_article_match"] = True
+
+    if tcr_data:
+        prods = tcr_data.get("products") or []
+        maint = tcr_data.get("maintenance") or []
+        if prods or maint:
+            out["verified_offsets"] = {
+                "products": copy.deepcopy(prods),
+                "maintenance": copy.deepcopy(maint),
+                "maintenance_pct": [],
+            }
+            out["products"] = [
+                {
+                    "code": idx + 1,
+                    "name": p["name"],
+                    "is_double": bool(p.get("is_double")),
+                    "active": True,
+                }
+                for idx, p in enumerate(prods)
+            ]
+            out["maintenance_counters"] = [m["name"] for m in maint]
+        if tcr_data.get("error_history"):
+            out["error_history"] = copy.deepcopy(tcr_data["error_history"])
+        if tcr_data.get("telemetry"):
+            out["telemetry_registers"] = copy.deepcopy(tcr_data["telemetry"])
+        if tcr_data.get("settings"):
+            out["settings_registers"] = copy.deepcopy(tcr_data["settings"])
+        if tcr_data.get("custom_registers"):
+            out["custom_registers"] = copy.deepcopy(tcr_data["custom_registers"])
+        out["_legacy_tcr"] = best_tcr
+
+    return out
+
+
+def _extract_board_family_token(fw_str: str) -> str:
+    """Extract normalized board family prefix (e.g., 'EF533M V02.09' -> 'EF533', 'EF520D V01.04' -> 'EF520')."""
+    s = str(fw_str or "").strip().upper()
+    if not s:
+        return ""
+    m = re.search(r"\b(EF\d+)[A-Z]?\b", s)
+    if m:
+        return m.group(1)
+    m2 = re.search(r"\b([GMT]\d{3,4})[A-Z]?\b", s)
+    if m2:
+        return m2.group(1)
+    return ""
+
+
+def _normalize_fw_token(fw_str: str) -> str:
+    """Normalize a Jura TY:/TY$: firmware string for interlock table comparison."""
+    s = str(fw_str or "").strip().upper()
+    if not s:
+        return ""
+    # Strip leading response prefixes if present
+    s = re.sub(r"^TY\$?:", "", s).strip()
+    # Collapse whitespace
+    return re.sub(r"\s+", " ", s)
+
+
+def verify_board_interlock(
+    mainboard_fw: Optional[str],
+    display_fw: Optional[str],
+    mainboard_loader: Optional[str] = None,
+    display_loader: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Cross-check Mainboard firmware (TY:) against Display / Sub-MCU firmware (TY$:)
+    using:
+      1. Universal hardware family prefix check (works on all Jura models)
+      2. Legacy Jura service interlock matrix (board_interlocks in jura_legacy_catalog.json)
+
+    Returns a structured dict:
+      {
+        "status": "verified" | "family_match" | "warning" | "mismatch" | "not_applicable",
+        "severity": "ok" | "info" | "warn" | "error",
+        "mainboard_fw": ...,
+        "display_fw": ...,
+        "mainboard_family": ...,
+        "display_family": ...,
+        "expected_displays": [...],
+        "message": ...,
+      }
+    """
+    m_fw = _normalize_fw_token(mainboard_fw or "")
+    d_fw = _normalize_fw_token(display_fw or "")
+
+    # Ignore single-board or symbol-display machines with no real sub-MCU firmware string
+    if (
+        not m_fw
+        or not d_fw
+        or d_fw in ("N/A", "NONE", "NULL", "---")
+        or d_fw.startswith("N/A ")
+        or d_fw.startswith("N/A(")
+        or "SYMBOL DISPLAY" in d_fw
+    ):
+        return {
+            "status": "not_applicable",
+            "severity": "info",
+            "mainboard_fw": m_fw or "N/A",
+            "display_fw": d_fw or "N/A",
+            "mainboard_family": _extract_board_family_token(m_fw),
+            "display_family": "",
+            "expected_displays": [],
+            "message": "Single-board or symbol-display architecture (no separate display sub-MCU firmware).",
+        }
+
+    m_fam = _extract_board_family_token(m_fw)
+    d_fam = _extract_board_family_token(d_fw)
+
+    # 1. Universal hardware family mismatch check
+    if m_fam and d_fam and m_fam != d_fam:
+        return {
+            "status": "mismatch",
+            "severity": "error",
+            "mainboard_fw": m_fw,
+            "display_fw": d_fw,
+            "mainboard_family": m_fam,
+            "display_family": d_fam,
+            "expected_displays": [],
+            "message": (
+                f"Incompatible hardware family pairing: Mainboard {m_fam} ({m_fw}) "
+                f"paired with Display {d_fam} ({d_fw}). Verify board swap compatibility."
+            ),
+        }
+
+    # 2. Check legacy Jura interlock matrix (when available in dev catalog)
+    cat = load_legacy_catalog()
+    interlocks = cat.get("board_interlocks") if isinstance(cat, dict) else None
+    if isinstance(interlocks, list) and interlocks:
+        exact_main_rows = [
+            r for r in interlocks
+            if _normalize_fw_token(r.get("mainboard_fw", "")) == m_fw
+        ]
+        if exact_main_rows:
+            expected_displays = sorted({
+                _normalize_fw_token(r.get("display_fw", ""))
+                for r in exact_main_rows
+                if r.get("display_fw")
+            })
+            if d_fw in expected_displays:
+                # Optional loader compatibility check if both loaders were provided
+                m_ldr = _normalize_fw_token(mainboard_loader or "")
+                d_ldr = _normalize_fw_token(display_loader or "")
+                if m_ldr and d_ldr:
+                    ldr_ok = any(
+                        _normalize_fw_token(r.get("display_fw", "")) == d_fw
+                        and _normalize_fw_token(r.get("mainboard_loader", "")) == m_ldr
+                        and _normalize_fw_token(r.get("display_loader", "")) == d_ldr
+                        for r in exact_main_rows
+                    )
+                    if not ldr_ok:
+                        return {
+                            "status": "warning",
+                            "severity": "warn",
+                            "mainboard_fw": m_fw,
+                            "display_fw": d_fw,
+                            "mainboard_family": m_fam,
+                            "display_family": d_fam,
+                            "expected_displays": expected_displays,
+                            "message": (
+                                f"Firmware pair {m_fw} + {d_fw} matches, but bootloader pair "
+                                f"({m_ldr} / {d_ldr}) is not in the factory interlock matrix."
+                            ),
+                        }
+                return {
+                    "status": "verified",
+                    "severity": "ok",
+                    "mainboard_fw": m_fw,
+                    "display_fw": d_fw,
+                    "mainboard_family": m_fam,
+                    "display_family": d_fam,
+                    "expected_displays": expected_displays,
+                    "message": f"Verified factory board pairing ({m_fw} ↔ {d_fw}).",
+                }
+            return {
+                "status": "warning",
+                "severity": "warn",
+                "mainboard_fw": m_fw,
+                "display_fw": d_fw,
+                "mainboard_family": m_fam,
+                "display_family": d_fam,
+                "expected_displays": expected_displays,
+                "message": (
+                    f"Display firmware {d_fw} is not listed as factory-interlocked with {m_fw}. "
+                    f"Known compatible display firmware: {', '.join(expected_displays)}."
+                ),
+            }
+
+    return {
+        "status": "family_match",
+        "severity": "ok",
+        "mainboard_fw": m_fw,
+        "display_fw": d_fw,
+        "mainboard_family": m_fam,
+        "display_family": d_fam,
+        "expected_displays": [],
+        "message": (
+            f"Matching hardware family ({m_fam or 'verified'}) for {m_fw} ↔ {d_fw}."
+        ),
+    }
+
+
 def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> dict:
     """
     Match an EF code (e.g. 'EF536M V02.01', '3C16EF536M V02.01', 'EF1092', 'EF545')
@@ -350,6 +627,7 @@ def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> 
                             break
 
         # 2. Load model specification from docs/models/*.json (article-first disambiguation)
+        had_base_profile = matched_profile is not None
         spec = get_model_spec(raw_model_or_ef, article_number=art_clean or None)
         is_sw_fallback_spec = bool(spec and art_clean and not spec_matches_article(spec, art_clean))
         _IDENTITY_KEYS = frozenset({
@@ -382,8 +660,42 @@ def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> 
                 matched_profile["article_number"] = art_clean
                 matched_profile["_software_fallback_spec"] = True
 
+        # 2b. Optional dev-only legacy Jura catalog fallback (below hand-verified docs/models/*.json)
+        has_exact_verified_spec = bool(spec and not is_sw_fallback_spec)
+        leg = lookup_legacy_catalog_entry(raw_model_or_ef, article_number=art_clean or None)
+        if leg:
+            if not has_exact_verified_spec:
+                if leg.get("_legacy_article_match"):
+                    for k in ("model_family", "appliance_type", "article_number", "article_numbers", "market_regions", "address_width", "max_words"):
+                        if leg.get(k) is not None:
+                            matched_profile[k] = copy.deepcopy(leg[k])
+                    matched_profile.pop("_software_fallback_spec", None)
+                    matched_profile.pop("_software_fallback_profile", None)
+                    matched_profile["_legacy_catalog_match"] = True
+                if (
+                    (not had_base_profile or _is_generic_placeholder_products(matched_profile.get("products")))
+                    and not matched_profile.get("verified_offsets")
+                    and leg.get("verified_offsets")
+                ):
+                    matched_profile["verified_offsets"] = copy.deepcopy(leg["verified_offsets"])
+                    if leg.get("products"):
+                        matched_profile["products"] = copy.deepcopy(leg["products"])
+                    if leg.get("maintenance_counters"):
+                        matched_profile["maintenance_counters"] = copy.deepcopy(leg["maintenance_counters"])
+                if not matched_profile.get("custom_registers") and leg.get("custom_registers"):
+                    matched_profile["custom_registers"] = copy.deepcopy(leg["custom_registers"])
+            # Always enrich with dynamic error_history / telemetry_registers / settings_registers when not already defined
+            if not matched_profile.get("error_history") and leg.get("error_history"):
+                matched_profile["error_history"] = copy.deepcopy(leg["error_history"])
+            if not matched_profile.get("telemetry_registers") and leg.get("telemetry_registers"):
+                matched_profile["telemetry_registers"] = copy.deepcopy(leg["telemetry_registers"])
+            if not matched_profile.get("settings_registers") and leg.get("settings_registers"):
+                matched_profile["settings_registers"] = copy.deepcopy(leg["settings_registers"])
+            if not matched_profile.get("address_width") and leg.get("address_width") in (2, 4):
+                matched_profile["address_width"] = int(leg["address_width"])
+
         # Guard base profiles_data.json identity when an explicit hardware article differs
-        if art_clean and not (spec and not is_sw_fallback_spec):
+        if art_clean and not has_exact_verified_spec and not matched_profile.get("_legacy_catalog_match"):
             base_art = _clean_article_number(matched_profile.get("article_number"))
             if base_art and base_art != art_clean:
                 matched_profile["article_number"] = art_clean

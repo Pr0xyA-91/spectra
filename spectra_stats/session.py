@@ -43,6 +43,301 @@ def classify_beverage(name: str) -> str:
     return "Coffee"
 
 
+def decode_error_history_from_eeprom(
+    profile: Optional[Dict[str, Any]],
+    eeprom: Optional[Dict[int, int]],
+) -> Tuple[Dict[str, int], List[Dict[str, Any]]]:
+    """
+    Decode latched error history and per-error occurrence counters from swept EEPROM
+    using dynamic `error_history` rules attached to the matched machine profile.
+    Supports bitmask-only (`bit`), byte/nibble/word masked counters (`counter`),
+    and multi-byte sums (`math_sum`), each optionally gated by a history bitmask.
+    """
+    if not isinstance(profile, dict) or not isinstance(eeprom, dict) or not eeprom:
+        return {}, []
+    rules = profile.get("error_history")
+    if not isinstance(rules, list) or not rules:
+        return {}, []
+
+    counters: Dict[str, int] = {}
+    history: List[Dict[str, Any]] = []
+
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        label = str(rule.get("label") or "").strip()
+        mode = str(rule.get("mode") or "").strip().lower()
+        if not label or mode not in ("bit", "counter", "math_sum"):
+            continue
+
+        # Evaluate optional history-bitmask guard (e.g., 0x0028, 0x0027, 0x0026, 0x0072)
+        guard_addr = rule.get("guard_addr")
+        guard_mask = rule.get("guard_mask")
+        tripped = True
+        if isinstance(guard_addr, int) and isinstance(guard_mask, int) and guard_mask > 0:
+            if guard_addr not in eeprom:
+                continue
+            g_val = int(eeprom[guard_addr])
+            if rule.get("guard_nonzero"):
+                tripped = (g_val & guard_mask) != 0
+            else:
+                g_exp = int(rule.get("guard_expected", guard_mask))
+                tripped = (g_val & guard_mask) == g_exp
+
+        count = 0
+        if mode == "bit":
+            count = 1 if tripped else 0
+        elif mode == "counter":
+            addr = rule.get("addr")
+            mask = int(rule.get("mask", 0xFFFF))
+            shift = int(rule.get("shift", 0))
+            if not isinstance(addr, int) or addr not in eeprom:
+                continue
+            raw_val = (int(eeprom[addr]) & mask) >> shift
+            count = raw_val if tripped else 0
+        elif mode == "math_sum":
+            terms = rule.get("terms") or []
+            if not terms:
+                continue
+            total = 0
+            missing = False
+            for t in terms:
+                t_addr = t.get("addr")
+                if not isinstance(t_addr, int) or t_addr not in eeprom:
+                    missing = True
+                    break
+                t_mask = int(t.get("mask", 0xFFFF))
+                t_shift = int(t.get("shift", 0))
+                total += (int(eeprom[t_addr]) & t_mask) >> t_shift
+            if missing:
+                continue
+            count = total if tripped else 0
+
+        history.append({
+            "label": label,
+            "mode": mode,
+            "tripped": bool(tripped),
+            "count": int(count),
+        })
+        if tripped and count > 0:
+            counters[label] = int(count)
+
+    return counters, history
+
+
+def compute_maintenance_percentages_from_eeprom(
+    eeprom: Optional[Dict[int, int]],
+) -> Tuple[Optional[int], Optional[int]]:
+    """
+    Compute universal Jura Cleaning % and Descaling % from standard EEPROM
+    maintenance-progress registers (verified across 74/74 Jura EF families):
+      - Cleaning:  0x000F (preps since last cleaning), 0x0016 (preps since alarm; 180-prep interval)
+      - Descaling: 0x000D (coffee water since last descaling, dl),
+                   0x0017 (coffee water after descaling alarm, dl),
+                   0x001F (coffee water until previous descaling, dl)
+    Returns (cleaning_pct, descaling_pct), each in 0..100 or None when unavailable.
+    """
+    if not isinstance(eeprom, dict) or not eeprom:
+        return None, None
+
+    def _valid(addr: int) -> Optional[int]:
+        v = eeprom.get(addr)
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0 or v >= 0xFFFF:
+            return None
+        return v
+
+    clean_pct: Optional[int] = None
+    clean_since = _valid(0x000F)
+    clean_alarm = _valid(0x0016)
+    if clean_alarm is not None and clean_alarm > 0:
+        clean_pct = 100
+    elif clean_since is not None and 0 < clean_since <= 2000:
+        clean_pct = min(99, max(0, int(round((clean_since / 180.0) * 100.0))))
+
+    decalc_pct: Optional[int] = None
+    desc_since = _valid(0x000D)
+    desc_alarm = _valid(0x0017)
+    desc_prev = _valid(0x001F)
+    if desc_alarm is not None and desc_alarm > 0:
+        decalc_pct = 100
+    elif desc_since is not None and desc_prev is not None and desc_since > 0 and desc_prev > 0:
+        decalc_pct = min(99, max(0, int(round((desc_since / float(desc_prev)) * 100.0))))
+
+    return clean_pct, decalc_pct
+
+
+def decode_wear_telemetry_from_eeprom(
+    profile: Optional[Dict[str, Any]],
+    eeprom: Optional[Dict[int, int]],
+    total_cups: int = 0,
+    total_preps: int = 0,
+) -> Dict[str, Any]:
+    """
+    Decode extended mechanical & lifetime wear telemetry registers from swept EEPROM
+    using profile['telemetry_registers'] (402 registers across 74 Jura EF families):
+      - bu_initializations (cycles) + derived bu_inits_per_100_cups
+      - operating_hours (hours, scaled by register scale factor e.g. 0.5)
+      - switch_ons (cycles)
+      - grinder_seconds (seconds) + grinder_formatted
+      - coffee_water_dl -> coffee_water_liters
+      - filter_water_dl -> filter_water_liters
+      - water_hardness_dh (°dH)
+    """
+    if not isinstance(profile, dict) or not isinstance(eeprom, dict) or not eeprom:
+        return {}
+    reg_map = profile.get("telemetry_registers")
+    if not isinstance(reg_map, dict) or not reg_map:
+        return {}
+
+    def _read_word(spec: Dict[str, Any]) -> Optional[int]:
+        addr = spec.get("addr")
+        if not isinstance(addr, int) or isinstance(addr, bool):
+            return None
+        val = eeprom.get(addr)
+        if not isinstance(val, int) or isinstance(val, bool) or val < 0 or val >= 0xFFFF:
+            return None
+        mask = spec.get("mask")
+        shift = spec.get("shift", 0)
+        if isinstance(mask, int) and mask > 0 and mask != 0xFFFF:
+            val = (val & mask) >> int(shift or 0)
+        return val
+
+    out: Dict[str, Any] = {}
+    for key, spec in reg_map.items():
+        if not isinstance(spec, dict):
+            continue
+        raw_val = _read_word(spec)
+        if raw_val is None:
+            continue
+        try:
+            scale = float(spec.get("scale", 1.0))
+        except (TypeError, ValueError):
+            scale = 1.0
+
+        if key == "operating_hours":
+            hours = round(raw_val * scale, 1)
+            if hours >= 0:
+                out["operating_hours"] = hours
+        elif key == "bu_initializations":
+            out["bu_initializations"] = int(round(raw_val * scale))
+        elif key == "switch_ons":
+            out["switch_ons"] = int(round(raw_val * scale))
+        elif key == "grinder_seconds":
+            g_sec = int(round(raw_val * scale))
+            out["grinder_seconds"] = g_sec
+            out["grinder_formatted"] = f"{g_sec // 3600}h {(g_sec % 3600) // 60}m {g_sec % 60}s"
+        elif key == "coffee_water_dl":
+            out["coffee_water_liters"] = round((raw_val * scale) / 10.0, 1)
+        elif key == "filter_water_dl":
+            out["filter_water_liters"] = round((raw_val * scale) / 10.0, 1)
+        elif key == "water_hardness_dh":
+            wh = int(round(raw_val * scale))
+            if 0 < wh <= 35:
+                out["water_hardness_dh"] = wh
+
+    bu_inits = out.get("bu_initializations")
+    if isinstance(bu_inits, int) and bu_inits > 0 and total_cups >= 100:
+        out["bu_inits_per_100_cups"] = round((bu_inits / float(total_cups)) * 100.0, 1)
+    elif isinstance(bu_inits, int) and bu_inits > 0 and total_preps >= 100:
+        out["bu_inits_per_100_cups"] = round((bu_inits / float(total_preps)) * 100.0, 1)
+
+    return out
+
+
+def decode_machine_settings_from_eeprom(
+    profile: Optional[Dict[str, Any]],
+    eeprom: Optional[Dict[int, int]],
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Decode machine-level configuration settings from swept EEPROM using
+    profile['settings_registers'] (461 rules across 73/74 Jura EF families):
+      - mode 'bit'      : boolean / two-state flags (CLARIS filter, ML/OZ, milk rinse, ESM, MDB, clock)
+      - mode 'enum'     : LIST or multi-BIT enumerations (Active language, multi-level ESM)
+      - mode 'byte_num' : packed-byte numeric settings (water hardness °dH, auto switch-off h, brightness %)
+    Returns dict keyed by canonical setting key -> {label, value, raw, ...}.
+    """
+    if not isinstance(profile, dict) or not isinstance(eeprom, dict) or not eeprom:
+        return {}
+    reg_map = profile.get("settings_registers")
+    if not isinstance(reg_map, dict) or not reg_map:
+        return {}
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for key, spec in reg_map.items():
+        if not isinstance(spec, dict):
+            continue
+        addr = spec.get("addr")
+        if not isinstance(addr, int) or isinstance(addr, bool):
+            continue
+        word = eeprom.get(addr)
+        if not isinstance(word, int) or isinstance(word, bool) or word < 0 or word >= 0xFFFF:
+            continue
+
+        mode = str(spec.get("mode") or "").lower()
+        label = str(spec.get("label") or key)
+        mask = int(spec.get("mask", 0xFFFF))
+
+        if mode == "bit":
+            expected = int(spec.get("expected", mask))
+            is_match = (word & mask) == expected
+            t_val = str(spec.get("true_val") or "Active")
+            f_val = str(spec.get("false_val") or "Inactive")
+            out[key] = {
+                "label": label,
+                "value": t_val if is_match else f_val,
+                "active": bool(is_match),
+                "raw": int(word & mask),
+            }
+        elif mode == "enum":
+            shift = int(spec.get("shift", 0))
+            idx = (word & mask) >> shift
+            values = spec.get("values") if isinstance(spec.get("values"), dict) else {}
+            mapped = values.get(str(idx))
+            if mapped:
+                out[key] = {
+                    "label": label,
+                    "value": str(mapped),
+                    "raw": int(idx),
+                }
+        elif mode == "byte_num":
+            shift = int(spec.get("shift", 0))
+            raw_b = (word & mask) >> shift
+            if raw_b >= 0xFF:
+                continue
+            try:
+                scale = float(spec.get("scale", 1.0))
+            except (TypeError, ValueError):
+                scale = 1.0
+            val_num = round(raw_b * scale, 2)
+            unit = str(spec.get("unit") or "").strip()
+            if key == "water_hardness_dh" and (val_num <= 0 or val_num > 35):
+                continue
+            if key == "auto_switch_off_h":
+                if val_num <= 0 or val_num > 24:
+                    continue
+                val_str = f"{int(val_num) if val_num == int(val_num) else val_num} h"
+            elif key == "display_brightness_pct":
+                if val_num <= 0 or val_num > 100:
+                    continue
+                val_str = f"{int(round(val_num))}%"
+            else:
+                num_fmt = int(val_num) if val_num == int(val_num) else val_num
+                val_str = f"{num_fmt} {unit}".strip() if unit else str(num_fmt)
+            out[key] = {
+                "label": label,
+                "value": val_str,
+                "numeric": val_num,
+                "unit": unit,
+                "raw": int(raw_b),
+            }
+
+    # Prefer precise °dH over coarse level when both exist
+    if "water_hardness_dh" in out and "water_hardness_level" in out:
+        out.pop("water_hardness_level", None)
+
+    return out
+
+
 class JuraStatsSession:
     """Manages an active interrogation session with a Jura machine."""
 
@@ -70,6 +365,11 @@ class JuraStatsSession:
         self.telemetry: Dict[str, Any] = {}
         self.active_alerts: List[Dict[str, Any]] = []
         self.live_sensors: Dict[str, Any] = {}
+        self.error_counters: Dict[str, int] = {}
+        self.error_history: List[Dict[str, Any]] = []
+        self.wear_telemetry: Dict[str, Any] = {}
+        self.machine_settings: Dict[str, Dict[str, Any]] = {}
+        self.board_interlock: Optional[Dict[str, Any]] = None
         self.raw_log: Deque[Dict[str, str]] = deque(maxlen=2000)
         self.is_legacy_cleartext = False
         self.last_eeprom: Dict[int, int] = {}
@@ -355,6 +655,7 @@ class JuraStatsSession:
         ov_maint = ov.get("maintenance") or []
         ov_pct = ov.get("maintenance_pct") or []
         pct_by_name = {str(p.get("name", "")).strip().lower(): p for p in ov_pct if isinstance(p, dict)}
+        univ_clean_pct, univ_decalc_pct = compute_maintenance_percentages_from_eeprom(mem)
         if ov_maint:
             new_maint_counts: List[int] = []
             new_maint_pcts: List[Optional[int]] = []
@@ -380,7 +681,13 @@ class JuraStatsSession:
                     pct_val = max(0, min(100, pct_val))
                     new_maint_pcts.append(pct_val)
                 else:
-                    new_maint_pcts.append(None)
+                    l_low = label.strip().lower()
+                    if ("clean" in l_low or "čišt" in l_low) and not any(w in l_low for w in ("milk", "cappu", "mlék")):
+                        new_maint_pcts.append(univ_clean_pct)
+                    elif "descal" in l_low or "decalc" in l_low or "odváp" in l_low:
+                        new_maint_pcts.append(univ_decalc_pct)
+                    else:
+                        new_maint_pcts.append(None)
             if new_maint_labels:
                 self.maint_counts = new_maint_counts
                 self.maint_pcts = new_maint_pcts
@@ -479,7 +786,11 @@ class JuraStatsSession:
         self.log(f"TIMEOUT waiting for reply to {cmd_plain.strip()}")
         return None
 
-    def run_interrogation(self, progress_cb: Optional[Callable[[float, str], None]] = None) -> bool:
+    def run_interrogation(
+        self,
+        progress_cb: Optional[Callable[[float, str], None]] = None,
+        include_live_sensors: bool = False,
+    ) -> bool:
         """
         Execute full interrogation sequence:
         1. Open serial connection
@@ -653,6 +964,13 @@ class JuraStatsSession:
                         or ("N/A (Symbol Display)" if (is_d4 or is_a1) else "N/A")
                     )
 
+                # Verify Mainboard (TY:) <-> Display (TY$:) hardware & firmware interlock
+                self.board_interlock = profiles_db.verify_board_interlock(
+                    self.raw_model_str, display_fw
+                )
+                if self.board_interlock.get("status") in ("mismatch", "warning"):
+                    self.log(f"Board Interlock [{self.board_interlock['status'].upper()}]: {self.board_interlock['message']}")
+
                 # Query EEPROM memory blocks (dynamically expanded from verified_offsets / architecture)
                 blocks = [0x00, 0x10, 0x20, 0x30]
                 if is_z5 or is_two_digit:
@@ -702,6 +1020,37 @@ class JuraStatsSession:
                                     blk_aligned = addr_i & ~0x0F
                                     if blk_aligned not in blocks and (address_width == 4 or blk_aligned <= 0xF0):
                                         blocks.append(blk_aligned)
+                # Also sweep 16-word blocks needed for dynamic error_history rules (adds ~1-2 RT: reads)
+                err_rules = self.profile.get("error_history") if isinstance(self.profile, dict) else None
+                if isinstance(err_rules, list):
+                    for rule in err_rules:
+                        if not isinstance(rule, dict):
+                            continue
+                        rule_addrs: List[int] = []
+                        for k in ("guard_addr", "addr"):
+                            v = rule.get(k)
+                            if isinstance(v, int) and not isinstance(v, bool):
+                                rule_addrs.append(v)
+                        for term in rule.get("terms") or []:
+                            if isinstance(term, dict) and isinstance(term.get("addr"), int):
+                                rule_addrs.append(term["addr"])
+                        for addr_i in rule_addrs:
+                            if 0 <= addr_i <= 0xFFFF:
+                                blk_aligned = addr_i & ~0x0F
+                                if blk_aligned not in blocks and (address_width == 4 or blk_aligned <= 0xF0):
+                                    blocks.append(blk_aligned)
+                # Also sweep 16-word blocks needed for extended wear telemetry_registers & settings_registers
+                for reg_bucket in ("telemetry_registers", "settings_registers"):
+                    reg_map = self.profile.get(reg_bucket) if isinstance(self.profile, dict) else None
+                    if isinstance(reg_map, dict):
+                        for spec in reg_map.values():
+                            if not isinstance(spec, dict):
+                                continue
+                            addr_i = spec.get("addr")
+                            if isinstance(addr_i, int) and not isinstance(addr_i, bool) and 0 <= addr_i <= 0xFFFF:
+                                blk_aligned = addr_i & ~0x0F
+                                if blk_aligned not in blocks and (address_width == 4 or blk_aligned <= 0xF0):
+                                    blocks.append(blk_aligned)
                 blocks = sorted(set(blocks))
 
                 update_prog(0.30, f"Reading EEPROM diagnostic blocks ({'2-digit' if address_width == 2 else '4-digit'} addressing)...")
@@ -774,9 +1123,6 @@ class JuraStatsSession:
                     id_addrs.append((0x21, "Milk Cleans"))
                     id_addrs.append((0x22, "Filter Cycles"))
                     id_addrs.append((0x17F, "Green Tea"))
-                    id_addrs.append((0x162, "Descaling Percentage"))
-                    id_addrs.append((0x163, "Cleaning Percentage"))
-                    id_addrs.append((0x1E1, "Filter Percentage"))
                 elif is_ena7:
                     id_addrs.append((0x52, "Filter Cycles"))
                     id_addrs.append((0x56, "BU Initializations"))
@@ -804,6 +1150,21 @@ class JuraStatsSession:
                                     self.log(f"EEPROM [0x{addr_str}] {desc}: 0x{eeprom[addr_int]:04X} ({eeprom[addr_int]})")
                                 except ValueError:
                                     pass
+                    # Secondary SPDL bank (0x0100..0x0102) used by EF513/R8C platforms when 0x00DA is empty
+                    if address_width == 4 and eeprom.get(0xDA, 0) in (0, 0xFFFF):
+                        for addr_int, desc in (
+                            (0x100, "SPDL Country Code (Alt)"),
+                            (0x101, "SPDL Download Date (Alt)"),
+                            (0x102, "SPDL Language Date (Alt)"),
+                        ):
+                            if addr_int not in eeprom or eeprom[addr_int] == 0:
+                                ans = self.conn.query_ascii(f"RE:{addr_int:04X}", timeout=1.0)
+                                if ans and ans.lower().startswith("re:"):
+                                    try:
+                                        eeprom[addr_int] = int(ans[3:].strip(), 16)
+                                        self.log(f"EEPROM [0x{addr_int:04X}] {desc}: 0x{eeprom[addr_int]:04X} ({eeprom[addr_int]})")
+                                    except ValueError:
+                                        pass
                 else:
                     self.log("Notice: RE:0000 returned no reply; skipping 19 individual RE: probes.")
 
@@ -1031,6 +1392,10 @@ class JuraStatsSession:
                     country_word = eeprom.get(0xDA, 0)
                     spdl_dl_val = eeprom.get(0xDB, 0)
                     spdl_lang_val = eeprom.get(0xDC, 0)
+                    if country_word in (0, 0xFFFF) and eeprom.get(0x100, 0) not in (0, 0xFFFF):
+                        country_word = eeprom.get(0x100, 0)
+                        spdl_dl_val = eeprom.get(0x101, 0)
+                        spdl_lang_val = eeprom.get(0x102, 0)
                     since_prep = eeprom.get(0x15, 0)
                     retail_high = eeprom.get(0xE9, 0)
                     retail_low = eeprom.get(0xEA, 0)
@@ -1147,17 +1512,15 @@ class JuraStatsSession:
                         except Exception:
                             pass
 
+                    clean_pct, decalc_pct = compute_maintenance_percentages_from_eeprom(eeprom)
                     if is_we8 or is_e8:
-                        clean_pct = eeprom.get(0x0163, 0) & 0xFF if 0x0163 in eeprom else None
-                        decalc_pct = eeprom.get(0x0162, 0) & 0xFF if 0x0162 in eeprom else None
-                        filter_pct = eeprom.get(0x01E1, 0) & 0xFF if 0x01E1 in eeprom else None
                         self.maint_counts = [cleanings, descalings, rinses, filter_cycles, milk_rinses, milk_cleanings]
-                        self.maint_pcts = [clean_pct, decalc_pct, None, filter_pct, None, None]
+                        self.maint_pcts = [clean_pct, decalc_pct, None, None, None, None]
                     else:
                         if is_ena7:
                             filter_cycles = eeprom.get(0x0052, 0)
                         self.maint_counts = [cleanings, descalings, rinses, filter_cycles]
-                        self.maint_pcts = [None, None, None, None]
+                        self.maint_pcts = [clean_pct, decalc_pct, None, None]
 
                     gh = grinder_sec // 3600
                     gm = (grinder_sec % 3600) // 60
@@ -1197,24 +1560,69 @@ class JuraStatsSession:
                     self.address_width = address_width
                     self.apply_local_offset_override(self.last_eeprom, article_num=article_num)
 
-                    # Interrogate Live Hardware Sensors & Switches
-                    update_prog(0.96, "Reading live sensors & hardware switches (HZ:, RE:0028)...")
-                    self.live_sensors = self.query_live_sensors()
-                    if self.live_sensors.get("alerts"):
-                        self.active_alerts = []
-                        for a in self.live_sensors["alerts"]:
-                            name = a.get("name")
-                            details = a.get("details", "")
-                            msg = a.get("message") or (f"{name}: {details}" if name else str(a))
-                            self.active_alerts.append({
-                                "bit": 0,
-                                "blocking": a.get("blocking", True),
-                                "name": msg
-                            })
+                    # Decode extended mechanical & wear telemetry from swept EEPROM
+                    self.wear_telemetry = decode_wear_telemetry_from_eeprom(
+                        self.profile,
+                        self.last_eeprom,
+                        total_cups=self.total_cups,
+                        total_preps=self.total_preparations,
+                    )
+                    if self.wear_telemetry:
+                        for wk, wv in self.wear_telemetry.items():
+                            self.telemetry[wk] = wv
+                        if "coffee_water_liters" in self.wear_telemetry:
+                            self.telemetry["water_dispensed_liters"] = self.wear_telemetry["coffee_water_liters"]
+                        self.log(
+                            f"Decoded extended wear telemetry ({len(self.wear_telemetry)} metrics): "
+                            + ", ".join(f"{k}={v}" for k, v in self.wear_telemetry.items() if k != "grinder_formatted")
+                        )
+
+                    if self.board_interlock:
+                        self.telemetry["board_interlock"] = self.board_interlock
+
+                    # Decode machine settings snapshot (CLARIS, water hardness, auto-off, unit, language, etc.)
+                    self.machine_settings = decode_machine_settings_from_eeprom(
+                        self.profile, self.last_eeprom
+                    )
+                    if self.machine_settings:
+                        if "water_hardness_dh" in self.machine_settings:
+                            self.telemetry["water_hardness_dh"] = int(
+                                round(self.machine_settings["water_hardness_dh"]["numeric"])
+                            )
+                        self.log(
+                            f"Decoded machine settings snapshot ({len(self.machine_settings)} settings): "
+                            + ", ".join(f"{k}={v['value']}" for k, v in self.machine_settings.items())
+                        )
+
+                    # Decode EEPROM error history / fault counters during fast data-pull
+                    self.error_counters, self.error_history = decode_error_history_from_eeprom(
+                        self.profile, self.last_eeprom
+                    )
+                    if self.error_counters:
+                        self.log(f"Decoded {len(self.error_counters)} recorded error-history entries from EEPROM")
+
+                    # Live Hardware Health Check is now on-demand (skipped during fast data-pull by default)
+                    if include_live_sensors:
+                        update_prog(0.96, "Reading live sensors & hardware switches (HZ:, RE:0028)...")
+                        self.live_sensors = self.query_live_sensors()
+                        if self.live_sensors.get("alerts"):
+                            self.active_alerts = []
+                            for a in self.live_sensors["alerts"]:
+                                name = a.get("name")
+                                details = a.get("details", "")
+                                msg = a.get("message") or (f"{name}: {details}" if name else str(a))
+                                self.active_alerts.append({
+                                    "bit": 0,
+                                    "blocking": a.get("blocking", True),
+                                    "name": msg
+                                })
+                        else:
+                            self.active_alerts = [
+                                {"bit": 0, "blocking": False, "name": "System Nominal / Ready to Brew"}
+                            ]
                     else:
-                        self.active_alerts = [
-                            {"bit": 0, "blocking": False, "name": "System Nominal / Ready to Brew"}
-                        ]
+                        self.live_sensors = {}
+                        self.active_alerts = []
 
                     update_prog(1.0, "Interrogation completed successfully!")
                     self.log(f"ASCII Interrogation successful: {self.total_cups:,} cups read!")
@@ -1398,8 +1806,11 @@ class JuraStatsSession:
             if self.last_eeprom:
                 self.apply_local_offset_override(self.last_eeprom, article_num=sc_article_num)
 
-            # Interrogate Live Telemetry & Alerts
-            self.live_sensors = self.query_live_sensors()
+            # Live Hardware Health Check is on-demand (skipped during fast data-pull by default)
+            if include_live_sensors:
+                self.live_sensors = self.query_live_sensors()
+            else:
+                self.live_sensors = {}
 
             update_prog(1.0, "Interrogation successfully completed!")
             self.log("Smart Connect interrogation completed successfully!")
@@ -1559,6 +1970,15 @@ class JuraStatsSession:
             "maintenance": maint_data,
             "telemetry": self.telemetry,
             "alerts": self.active_alerts,
+            "error_counters": (
+                dict(self.error_counters)
+                if self.error_counters
+                else dict(self.live_sensors.get("error_counters") or {})
+            ),
+            "error_history": list(self.error_history),
+            "wear_telemetry": dict(self.wear_telemetry),
+            "machine_settings": dict(self.machine_settings),
+            "board_interlock": dict(self.board_interlock) if isinstance(self.board_interlock, dict) else None,
             "live_sensors": self.live_sensors,
             "raw_log_entries": len(self.raw_log),
             "offset_override": self.offset_override_info,
@@ -1601,6 +2021,9 @@ class JuraStatsSession:
         out.append(f"Software Version:  {data['firmware_string']}")
         if self.telemetry and "software_version_display" in self.telemetry:
             out.append(f"Software Version Display: {self.telemetry['software_version_display']}")
+        bi = data.get("board_interlock") or (self.telemetry.get("board_interlock") if self.telemetry else None)
+        if isinstance(bi, dict) and bi.get("status") not in (None, "not_applicable"):
+            out.append(f"Board Interlock:   [{bi.get('status', 'unknown').upper()}] {bi.get('message', '')}")
         if self.telemetry and "serial_number" in self.telemetry and self.telemetry["serial_number"] != "N/A":
             out.append(f"Serial Number:     {self.telemetry['serial_number']}")
         if self.telemetry and "serial_number_word" in self.telemetry and self.telemetry["serial_number_word"]:
@@ -1664,12 +2087,35 @@ class JuraStatsSession:
             out.append("-" * 78)
             if "grinder_formatted" in self.telemetry:
                 out.append(f"   Grinder Operating Time:     {self.telemetry['grinder_formatted']} ({self.telemetry['grinder_seconds']} seconds)")
+            if "operating_hours" in self.telemetry:
+                out.append(f"   Machine Operating Time:     {self.telemetry['operating_hours']} hours")
+            if "bu_initializations" in self.telemetry:
+                ratio_str = (
+                    f" ({self.telemetry['bu_inits_per_100_cups']} per 100 cups)"
+                    if "bu_inits_per_100_cups" in self.telemetry
+                    else ""
+                )
+                out.append(f"   Brew Unit Initializations:  {self.telemetry['bu_initializations']:,} cycles{ratio_str}")
+            if "switch_ons" in self.telemetry:
+                out.append(f"   Machine Switch-Ons:         {self.telemetry['switch_ons']:,} cycles")
             if "water_dispensed_liters" in self.telemetry:
                 out.append(f"   Total Water Dispensed:      {self.telemetry['water_dispensed_liters']} Liters")
+            if "filter_water_liters" in self.telemetry:
+                out.append(f"   Filter Water Consumed:      {self.telemetry['filter_water_liters']} Liters")
             if "descaling_agent_liters" in self.telemetry:
                 out.append(f"   Descaling Agent Consumed:   {self.telemetry['descaling_agent_liters']} Liters")
             if "since_last_service_preparations" in self.telemetry:
                 out.append(f"   Cycles Since Last Service:  {self.telemetry['since_last_service_preparations']} preparations")
+            out.append("")
+
+        m_settings = data.get("machine_settings") or self.machine_settings
+        if isinstance(m_settings, dict) and m_settings:
+            out.append("-" * 78)
+            out.append("MACHINE SETTINGS SNAPSHOT (EEPROM CONFIGURATION):")
+            out.append("-" * 78)
+            for _sk, sv in m_settings.items():
+                if isinstance(sv, dict) and sv.get("label") and sv.get("value") is not None:
+                    out.append(f"   * {sv['label']:<30}: {sv['value']}")
             out.append("")
 
         out.append("-" * 78)
@@ -1730,11 +2176,12 @@ class JuraStatsSession:
                     out.append(f"   * {s['name']:<32}: {s['status']} ({s['details']})")
                 out.append("")
 
-            if ls.get("error_counters"):
-                out.append("   [Historical Sensor Trip & Fault Frequency Counters]")
-                for c_name, c_cnt in ls["error_counters"].items():
-                    out.append(f"   * {c_name:<36}: {c_cnt:>5} events")
-                out.append("")
+        err_map = data.get("error_counters") or (data.get("live_sensors") or {}).get("error_counters")
+        if err_map:
+            out.append("   [Historical Sensor Trip & Fault Frequency Counters]")
+            for c_name, c_cnt in err_map.items():
+                out.append(f"   * {c_name:<36}: {c_cnt:>5} events")
+            out.append("")
 
         out.append("=" * 78)
         out.append("END OF DIAGNOSTICS REPORT")

@@ -11,6 +11,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
   const [isConnected, setIsConnected] = useState(false);
   const [isPolling, setIsPolling] = useState(false);
   const [isInterrogating, setIsInterrogating] = useState(false);
+  const [isRunningHealthCheck, setIsRunningHealthCheck] = useState(false);
   const [hardwareError, setHardwareError] = useState(null);
   const [connectionStatusText, setConnectionStatusText] = useState(() => createTranslator(lang)('detectingPorts'));
   const [lastTimestamp, setLastTimestamp] = useState('---');
@@ -403,6 +404,44 @@ export function useHardwareTelemetry({ lang, langRef }) {
     }
   }, [langRef]);
 
+  const runHealthCheck = useCallback(async (portOverride = null) => {
+    const port = portOverride || activePortRef.current;
+    if (!port) return null;
+    setIsRunningHealthCheck(true);
+    try {
+      const res = await fetch(`/api/stats/health?port=${encodeURIComponent(port)}`);
+      const data = await parseJsonResponse(res);
+      if (port !== activePortRef.current) return null;
+      if (!data?.success) {
+        setHardwareError(data?.error || 'Health check failed');
+        return null;
+      }
+      if (data.live_sensors && typeof data.live_sensors === 'object') {
+        setLiveData(data.live_sensors);
+      }
+      setStatsData((prev) => {
+        if (data.stats && typeof data.stats === 'object' && Object.keys(data.stats).length > 0) {
+          return { ...(prev || {}), ...data.stats };
+        }
+        return prev ? {
+          ...prev,
+          live_sensors: data.live_sensors ?? prev.live_sensors,
+          health_score: data.health_score ?? prev.health_score,
+          advisor_cards: data.advisor_cards ?? prev.advisor_cards,
+          live_health_checked: true,
+        } : prev;
+      });
+      setHardwareError(null);
+      return data;
+    } catch (err) {
+      if (port !== activePortRef.current) return null;
+      setHardwareError(err.message);
+      return null;
+    } finally {
+      setIsRunningHealthCheck(false);
+    }
+  }, []);
+
   return {
     availablePorts,
     selectedPort,
@@ -416,6 +455,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
     isPolling,
     setIsPolling,
     isInterrogating,
+    isRunningHealthCheck,
     hardwareError,
     setHardwareError,
     connectionStatusText,
@@ -437,6 +477,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
     querySensors,
     fetchPorts,
     runFullInterrogation,
+    runHealthCheck,
     disconnectSession,
     handleTransmitCommand,
     confirmMachineModel,
