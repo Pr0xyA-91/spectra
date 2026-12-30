@@ -46,7 +46,7 @@ Legacy coffee service tools were built around 32-bit Windows, lacked support for
 | Manufacturer | Driver Module | Protocols & Transport | Catalog Coverage |
 |---|---|---|---|
 | **Jura** | [`drivers/jura/`](drivers/jura) | Plain-ASCII Optical/Service 4:1 UART (`0x5B` default carrier + `0xDB` fallback, `9600 8N1`, `8 ms` / `16 ms` pacing), Display Sub-Bus (`$:`, `EF518D` / `FlashDisplayZeta`), Encrypted Smart Connect `@`-Protocol (`@T0`→`@T1`→`@t2`→`@T3`→`@t3`, `@TR:32`, `@TF:`), & **Smart Connect BLE (BlueFrog)** read-only GATT (`ble://jura:<addr>`, `5a401523-...`, 8 s `P_MODE` keepalive, `ABOUT_MACHINE`, `MACHINE_STATUS`, `STATISTICS`, read-only `UART_TX`/`RX` probe with write refusal) | **182** cataloged Jura models (**172** factory profiles in `profiles_data.json` + **17** verified specs in `docs/models/`) |
-| **Nivona** | [`drivers/nivona/`](drivers/nivona) | **Nivona RJ12 binary protocol** (EFSP binary framing `0x53 'S' ... 0x45 'E'`, `9600 8N1` with `38400` baud fallback, live-verified on `NICR 758` / `EF573`), Eugster/Frismag ASCII UART, & live-verified **BLE `H*` binary transport** (`ble://<addr>`, Just-Works pairing, RC4 `HU`/`HV`/`HX`/`Hp`/`HR`/`HA` + `HR 500..504` fault counters, strict write/brew refusal) | **42** models (CafeRomatica `NICR 5xx`–`10xx`, `NIVO 8101/8103`) |
+| **Nivona** | [`drivers/nivona/`](drivers/nivona) | **Nivona RJ12 binary protocol** (Nivona Serial binary framing `0x53 'S' ... 0x45 'E'`, `9600 8N1` with `38400` baud fallback, live-verified on `NICR 758` / `EF573`), Nivona ASCII UART, & live-verified **BLE `H*` binary transport** (`ble://<addr>`, Just-Works pairing, RC4 `HU`/`HV`/`HX`/`Hp`/`HR`/`HA` + `HR 500..504` fault counters, strict write/brew refusal) | **42** models (CafeRomatica `NICR 5xx`–`10xx`, `NIVO 8101/8103`) |
 | **Lamanti-KL (Kalerm)** | [`drivers/lamanti_kl/`](drivers/lamanti_kl) | Modbus RTU (`9600` / `115200 8N1`, CRC-16) + Android ADB `/dev/ttyS*` bridge & LVGL ELF32 HMI inspection | **13** models (`E30`–`E60L`, `X680`–`X685`, `O10/O20`, `K90/K95`, `KLM1601/2601`) |
 | **Lamanti-JN (Jetinno)** | [`drivers/lamanti_jn/`](drivers/lamanti_jn) | Jetinno IO Board binary framing (`0xFE` / `0xFA`, CCITT CRC-16, `9600` / `115200 8N1`) | **9** commercial HORECA models (`JLTT`, `JL24`, `JL28`, `JL50`, `JL300`, `JL500`) |
 
@@ -69,8 +69,8 @@ Legacy coffee service tools were built around 32-bit Windows, lacked support for
   - `04 // MAINTENANCE`: Cleanings, descalings, CLARIS filter status, universal EEPROM wear progress gauges, and **Extended Mechanical & Wear Telemetry** (operating hours, grinder runtime, coffee/filter water liters, switch-ons, BU initializations + ratio per 100 cups, water hardness).
   - `05 // ALERTS`: Active physical/hydraulic lockouts separated from historical EEPROM fault latches (`RE:0028`, `0x01B0`–`0x01B6`) and dynamic EEPROM error history counters.
   - `06 // IDENTITY`: 14-digit GS1 factory serial/barcode, production date, article number, EF code, electrical specs, raw `HZ:` frame, Display Sub-MCU (`TY$:`) + **Mainboard ↔ Display Board Interlock** verification, and **Machine Settings Snapshot (EEPROM Configuration)**.
-  - `07 // COMMAND INJECTOR`: Serialized read-safe UART & EFSP binary command terminal (`TY:`, `HZ:`, `RT:`, `RE:`, `$:`, `@TR:`, Nivona EFSP read-only commands) with anchored read-only grammar enforcement plus Jura 4:1 and write/brew refusal.
-  - `08 // MEM MAPPER` `DEV`: Read-only 512/2048-word EEPROM register matrix (supporting 16-block Nivona EFSP captures), differential snapshot heatmap, **AI Explain Diff**, raw sensor bitfield comparator, **`03 // GUIDED HARDWARE PROBE`** (multi-cycle interactive sensor discovery, live test, optional latch probe, Local AI synthesis & shareable `sensor_map` export), and inline model spec mapper.
+  - `07 // COMMAND INJECTOR`: Serialized read-safe UART & Nivona Serial binary command terminal (`TY:`, `HZ:`, `RT:`, `RE:`, `$:`, `@TR:`, Nivona Serial read-only commands) with anchored read-only grammar enforcement plus Jura 4:1 and write/brew refusal.
+  - `08 // MEM MAPPER` `DEV`: Read-only 512/2048-word EEPROM register matrix (supporting 16-block Nivona Serial captures), differential snapshot heatmap, **AI Explain Diff**, raw sensor bitfield comparator, **`03 // GUIDED HARDWARE PROBE`** (multi-cycle interactive sensor discovery, live test, optional latch probe, Local AI synthesis & shareable `sensor_map` export), and inline model spec mapper.
   - `09 // FIRMWARE INSPECTOR`: Multi-format `ELF32`, `APK`, and `MCU .bin` analyzer (ARM32 `MOVW`/`MOVT` pointer codec), 3-tier offline semantic localization auditor, Phrase Explorer, and non-destructive lab patcher.
 - **Default-OFF Direct `llama.cpp` Local AI (`CONFIG -> Local AI`)**:
   - Starts strictly **OFF** (`0 MB RAM` / `0% CPU`) on every launch and tears down cleanly on disable or app exit.
@@ -123,7 +123,7 @@ cargo run -p spectra-shell -- --pure-rust
 # Compare live EEPROM against a verified baseline spec or previous JSON dump
 ./run.sh --cli -p /dev/ttyUSB0 --diff EF518
 
-# Run with simulated demo machine (Jura S8/E8/Z10/S8-SC, Nivona NICR 768 EFSP, or BLE demos)
+# Run with simulated demo machine (Jura S8/E8/Z10/S8-SC, Nivona NICR 768 Serial, or BLE demos)
 ./run.sh --cli --demo --demo-model S8
 ./run.sh --cli -p ble://demo
 ./run.sh --cli -p ble://jura:demo
