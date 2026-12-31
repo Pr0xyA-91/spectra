@@ -4,6 +4,7 @@
 import os
 import re
 import sys
+import copy
 import time
 import json
 import uuid
@@ -21,6 +22,7 @@ from spectra_web import state as _wstate
 from spectra_web.state import (
     PROJECT_DIR,
     _session_lock,
+    _cache_lock,
     _capture_cache_lock,
     _cached_captures,
     _written_capture_paths,
@@ -147,7 +149,8 @@ class PostHardwareRoutesMixin:
                 score, cards = compute_advisor_health(updated_stats, updated_stats.get("live_sensors") or {})
                 updated_stats["health_score"] = score
                 updated_stats["advisor_cards"] = cards
-                _wstate._last_stats_cache = updated_stats
+                with _cache_lock:
+                    _wstate._last_stats_cache = updated_stats
 
             self._send_json({"success": True, "updated_stats": updated_stats})
             return True
@@ -165,6 +168,15 @@ class PostHardwareRoutesMixin:
                     except Exception:
                         pass
                 acquired = _session_lock.acquire(timeout=0.6)
+            if not acquired:
+                self._send_json(
+                    {
+                        "success": False,
+                        "error": "Session busy; disconnect signal sent, retry shortly",
+                    },
+                    status=409,
+                )
+                return True
             try:
                 prev_port = _wstate._current_port
                 if _wstate._active_session is not None:
@@ -173,23 +185,23 @@ class PostHardwareRoutesMixin:
                     except Exception:
                         pass
                     _wstate._active_session = None
-                _wstate._current_port = ""
                 _wstate._mapper_engine = None
                 _wstate._guided_probe_session = None
                 _wstate._consecutive_sensor_errors = 0
-                _wstate._last_sensor_payload = None
-                if clear_cache:
-                    _wstate._last_stats_cache = None
+                with _cache_lock:
+                    _wstate._current_port = ""
+                    _wstate._last_sensor_payload = None
+                    if clear_cache:
+                        _wstate._last_stats_cache = None
             finally:
-                if acquired:
-                    _session_lock.release()
+                _session_lock.release()
 
             self._send_json({
                 "success": True,
                 "disconnected": True,
                 "previous_port": prev_port,
                 "cache_cleared": clear_cache,
-                "forced": not acquired,
+                "forced": False,
             })
             return True
 
@@ -213,8 +225,8 @@ class PostHardwareRoutesMixin:
 
             cmd_stripped = raw_cmd.strip()
             cmd_upper = cmd_stripped.upper()
-            is_efsp_cmd = (
-                cmd_upper.startswith("EFSP:")
+            is_nsp_cmd = (
+                cmd_upper.startswith("NSP:")
                 or cmd_upper in ("SVE", "SF", "SEL", "SEQ", "SEG", "SRE")
                 or bool(re.match(r"^(?:SER|SMA|SMI|SMF|SMS|SEA)(?:\s+|:|\(|$)", cmd_upper))
             )
@@ -238,7 +250,7 @@ class PostHardwareRoutesMixin:
                         conn_obj = serial_io.JuraSerialConnection(norm_port)
                         owns_conn = True
 
-                    efsp_payload = None
+                    nsp_payload = None
                     try:
                         is_nivona = (
                             str(getattr(conn_obj, "_detected_vendor", "") or "").strip().lower() == "nivona"
@@ -246,12 +258,12 @@ class PostHardwareRoutesMixin:
                             or str(getattr(sess_obj, "detected_vendor", "") or "").strip().lower() == "nivona"
                         )
 
-                        if is_nivona and not is_efsp_cmd:
+                        if is_nivona and not is_nsp_cmd:
                             self._send_json(
                                 {
                                     "error": (
                                         f"Refusing Jura ASCII/wire command '{cmd_stripped}' on active Nivona session. "
-                                        "Nivona EFSP uses read-only commands: SVE, SF, SEL, SEQ, SEG, SRE, "
+                                        "Nivona Serial uses read-only commands: SVE, SF, SEL, SEQ, SEG, SRE, "
                                         "SER <blk>, SMA <ch>, SMI <ch>, SMF <ch>, SMS <ch>, SEA <idType>."
                                     ),
                                     "success": False,
@@ -260,7 +272,7 @@ class PostHardwareRoutesMixin:
                             )
                             return True
 
-                        if is_efsp_cmd:
+                        if is_nsp_cmd:
                             if "&" in cmd_stripped or ";" in cmd_stripped:
                                 self._send_json(
                                     {
@@ -272,57 +284,61 @@ class PostHardwareRoutesMixin:
                                 return True
                             from drivers.nivona.driver import NivonaDriver
                             try:
-                                efsp_res = NivonaDriver().efsp_query_readonly(conn_obj, cmd_stripped)
-                            except (PermissionError, ValueError) as efsp_err:
+                                niv_drv = NivonaDriver()
+                                if getattr(conn_obj, "is_ble", False):
+                                    nsp_res = niv_drv.ble_query_readonly(conn_obj, cmd_stripped)
+                                else:
+                                    nsp_res = niv_drv.nivona_query_readonly(conn_obj, cmd_stripped)
+                            except (PermissionError, ValueError) as nsp_err:
                                 self._send_json(
                                     {
-                                        "error": f"Refusing EFSP command '{cmd_stripped}': {efsp_err}",
+                                        "error": f"Refusing Nivona serial command '{cmd_stripped}': {nsp_err}",
                                         "success": False,
                                     },
                                     status=400,
                                 )
                                 return True
                             cmd = cmd_stripped
-                            if isinstance(efsp_res, dict):
-                                efsp_payload = efsp_res
-                                if not efsp_res.get("ok"):
+                            if isinstance(nsp_res, dict):
+                                nsp_payload = nsp_res
+                                if not nsp_res.get("ok"):
                                     resp = "[NO_REPLY]"
-                                elif "program_version" in efsp_res:
-                                    resp = f"efsp:SVE {efsp_res.get('program_version') or ''}".strip()
-                                elif "model_id" in efsp_res:
-                                    resp = f"efsp:SF {efsp_res.get('model_id') or ''}".strip()
-                                elif "serial_number" in efsp_res:
-                                    resp = f"efsp:SEL {efsp_res.get('serial_number') or ''}".strip()
-                                elif "pcb_serial" in efsp_res:
-                                    resp = f"efsp:SEQ {efsp_res.get('pcb_serial') or ''}".strip()
-                                elif "d0" in efsp_res and "d1" in efsp_res:
-                                    resp = f"efsp:SEG D0=0x{int(efsp_res['d0']):02X} D1=0x{int(efsp_res['d1']):02X}"
-                                elif "identification_ascii" in efsp_res:
-                                    id_txt = efsp_res.get("identification_ascii") or efsp_res.get("raw_hex", "")[:32]
-                                    resp = f"efsp:SEA({efsp_res.get('id_type')}) {id_txt}".strip()
-                                elif "text" in efsp_res and str(efsp_res.get("cmd", "")).startswith("SMS"):
-                                    resp = f"efsp:SMS({efsp_res.get('channel')}) {efsp_res.get('text') or ''}".strip()
-                                elif "block_hex" in efsp_res:
-                                    blk_hex = str(efsp_res.get("block_hex") or "")
+                                elif "program_version" in nsp_res:
+                                    resp = f"nsp:SVE {nsp_res.get('program_version') or ''}".strip()
+                                elif "model_id" in nsp_res:
+                                    resp = f"nsp:SF {nsp_res.get('model_id') or ''}".strip()
+                                elif "serial_number" in nsp_res:
+                                    resp = f"nsp:SEL {nsp_res.get('serial_number') or ''}".strip()
+                                elif "pcb_serial" in nsp_res:
+                                    resp = f"nsp:SEQ {nsp_res.get('pcb_serial') or ''}".strip()
+                                elif "d0" in nsp_res and "d1" in nsp_res:
+                                    resp = f"nsp:SEG D0=0x{int(nsp_res['d0']):02X} D1=0x{int(nsp_res['d1']):02X}"
+                                elif "identification_ascii" in nsp_res:
+                                    id_txt = nsp_res.get("identification_ascii") or nsp_res.get("raw_hex", "")[:32]
+                                    resp = f"nsp:SEA({nsp_res.get('id_type')}) {id_txt}".strip()
+                                elif "text" in nsp_res and str(nsp_res.get("cmd", "")).startswith("SMS"):
+                                    resp = f"nsp:SMS({nsp_res.get('channel')}) {nsp_res.get('text') or ''}".strip()
+                                elif "block_hex" in nsp_res:
+                                    blk_hex = str(nsp_res.get("block_hex") or "")
                                     preview = blk_hex[:32] + ("..." if len(blk_hex) > 32 else "")
-                                    tag = "SRE" if efsp_res.get("legacy") else f"SER({efsp_res.get('block')})"
-                                    resp = f"efsp:{tag} [{efsp_res.get('byte_count', 0)}B] {preview}"
-                                elif "decoded_value" in efsp_res:
+                                    tag = "SRE" if nsp_res.get("legacy") else f"SER({nsp_res.get('block')})"
+                                    resp = f"nsp:{tag} [{nsp_res.get('byte_count', 0)}B] {preview}"
+                                elif "decoded_value" in nsp_res:
                                     resp = (
-                                        f"efsp:SMA({efsp_res.get('channel')}) "
-                                        f"{efsp_res.get('decoded_value')} {efsp_res.get('unit', '')} "
-                                        f"({efsp_res.get('label', '')})"
+                                        f"nsp:SMA({nsp_res.get('channel')}) "
+                                        f"{nsp_res.get('decoded_value')} {nsp_res.get('unit', '')} "
+                                        f"({nsp_res.get('label', '')})"
                                     ).strip()
-                                elif "state" in efsp_res:
-                                    op_tag = str(efsp_res.get("cmd", "SMI")).split()[0]
+                                elif "state" in nsp_res:
+                                    op_tag = str(nsp_res.get("cmd", "SMI")).split()[0]
                                     resp = (
-                                        f"efsp:{op_tag}({efsp_res.get('channel')}) "
-                                        f"{efsp_res.get('state')} ({efsp_res.get('label', '')})"
+                                        f"nsp:{op_tag}({nsp_res.get('channel')}) "
+                                        f"{nsp_res.get('state')} ({nsp_res.get('label', '')})"
                                     ).strip()
                                 else:
-                                    resp = json.dumps(efsp_res, ensure_ascii=False)
+                                    resp = json.dumps(nsp_res, ensure_ascii=False)
                             else:
-                                resp = str(efsp_res) if efsp_res else "[NO_REPLY]"
+                                resp = str(nsp_res) if nsp_res else "[NO_REPLY]"
                         else:
                             try:
                                 cmd = serial_io.validate_readonly_command(raw_cmd)
@@ -351,8 +367,8 @@ class PostHardwareRoutesMixin:
                         "response": resp or "[NO_REPLY]",
                         "timestamp": time.strftime("%H:%M:%S")
                     }
-                    if efsp_payload is not None:
-                        out_payload["efsp"] = efsp_payload
+                    if nsp_payload is not None:
+                        out_payload["nivona_serial"] = nsp_payload
                     self._send_json(out_payload)
                 except Exception as e:
                     self._send_json({"error": str(e), "success": False})
@@ -1092,7 +1108,8 @@ class PostHardwareRoutesMixin:
                 used_save_dialog = False
 
                 import hmi_inspector
-                if save_dialog or (not out_path and not any("test" in arg for arg in sys.argv)):
+                in_test_runner = "unittest" in sys.modules or "pytest" in sys.modules
+                if save_dialog or (not out_path and not in_test_runner):
                     def_out = f"SPECTRA_Firmware_Audit_Report_{target_locale}.{fmt}"
                     out_path = hmi_inspector.prompt_save_file_dialog(
                         default_filename=def_out,

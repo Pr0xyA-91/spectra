@@ -1,7 +1,23 @@
 # SPECTRA Diagnostics Suite — Seznam změn (od Build 20261102.1738)
 
-Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261229.1715`**.
+Přehled všech významných novinek, oprav a architektonických milníků aplikace **SPECTRA** od **`Build 20261102.1738`** po **`Build 20261231.0942`**.
 V souladu s pravidly projektu jsou verze označovány výhradně **číslem sestavení** (`Build YYYYMMDD.HHMM`).
+
+---
+
+## [Build 20261231.0942] — 2026-12-31
+
+### 🔌 Rozšíření Nivona Serial, OTA mapy senzorů, servisní protokol a vlny auditu 1–4
+1. **Univerzální podpora Nivona Serial pro 21 rodin, vícestránková EEPROM a živé IO senzory (`drivers/nivona/`)**:
+   - Přidáno dekódování katalogu 21 rodin pro kabelové připojení Nivona RJ12, čtení vícestránkové paměti EEPROM a živé mapování digitálních i analogových IO senzorů.
+2. **Podepsaná OTA synchronizace `sensor_map` a `capabilities` + ověřená mapa `IMPRESSA J9.3` (`offset_db_sync.py`, `profiles_db.py`, `docs/models/EF520M_IMPRESSA_J9_3_OT_TFT_Aroma.json`)**:
+   - Rozšířena Ed25519 podepsaná OTA synchronizace o ověřené mapy senzorů z průvodce sondou (`sensor_map`, `capabilities`, `analog_threshold`) s 3vrstvou prioritou (`Lokální přepisy > Podepsané Hub OTA > Vestavěné docs/models/`).
+   - Přidána živě ověřená mapa senzorů pro **IMPRESSA J9.3 OT TFT Aroma (`EF520M`)** (celkem **18** ověřených JSON specifikací).
+3. **Sjednocení kabelového `@TG:C0` opotřebení údržby a náhled/tisk servisního protokolu (`spectra_stats/session.py`, `crates/spectra-shell/`)**:
+   - Sjednoceno zpracování procent opotřebení údržby a hodnot `0xFF` (N/A) mezi kabelovým `@TG:C0` a Jura BLE `0x0008`.
+   - Opraven náhled a tisk servisního protokolu v modálním okně a povoleno bezpečné `blob:`/`srcdoc` načítání v nativní aplikaci `spectra-shell`.
+4. **Vlny auditu 1–4 — bezpečnost, výkon a modularizace (`drivers/ble_base.py`, `spectra_hmi/llama_downloader.py`, `spectra_hmi/llama_hw_probe.py`)**:
+   - Dokončeny 4 vlny auditu (časování sériové/BLE komunikace, keep-alive, souběhy asynchronních volání, oddělení společného BLE základu, sériového protokolu Nivona a stahování/detekce HW pro místní AI, 4,7x rychlejší testy s virtuálními hodinami a přísnější sanitizace veřejného vydání).
 
 ---
 
@@ -20,8 +36,8 @@ V souladu s pravidly projektu jsou verze označovány výhradně **číslem sest
 4. **Historie chybových čítačů, specifikace `IMPRESSA F50` a opravy kalibrace (`docs/models/EF513_V01_18_IMPRESSA_F50.json`, `profiles_db.py`, `spectra_stats/calibration.py`)**:
    - Historické chybové čítače z EEPROM jsou automaticky načítány při rychlém čtení a zobrazeny v záložce **`05 // VÝSTRAHY`**.
    - Přidána ověřená hardwarová specifikace **IMPRESSA F50 (`EF513 V01.18`, artikly `13661`/`13660`)** se záložním `SPDL 0x0100` (celkem **17** ověřených JSON specifikací a **45** testovacích sad), přidán fallback základního EF pro `V02+` firmware a opraveny 4 starší záznamy mapování artiklů.
-5. **Bezpečnostní zpřísnění, BLE vylepšení a Nivona EFSP Tier 1 (`offset_db_sync.py`, `updater.py`, `spectra_web/`, `drivers/`)**:
-   - Připnut veřejný podpisový klíč Ed25519 (fail-closed ověření manifestů), vynucena hlavička `X-Spectra-Token` na lokálním API (včetně servisního protokolu a ukončovacích požadavků), zakrytí BLE MAC adres v exportech a protokolech, skládání 14místného GS1 sériového čísla a EAN na Jura BLE, oprava 2x dvojitých šálků a timeoutů pomalejších desek, synchronizace Nivona EFSP Tier 1 čtecích telegramů pro Linux i Windows a aktualizace `vite` na `6.4.6`.
+5. **Bezpečnostní zpřísnění, BLE vylepšení a Nivona Serial Tier 1 (`offset_db_sync.py`, `updater.py`, `spectra_web/`, `drivers/`)**:
+   - Připnut veřejný podpisový klíč Ed25519 (fail-closed ověření manifestů), vynucena hlavička `X-Spectra-Token` na lokálním API (včetně servisního protokolu a ukončovacích požadavků), zakrytí BLE MAC adres v exportech a protokolech, skládání 14místného GS1 sériového čísla a EAN na Jura BLE, oprava 2x dvojitých šálků a timeoutů pomalejších desek, synchronizace Nivona Serial Tier 1 čtecích telegramů pro Linux i Windows a aktualizace `vite` na `6.4.6`.
 
 ---
 
@@ -41,12 +57,12 @@ V souladu s pravidly projektu jsou verze označovány výhradně **číslem sest
 
 ## [Build 20261215.1435] — 2026-12-15
 
-### 🔌 Nivona RJ12 binární protokol (EFSP) napříč celou sadou a automatická detekce výrobců
+### 🔌 Nivona RJ12 binární protokol (Nivona Serial) napříč celou sadou a automatická detekce výrobců
 1. **Živě ověřený binární protokol Nivona RJ12 (`drivers/nivona/driver.py`, `serial_io.py`)**:
    - Implementován rámcovaný binární protokol Nivona RJ12 (`0x53 'S' ... 0x45 'E'`, `9600 8N1` s automatickým záložním přepnutím na `38400` baud), ověřený na fyzickém stroji **NICR 758 (`0573` / `EF573`)**.
-   - Katalog rozšířen na **42 modelů Nivona** (**224** katalogizovaných modelů celkem: **182** Jura + **42** Nivona, spolu s **16** ověřenými JSON specifikacemi v `docs/models/` a **43** testovacími sadami v `tests/`). Přidán offline simulátor `MockNivonaEFSPMachine` (`SIM-RANDOM`).
+   - Katalog rozšířen na **42 modelů Nivona** (**224** katalogizovaných modelů celkem: **182** Jura + **42** Nivona, spolu s **16** ověřenými JSON specifikacemi v `docs/models/` a **43** testovacími sadami v `tests/`). Přidán offline simulátor Nivona Serial (`SIM-RANDOM`).
 2. **Plná podpora napříč nástroji SPECTRA (`web/`, `spectra_mapper/`, `spectra_ai.py`, `cli.py`, `gui.py`, `gui_widgets.py`, `contrib/`)**:
-   - Nivona EFSP podporují všechny integrované moduly: webové rozhraní, Digitální dvojče, Osciloskop, bezpečný Injektor příkazů (s ochranou proti zápisům a 4:1 Jura kódování), 2048slovný Memory Mapper a Průvodce hardwarovou sondou, 16blokové balíčky zachycení (`Capture Bundles`), CLI (`--sensors`, `--diff`, `--list-models`), diagnostika lokální AI, starší GTK3 rozhraní i skripty v `contrib/`.
+   - Nivona Serial podporují všechny integrované moduly: webové rozhraní, Digitální dvojče, Osciloskop, bezpečný Injektor příkazů (s ochranou proti zápisům a 4:1 Jura kódování), 2048slovný Memory Mapper a Průvodce hardwarovou sondou, 16blokové balíčky zachycení (`Capture Bundles`), CLI (`--sensors`, `--diff`, `--list-models`), diagnostika lokální AI, starší GTK3 rozhraní i skripty v `contrib/`.
 3. **Automatická detekce výrobce `detect_driver()` (`drivers/__init__.py`, `spectra_engine.py`, `spectra_stats/live_sensors.py`, `spectra_web/`, `cli.py`)**:
    - Funkce `detect_driver()` (včetně záložní rychlosti `38400` baud) byla zapojena do webového API, živého čtení senzorů i příkazové řádky CLI pro Jura, Nivona, Lamanti-KL (Kalerm) a Lamanti-JN (Jetinno).
 

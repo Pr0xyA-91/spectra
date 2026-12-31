@@ -50,7 +50,7 @@ class HmiPatcherMixin:
         try:
             shutil.copyfile(self.binary_path, staged_output_path)
             try:
-                os.chmod(staged_output_path, os.stat(self.binary_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                os.chmod(staged_output_path, (os.stat(self.binary_path).st_mode & ~stat.S_IXOTH) | stat.S_IXUSR | stat.S_IXGRP)
             except Exception:
                 pass
         except Exception:

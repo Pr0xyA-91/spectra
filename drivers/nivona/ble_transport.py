@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-SPECTRA — Nivona / Eugster-Frismag BLE H* Binary Transport
+SPECTRA — Nivona BLE H* Binary Transport
 Supports Bluetooth Low Energy diagnostics on Nivona CafeRomatica & NIVO
-machines exposing Eugster/Frismag GATT service 0000ad00-b35c-11e4-9813-0002a5d5c51b
+machines exposing Nivona GATT service 0000ad00-b35c-11e4-9813-0002a5d5c51b
 (EF573, EF253, EF698, EF1040, EF1109, EF1187, EF1190).
 
 Wire framing (verified live on NICR 758 / EF573):
@@ -22,21 +22,13 @@ import asyncio
 import os
 import re
 import struct
-import threading
-import time
 from typing import Any, Dict, List, Optional, Tuple
 
-try:
-    from bleak import BleakClient, BleakScanner
-    HAS_BLEAK = True
-except ImportError:
-    BleakClient = None  # type: ignore[assignment]
-    BleakScanner = None  # type: ignore[assignment]
-    HAS_BLEAK = False
+from drivers.ble_base import BleAsyncLoopMixin, BleakClient, BleakScanner, HAS_BLEAK
 
 
 # ---------------------------------------------------------------------------
-# GATT Service & Characteristic UUIDs (Eugster/Frismag AG)
+# GATT Service & Characteristic UUIDs (Nivona BLE)
 # ---------------------------------------------------------------------------
 NIVONA_BLE_SERVICE_UUID = "0000ad00-b35c-11e4-9813-0002a5d5c51b"
 NIVONA_BLE_CHAR_CONTROL = "0000ad01-b35c-11e4-9813-0002a5d5c51b"
@@ -49,7 +41,7 @@ NIVONA_BLE_DIS_MODEL = "00002a24-0000-1000-8000-00805f9b34fb"
 NIVONA_BLE_DIS_FW_REV = "00002a26-0000-1000-8000-00805f9b34fb"
 NIVONA_BLE_DIS_SW_REV = "00002a28-0000-1000-8000-00805f9b34fb"
 
-NIVONA_BLE_MANUFACTURER_ID = 0x0319  # Eugster / Frismag AG
+NIVONA_BLE_MANUFACTURER_ID = 0x0319  # OEM Bluetooth SIG company ID
 
 # Runtime RC4 working key for Nivona BLE H* frame cipher
 NIVONA_BLE_RC4_KEY = b"NIV_060616_V10_1*9#3!4$6+4res-?3"
@@ -135,7 +127,7 @@ NIVONA_BLE_FAULT_REGISTERS: List[Tuple[int, str, str]] = [
     (504, "system", "System Errors"),
 ]
 
-# HX process state labels (Eugster/Nivona common codes)
+# HX process state labels (Nivona common codes)
 HX_PROCESS_NAMES: Dict[int, str] = {
     0: "Off / Standby",
     1: "Powering On",
@@ -184,7 +176,7 @@ def parse_ble_address(port_name: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 def rc4_crypt(data: bytes, key: bytes = NIVONA_BLE_RC4_KEY) -> bytes:
-    """Stateless RC4 stream cipher transform used by Eugster BLE H* frames."""
+    """Stateless RC4 stream cipher transform used by Nivona BLE H* frames."""
     if not data:
         return b""
     s = list(range(256))
@@ -225,7 +217,7 @@ def build_ble_frame(
     session_key: bytes = b"",
     encrypt: bool = True,
 ) -> bytes:
-    """Build an Eugster BLE H* telegram: 'S' + cmd2 + [RC4](session_key + payload + chk) + 'E'."""
+    """Build a Nivona BLE H* telegram: 'S' + cmd2 + [RC4](session_key + payload + chk) + 'E'."""
     if len(cmd) != 2:
         raise ValueError(f"BLE H* command must be 2 bytes, got {cmd!r}")
     body = session_key + payload
@@ -240,7 +232,7 @@ def parse_ble_frame(
     encrypted: bool = True,
 ) -> Tuple[Optional[bytes], Optional[bytes], bool]:
     """
-    Parse an Eugster BLE H* reply frame.
+    Parse a Nivona BLE H* reply frame.
     Returns (cmd_bytes, body_bytes, checksum_ok).
     Handles 4-byte ACK ('S','A',0xBE,'E') / NACK ('S','N',0xB1,'E') frames as well.
     """
@@ -299,8 +291,8 @@ def decode_hx_status(body: bytes) -> Dict[str, Any]:
 
 def scan_nivona_ble_devices(timeout: float = 4.0) -> List[Dict[str, str]]:
     """
-    Scan for nearby Nivona / Eugster BLE coffee machines advertising service AD00
-    or Eugster manufacturer ID 0x0319. Returns [] gracefully if bleak or BT is unavailable.
+    Scan for nearby Nivona BLE coffee machines advertising service AD00
+    or manufacturer ID 0x0319. Returns [] gracefully if bleak or BT is unavailable.
     """
     if not HAS_BLEAK or BleakScanner is None:
         return []
@@ -336,12 +328,15 @@ def scan_nivona_ble_devices(timeout: float = 4.0) -> List[Dict[str, str]]:
 # Synchronous Bleak-backed BLE Connection (Background Event Loop Thread)
 # ---------------------------------------------------------------------------
 
-class NivonaBleConnection:
+class NivonaBleConnection(BleAsyncLoopMixin):
     """
-    Synchronous wrapper over bleak for Eugster/Nivona BLE H* communication.
+    Synchronous wrapper over bleak for Nivona BLE H* communication.
     Runs a private asyncio event loop on a daemon thread so SPECTRA's synchronous
     drivers, CLI, and HTTP handlers can call it cleanly without event-loop conflicts.
     """
+
+    _loop_thread_name = "spectra-nivona-ble"
+    _loop_label = "BLE"
 
     def __init__(self, address: str, timeout: float = 10.0):
         self.address = address.strip()
@@ -356,21 +351,12 @@ class NivonaBleConnection:
         self.session_key: Optional[bytes] = None
         self.device_info: Dict[str, str] = {}
 
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._thread: Optional[threading.Thread] = None
-        self._client: Any = None
+        self._init_ble_loop()
         self._rx_buf = bytearray()
         self._rx_event: Optional[asyncio.Event] = None
         self._expected_len: int = 0
-        self._io_lock = threading.Lock()
 
         self._connect()
-
-    def _run_coro(self, coro: Any, timeout: Optional[float] = None) -> Any:
-        if self._loop is None or self._loop.is_closed():
-            raise RuntimeError("BLE event loop is closed")
-        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return fut.result(timeout=timeout or (self.timeout + 5.0))
 
     def _connect(self) -> None:
         if not HAS_BLEAK or BleakClient is None or BleakScanner is None:
@@ -378,18 +364,7 @@ class NivonaBleConnection:
                 "BLE transport requires 'bleak'. Install it with: pip install bleak"
             )
 
-        self._loop = asyncio.new_event_loop()
-        ready = threading.Event()
-
-        def _loop_runner() -> None:
-            assert self._loop is not None
-            asyncio.set_event_loop(self._loop)
-            ready.set()
-            self._loop.run_forever()
-
-        self._thread = threading.Thread(target=_loop_runner, name="spectra-nivona-ble", daemon=True)
-        self._thread.start()
-        ready.wait(timeout=3.0)
+        self._start_loop()
 
         try:
             self._run_coro(self._async_connect(), timeout=self.timeout + 12.0)
@@ -399,7 +374,17 @@ class NivonaBleConnection:
             raise
 
     def _on_notify(self, _sender: Any, data: bytearray) -> None:
-        self._rx_buf.extend(data)
+        max_buf = 4096
+        if len(self._rx_buf) + len(data) > max_buf:
+            overflow = (len(self._rx_buf) + len(data)) - max_buf
+            if overflow >= len(self._rx_buf):
+                self._rx_buf.clear()
+                self._rx_buf.extend(data[-max_buf:])
+            else:
+                del self._rx_buf[:overflow]
+                self._rx_buf.extend(data)
+        else:
+            self._rx_buf.extend(data)
         if self._rx_event is None:
             return
         if self._expected_len > 0:
@@ -566,29 +551,7 @@ class NivonaBleConnection:
     def close(self) -> None:
         self.is_open = False
         self.session_key = None
-        if self._client is not None and self._loop is not None and not self._loop.is_closed():
-            try:
-                async def _disc() -> None:
-                    if self._client.is_connected:
-                        await self._client.disconnect()
-                self._run_coro(_disc(), timeout=4.0)
-            except Exception:
-                pass
-        self._client = None
-        if self._loop is not None and not self._loop.is_closed():
-            try:
-                self._loop.call_soon_threadsafe(self._loop.stop)
-            except Exception:
-                pass
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
-        if self._loop is not None and not self._loop.is_closed():
-            try:
-                self._loop.close()
-            except Exception:
-                pass
-        self._loop = None
-        self._thread = None
+        self._close_ble_session()
 
 
 # ---------------------------------------------------------------------------
@@ -767,7 +730,7 @@ class MockNivonaBleConnection:
 
 def ble_query_readonly(conn: Any, raw_cmd: str) -> Dict[str, Any]:
     """
-    Execute a strictly read-only Eugster BLE H* diagnostic command:
+    Execute a strictly read-only Nivona BLE H* diagnostic command:
       HV | HX | Hp | HR <reg_id> | HA <reg_id>
     Refuses all write/brew/reset commands (HW, HB, HE, HN, HZ).
     """

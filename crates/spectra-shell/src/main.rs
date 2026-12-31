@@ -301,7 +301,12 @@ fn is_allowed_loopback_url(url: &str) -> bool {
 }
 
 fn is_allowed_navigation_url(url: &str) -> bool {
-    url == "about:blank" || is_allowed_loopback_url(url)
+    url == "about:blank"
+        || url == "about:srcdoc"
+        || is_allowed_loopback_url(url)
+        || url
+            .strip_prefix("blob:")
+            .is_some_and(is_allowed_loopback_url)
 }
 
 fn is_allowed_external_https_url(url: &str) -> bool {
@@ -1586,8 +1591,17 @@ mod tests {
         assert!(parse_cli_args(["--url", "http://127.0.0.1@evil.example/"]).is_err());
 
         assert!(is_allowed_navigation_url("about:blank"));
+        assert!(is_allowed_navigation_url("about:srcdoc"));
         assert!(is_allowed_navigation_url("http://127.0.0.1:8080/index.html"));
         assert!(is_allowed_navigation_url("http://localhost:5173/"));
+        assert!(is_allowed_navigation_url(
+            "blob:http://127.0.0.1:8080/550e8400-e29b-41d4-a716-446655440000"
+        ));
+        assert!(is_allowed_navigation_url(
+            "blob:http://localhost:5173/550e8400-e29b-41d4-a716-446655440000"
+        ));
+        assert!(!is_allowed_navigation_url("blob:https://example.com/uuid"));
+        assert!(!is_allowed_navigation_url("blob:null/uuid"));
         assert!(!is_allowed_navigation_url("https://example.com"));
         assert!(!is_allowed_navigation_url("file:///etc/passwd"));
 

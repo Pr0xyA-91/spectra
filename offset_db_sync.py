@@ -30,6 +30,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import threading
@@ -379,6 +380,8 @@ _ALLOWED_MACHINE_KEYS: Set[str] = {
     "address_width",
     "max_words",
     "verified_offsets",
+    "sensor_map",
+    "capabilities",
     "products",
     "maintenance_counters",
     "custom_registers",
@@ -386,6 +389,43 @@ _ALLOWED_MACHINE_KEYS: Set[str] = {
     "source_issues",
     "updated_at",
 }
+
+_SENSOR_KEY_RE = re.compile(r"^[a-z0-9_]{1,48}$")
+_ALLOWED_SENSOR_RULE_KEYS: Set[str] = {
+    "label",
+    "tracked",
+    "kind",
+    "source",
+    "command",
+    "field",
+    "bit",
+    "present_value",
+    "absent_value",
+    "direction",
+    "threshold",
+    "addr",
+    "addr_hex",
+    "verified_cycles",
+    "live_tested",
+    "verified_at",
+    "notes",
+    "secondary_signals",
+}
+_ALLOWED_SENSOR_SECONDARY_KEYS: Set[str] = {
+    "kind",
+    "source",
+    "command",
+    "field",
+    "bit",
+    "present_value",
+    "absent_value",
+    "direction",
+    "threshold",
+    "addr",
+    "addr_hex",
+}
+_ALLOWED_SENSOR_KINDS: Set[str] = {"digital_bit", "analog_value", "analog_threshold", "eeprom_latch"}
+_ALLOWED_SENSOR_SOURCES: Set[str] = {"live_io", "eeprom", "gateway"}
 
 _ALLOWED_OFFSET_SECTIONS: Set[str] = {
     "products",
@@ -640,6 +680,80 @@ def _validate_offset_item(item: Any, section: str, path: str) -> Tuple[bool, str
     return True, ""
 
 
+def _validate_sensor_map(smap: Any, path: str) -> Tuple[bool, str, int]:
+    if not isinstance(smap, dict) or len(smap) > 32:
+        return False, f"{path} must be an object of <= 32 sensor entries", 0
+    count = 0
+    for sk, rule in smap.items():
+        if not isinstance(sk, str) or not _SENSOR_KEY_RE.fullmatch(sk):
+            return False, f"{path} has invalid sensor key: {sk!r}", 0
+        if not isinstance(rule, dict):
+            return False, f"{path}.{sk} must be an object", 0
+        extra_rk = set(rule.keys()) - _ALLOWED_SENSOR_RULE_KEYS
+        if extra_rk:
+            return False, f"{path}.{sk} has disallowed keys: {sorted(extra_rk)}", 0
+        if not isinstance(rule.get("tracked"), bool):
+            return False, f"{path}.{sk}.tracked must be boolean", 0
+        for skey, max_l in (("label", 80), ("command", 16), ("field", 32), ("addr_hex", 10), ("direction", 16), ("verified_at", 40), ("notes", 200)):
+            if skey in rule and rule[skey] is not None:
+                ok, err = _validate_safe_string(rule[skey], f"{path}.{sk}.{skey}", max_len=max_l, allow_empty=True)
+                if not ok:
+                    return False, err, 0
+        if rule.get("tracked") is True:
+            kind = rule.get("kind")
+            if kind is not None and (not isinstance(kind, str) or kind not in _ALLOWED_SENSOR_KINDS):
+                return False, f"{path}.{sk}.kind is invalid: {kind!r}", 0
+            src = rule.get("source")
+            if src is not None and (not isinstance(src, str) or src not in _ALLOWED_SENSOR_SOURCES):
+                return False, f"{path}.{sk}.source is invalid: {src!r}", 0
+            for ikey, lo, hi in (("bit", 0, 63), ("present_value", 0, 0xFFFF), ("absent_value", 0, 0xFFFF), ("addr", 0, 0xFFFF), ("verified_cycles", 0, 1000)):
+                if ikey in rule and rule[ikey] is not None:
+                    iv = rule[ikey]
+                    if isinstance(iv, bool) or not isinstance(iv, int) or not (lo <= iv <= hi):
+                        return False, f"{path}.{sk}.{ikey} out of range: {iv!r}", 0
+            if "threshold" in rule and rule["threshold"] is not None:
+                tv = rule["threshold"]
+                if isinstance(tv, bool) or not isinstance(tv, (int, float)) or not math.isfinite(tv):
+                    return False, f"{path}.{sk}.threshold must be a finite number", 0
+            if "live_tested" in rule and not isinstance(rule["live_tested"], bool):
+                return False, f"{path}.{sk}.live_tested must be boolean", 0
+            if "secondary_signals" in rule and rule["secondary_signals"] is not None:
+                sec = rule["secondary_signals"]
+                if not isinstance(sec, list) or len(sec) > 8:
+                    return False, f"{path}.{sk}.secondary_signals must be list of <= 8", 0
+                for sidx, sig in enumerate(sec):
+                    if not isinstance(sig, dict):
+                        return False, f"{path}.{sk}.secondary_signals[{sidx}] must be object", 0
+                    extra_sk = set(sig.keys()) - _ALLOWED_SENSOR_SECONDARY_KEYS
+                    if extra_sk:
+                        return False, f"{path}.{sk}.secondary_signals[{sidx}] has disallowed keys: {sorted(extra_sk)}", 0
+                    for sskey, smax in (("command", 16), ("field", 32), ("addr_hex", 10), ("direction", 16)):
+                        if sskey in sig and sig[sskey] is not None:
+                            ok, err = _validate_safe_string(sig[sskey], f"{path}.{sk}.secondary_signals[{sidx}].{sskey}", max_len=smax, allow_empty=True)
+                            if not ok:
+                                return False, err, 0
+                    for sikey, lo, hi in (("bit", 0, 63), ("present_value", 0, 0xFFFF), ("absent_value", 0, 0xFFFF), ("addr", 0, 0xFFFF)):
+                        if sikey in sig and sig[sikey] is not None:
+                            siv = sig[sikey]
+                            if isinstance(siv, bool) or not isinstance(siv, int) or not (lo <= siv <= hi):
+                                return False, f"{path}.{sk}.secondary_signals[{sidx}].{sikey} out of range", 0
+                    if "threshold" in sig and sig["threshold"] is not None:
+                        stv = sig["threshold"]
+                        if isinstance(stv, bool) or not isinstance(stv, (int, float)) or not math.isfinite(stv):
+                            return False, f"{path}.{sk}.secondary_signals[{sidx}].threshold must be a finite number", 0
+        count += 1
+    return True, "", count
+
+
+def _validate_capabilities(caps: Any, path: str) -> Tuple[bool, str]:
+    if not isinstance(caps, dict) or len(caps) > 32:
+        return False, f"{path} must be an object of <= 32 booleans"
+    for ck, cv in caps.items():
+        if not isinstance(ck, str) or not _SENSOR_KEY_RE.fullmatch(ck) or not isinstance(cv, bool):
+            return False, f"{path}.{ck} must map snake_case key to boolean"
+    return True, ""
+
+
 def validate_machine_entry(machine_id: str, entry: Any) -> Tuple[bool, str]:
     """Enforce strict allowlist schema validation on a single machine entry."""
     ok, err = _validate_safe_string(machine_id, "machine_id", max_len=80)
@@ -682,6 +796,17 @@ def validate_machine_entry(machine_id: str, entry: Any) -> Tuple[bool, str]:
         if isinstance(mw, bool) or not isinstance(mw, int) or not (64 <= mw <= 4096):
             return False, f"machines[{machine_id}].max_words must be int 64..4096"
 
+    sensor_count = 0
+    if "sensor_map" in entry and entry["sensor_map"] is not None:
+        ok, err, sensor_count = _validate_sensor_map(entry["sensor_map"], f"machines[{machine_id}].sensor_map")
+        if not ok:
+            return False, err
+
+    if "capabilities" in entry and entry["capabilities"] is not None:
+        ok, err = _validate_capabilities(entry["capabilities"], f"machines[{machine_id}].capabilities")
+        if not ok:
+            return False, err
+
     vo = entry.get("verified_offsets")
     if not isinstance(vo, dict):
         return False, f"machines[{machine_id}].verified_offsets must be an object"
@@ -712,7 +837,7 @@ def validate_machine_entry(machine_id: str, entry: Any) -> Tuple[bool, str]:
                 return False, err
             total_items += 1
 
-    if total_items == 0:
+    if total_items == 0 and sensor_count == 0:
         return False, f"machines[{machine_id}].verified_offsets contains no offsets"
 
     return True, ""
@@ -1127,7 +1252,7 @@ def _collect_local_machine_fingerprints(
         if not isinstance(spec, dict) or id(spec) in seen_obj_ids:
             continue
         seen_obj_ids.add(id(spec))
-        if not isinstance(spec.get("verified_offsets"), dict):
+        if not isinstance(spec.get("verified_offsets"), dict) and not (isinstance(spec.get("sensor_map"), dict) and spec.get("sensor_map")):
             continue
         for a in (spec.get("article_numbers") or []):
             known_articles.add(str(a).strip())

@@ -42,13 +42,22 @@ class JuraDriver(BaseApplianceDriver):
     def _is_jura_ble(conn: Any) -> bool:
         return bool(getattr(conn, "is_jura_ble", False) and hasattr(conn, "jura_ble_read_about"))
 
-    def _ble_probe(self, conn: Any) -> Optional[ApplianceIdentification]:
+    def _ble_probe(
+        self,
+        conn: Any,
+        about: Optional[Dict[str, Any]] = None,
+    ) -> Optional[ApplianceIdentification]:
         """Probe Jura Smart Connect BLE dongle via unencoded ABOUT_MACHINE (5a401531)."""
         if not self._is_jura_ble(conn):
             return None
-        about = conn.jura_ble_read_about() or {}
+        if not about:
+            about = getattr(conn, "_cached_ble_about", None) or conn.jura_ble_read_about() or {}
         if not about:
             return None
+        try:
+            setattr(conn, "_cached_ble_about", about)
+        except Exception:
+            pass
         from drivers.jura.ble_transport import format_jura_ble_identity
 
         mach_ver = (about.get("machine_version") or "").strip()
@@ -155,6 +164,10 @@ class JuraDriver(BaseApplianceDriver):
             if not getattr(conn, "_is_smart_connect", False):
                 ty_resp = conn.query_ascii("TY:", timeout=1.0)
                 if ty_resp and ty_resp.lower().startswith("ty:"):
+                    try:
+                        setattr(conn, "_cached_ty_resp", ty_resp)
+                    except Exception:
+                        pass
                     raw_ident = ty_resp[3:].strip()
                     profile = profiles_db.find_profile(raw_ident)
                     model_name = profile.get("model_family", f"Jura ({raw_ident})")
@@ -168,8 +181,9 @@ class JuraDriver(BaseApplianceDriver):
 
             # 2. Smart Connect @-protocol probe
             if hasattr(conn, "query_encrypted"):
+                import jura_protocol as jp
                 t0_pt = conn.query_encrypted("@T0\r\n", key=0x20, timeout=0.8)
-                if t0_pt and ("@t0" in t0_pt.lower() or t0_pt.strip().startswith("@")):
+                if t0_pt and jp.is_valid_smart_connect_reply("@T0", t0_pt):
                     setattr(conn, "_is_smart_connect", True)
                     return ApplianceIdentification(
                         vendor="Jura",
@@ -255,8 +269,13 @@ class JuraDriver(BaseApplianceDriver):
         if self._is_jura_ble(conn):
             if progress_cb:
                 progress_cb(0.15, "Reading Jura Smart Connect ABOUT_MACHINE...")
-            about = conn.jura_ble_read_about() or {}
-            ident = self._ble_probe(conn) or ApplianceIdentification(
+            about = getattr(conn, "_cached_ble_about", None) or conn.jura_ble_read_about() or {}
+            if about:
+                try:
+                    setattr(conn, "_cached_ble_about", about)
+                except Exception:
+                    pass
+            ident = self._ble_probe(conn, about=about) or ApplianceIdentification(
                 vendor="Jura",
                 model="Jura Smart Connect BLE",
                 protocol_name="Jura Smart Connect BLE (BlueFrog)",

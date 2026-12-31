@@ -148,7 +148,7 @@ python contrib\dump_machine_spec.py --port COM3
 * **Solution**: Re-run the Python installer from [python.org](https://www.python.org/downloads/), select **Modify**, and make sure **Add python.exe to PATH** is checked. Alternatively, manually add `C:\Users\<YourUser>\AppData\Local\Programs\Python\Python3xx\` to your Windows System PATH.
 
 ### Q2: `PermissionError: [Errno 13] Access is denied: 'COM3'`
-* **Cause**: Another application is currently holding the COM port open (e.g., Cura, Arduino IDE, PuTTY, Jura Service Tool, or an existing Python session).
+* **Cause**: Another application is currently holding the COM port open (e.g., Cura, Arduino IDE, PuTTY, another serial diagnostic tool, or an existing Python session).
 * **Solution**: Close any software using the serial port, unplug the USB cable, plug it back in, and retry.
 
 ### Q3: `Timeout connecting to machine` / `No response`

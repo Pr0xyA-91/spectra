@@ -14,7 +14,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-__build__ = "20261229.1715"
+__build__ = "20261231.0942"
 __version__ = f"Build {__build__}"
 BUILD_NUMBER = __build__
 VERSION = __version__

@@ -1,6 +1,6 @@
 # SPECTRA Operator & Field Technician Guide
 
-> **Applies to**: SPECTRA Build `20261229.1715` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
+> **Applies to**: SPECTRA Build `20261231.0942` (Windows & Linux Multi-Manufacturer + Rust Hybrid Suite)
 > **Supported Platforms**: **224 cataloged machines (182 Jura + 42 Nivona)** — Plain-ASCII Optical & Encrypted `@` Smart Connect Jura, Nivona CafeRomatica (RJ12 & BLE) — plus **Kalerm / Lamanti-KL** and **Jetinno / Lamanti-JN** driver support
 > **Česká verze / Czech Guide**: [Jednoduchá uživatelská příručka v češtině](USER_GUIDE_CS.md)
 
@@ -91,7 +91,7 @@ SPECTRA runs as a **single native desktop window** (`crates/spectra-shell`) powe
 
 ### Option B: 5V USB-to-UART Adapter (FT232R, CP2102, CH340) + USB Isolator
 - **Serial Settings**: `9600 Baud`, `8 Data Bits`, `No Parity`, `1 Stop Bit` (`9600 8-N-1`), **5V TTL logic**.
-- **Typical 4-Pin Jura / Eugster Service Port Pinout**:
+- **Typical 4-Pin Jura UART Pinout**:
   | Pin | Signal | Adapter Connection |
   |---|---|---|
   | Pin 1 | `GND` | Connect to Adapter `GND` |
@@ -211,7 +211,7 @@ If you connect an uncommon firmware variant or newer Jura generation where drink
 
 ### Step 1: Collect Ground Truth from J.O.E. or Legacy Software
 Prepare either:
-- **A CSV export** (`.csv` or `.txt`) from **J.O.E. (Jura Operating Experience)** or legacy Jura Service Software showing accurate drink / cleaning / descaling counters, **OR**
+- **A CSV export** (`.csv` or `.txt`) from **J.O.E. (Jura Operating Experience)** or OEM diagnostic software showing accurate drink / cleaning / descaling counters, **OR**
 - **A Screenshot** (`.png`, `.jpg`, `.jpeg`, `.webp`) of the J.O.E. app screen or legacy diagnostic counter screen. *(For image extraction, pull `gemma3:4b` in `CONFIG -> Local AI & Models`, or ensure Tesseract OCR is installed).*
 
 ### Step 2: Interrogate the Connected Machine
@@ -324,6 +324,6 @@ For technicians auditing coffee machine display/UI firmware:
 
 ### Common Quick Fixes
 - **Top-right Bug Icon (`Debug Console`)**: Opens an in-app live log viewer backed by the Rust HTTP gateway (`/api/debug/logs`), helpful for diagnosing serial port timeouts or Local AI pull steps.
-- **Port shows `Busy` or refuses to open**: Ensure no other serial monitor (PuTTY, minicom, legacy Jura software, or second SPECTRA instance) holds the port. SPECTRA enforces single-instance desktop locking and exclusive port locks so commands never interleave.
+- **Port shows `Busy` or refuses to open**: Ensure no other serial monitor (PuTTY, minicom, OEM diagnostic tools, or second SPECTRA instance) holds the port. SPECTRA enforces single-instance desktop locking and exclusive port locks so commands never interleave.
 - **Wrong Beverage Counts**: Follow [Section 5](#5-fixing-eeprom-offsets--calibrating-the-machine-library) to correlate a J.O.E. CSV or screenshot and save a persistent local offset override.
 - **Screenshot Calibration says Vision Model Required**: Open `CONFIG -> Local AI & Models`, pull **`gemma3:4b`**, wait for Step 1–3 to finish, and re-run **`CALIBRATE OFFSETS`**.

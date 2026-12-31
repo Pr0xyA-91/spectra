@@ -8,6 +8,7 @@ import uuid
 import time
 import json
 import platform
+import tempfile
 from typing import Dict, Any, List, Optional
 
 import serial_io
@@ -1138,8 +1139,37 @@ class PostCloudAiRoutesMixin:
                     if not saved_path:
                         self._send_json({"success": False, "cancelled": True, "error": "Export cancelled by user."})
                         return True
-                    with open(saved_path, "w", encoding="utf-8") as f:
-                        f.write(patch_json)
+                    out_path = os.path.abspath(saved_path)
+                    if os.path.islink(out_path):
+                        self._send_json(
+                            {"success": False, "error": "Refusing to write offset patch to symlink target."},
+                            status=400,
+                        )
+                        return True
+                    out_dir = os.path.dirname(out_path) or "."
+                    os.makedirs(out_dir, exist_ok=True)
+                    tmp_path = None
+                    try:
+                        with tempfile.NamedTemporaryFile(
+                            mode="w",
+                            encoding="utf-8",
+                            dir=out_dir,
+                            prefix=".spectra_offset_patch_",
+                            suffix=".tmp",
+                            delete=False,
+                        ) as tf:
+                            tmp_path = tf.name
+                            tf.write(patch_json)
+                            tf.flush()
+                            os.fsync(tf.fileno())
+                        os.replace(tmp_path, out_path)
+                        tmp_path = None
+                    finally:
+                        if tmp_path and os.path.exists(tmp_path):
+                            try:
+                                os.unlink(tmp_path)
+                            except OSError:
+                                pass
                     self._send_json({
                         "success": True,
                         "saved_path": saved_path,

@@ -137,7 +137,7 @@ class LamantiJNDriver(BaseApplianceDriver):
             water_inlet_ok = True
             boiler_es_temp: Optional[float] = 93.0 if is_demo_conn else None
             boiler_inst_temp: Optional[float] = 88.0 if is_demo_conn else None
-            pressure_bar: Optional[float] = 9.2 if (got_frame or is_demo_conn) else None
+            pressure_bar: Optional[float] = 9.2 if is_demo_conn else None
             byte_tokens: List[str] = []
 
             if got_frame:

@@ -465,6 +465,61 @@ class TestRfc8032Ed25519AndOffsetDbSync(unittest.TestCase):
             remote_srv.shutdown()
             remote_srv.server_close()
 
+    def test_sensor_map_validation_and_3layer_precedence(self):
+        # 1. Sensor-only Hub entry passes strict allowlist schema validation
+        sensor_entry = {
+            "id": "EF520M_13610",
+            "ef_code": "EF520M",
+            "model_family": "IMPRESSA J9.3 OT TFT Aroma+",
+            "article_number": "13610",
+            "article_numbers": ["13610"],
+            "address_width": 4,
+            "max_words": 1024,
+            "verified_offsets": {"products": [], "maintenance": [], "maintenance_pct": []},
+            "sensor_map": {
+                "drip_tray": {
+                    "label": "Drip Tray",
+                    "tracked": True,
+                    "kind": "digital_bit",
+                    "source": "live_io",
+                    "command": "HZ:",
+                    "field": "HZ_8",
+                    "bit": 4,
+                    "present_value": 0,
+                    "verified_cycles": 3,
+                    "live_tested": True,
+                },
+                "water_tank_lid": {
+                    "label": "Water Tank Lid",
+                    "tracked": False,
+                    "notes": "Not tracked",
+                },
+            },
+            "capabilities": {"has_drip_tray_sensor": True, "has_water_tank_lid_sensor": False},
+        }
+        ok, err = ods.validate_machine_entry("EF520M_13610", sensor_entry)
+        self.assertTrue(ok, err)
+
+        # 2. Disallowed sensor_map key fails closed
+        bad_entry = json.loads(json.dumps(sensor_entry))
+        bad_entry["sensor_map"]["drip_tray"]["evil"] = "nope"
+        ok_bad, _ = ods.validate_machine_entry("EF520M_13610", bad_entry)
+        self.assertFalse(ok_bad)
+
+        # 3. Layer 2 (signed Hub OTA) overlays Layer 3 (bundled docs/models) while Layer 1 (local override) wins
+        ota_sensor_entry = json.loads(json.dumps(sensor_entry))
+        ota_sensor_entry["sensor_map"]["drip_tray"]["bit"] = 7
+        with mock.patch.object(ods, "get_synced_machine_spec", return_value=ota_sensor_entry), \
+             mock.patch.object(profiles_db, "get_sensor_map_override", return_value={}):
+            eff = profiles_db.get_effective_sensor_map(ef_code="EF520M", article_number="13610")
+            self.assertEqual(eff["drip_tray"]["bit"], 7)
+            self.assertIn("grounds_container", eff)  # inherited from bundled docs/models/EF520M_...json
+
+        with mock.patch.object(ods, "get_synced_machine_spec", return_value=ota_sensor_entry), \
+             mock.patch.object(profiles_db, "get_sensor_map_override", return_value={"drip_tray": {"tracked": True, "bit": 9}}):
+            eff_local = profiles_db.get_effective_sensor_map(ef_code="EF520M", article_number="13610")
+            self.assertEqual(eff_local["drip_tray"]["bit"], 9)
+
 
 if __name__ == "__main__":
     unittest.main()

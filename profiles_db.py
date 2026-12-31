@@ -15,7 +15,7 @@ import threading
 from typing import Optional, Dict, Any, List
 
 DATA_FILE = os.path.join(os.path.dirname(__file__), "profiles_data.json")
-LEGACY_CATALOG_FILE = os.path.join(os.path.dirname(__file__), "spectra_stats", "jura_legacy_catalog.json")
+LEGACY_CATALOG_FILE = os.path.join(os.path.dirname(__file__), "spectra_stats", "jura_extended_catalog.json")
 DOCS_MODELS_DIR = os.path.join(os.path.dirname(__file__), "docs", "models")
 EEPROM_OVERRIDES_FILE = os.path.join(os.path.expanduser("~/.config/spectra"), "eeprom_overrides.json")
 SENSOR_OVERRIDES_FILE = os.path.join(os.path.expanduser("~/.config/spectra"), "sensor_overrides.json")
@@ -74,6 +74,14 @@ _MODEL_SPECS_BY_EF_ART = None
 _PROFILE_LOOKUP_CACHE = {}
 _MODEL_SPEC_LOOKUP_CACHE = {}
 _CACHE_LOCK = threading.RLock()
+
+
+def _shallow_copy_record(d: Dict[str, Any]) -> Dict[str, Any]:
+    """Lightweight 1-level copy of a cached spec/profile dict (avoids heavy recursive deepcopy)."""
+    return {
+        k: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v)
+        for k, v in d.items()
+    }
 
 
 def invalidate_model_specs_cache() -> None:
@@ -233,7 +241,7 @@ def get_model_spec(ef_code_or_art: str, article_number: Optional[str] = None) ->
     with _CACHE_LOCK:
         if cache_key in _MODEL_SPEC_LOOKUP_CACHE:
             cached = _MODEL_SPEC_LOOKUP_CACHE[cache_key]
-            return copy.deepcopy(cached) if cached is not None else None
+            return _shallow_copy_record(cached) if cached is not None else None
 
         specs = load_model_specs()
         if not specs:
@@ -272,7 +280,7 @@ def get_model_spec(ef_code_or_art: str, article_number: Optional[str] = None) ->
         if len(_MODEL_SPEC_LOOKUP_CACHE) >= 512:
             _MODEL_SPEC_LOOKUP_CACHE.pop(next(iter(_MODEL_SPEC_LOOKUP_CACHE)), None)
         _MODEL_SPEC_LOOKUP_CACHE[cache_key] = spec
-        return copy.deepcopy(spec) if spec is not None else None
+        return _shallow_copy_record(spec) if spec is not None else None
 
 
 def _is_generic_placeholder_products(products: Any) -> bool:
@@ -284,7 +292,7 @@ def _is_generic_placeholder_products(products: Any) -> bool:
 
 
 def load_legacy_catalog() -> Dict[str, Any]:
-    """Load optional dev-only Jura legacy catalog (911 articles + 74 EF EEPROM maps)."""
+    """Load optional dev-only Jura extended catalog (911 articles + 74 EF EEPROM maps)."""
     global _LEGACY_CATALOG_CACHE
     with _CACHE_LOCK:
         if _LEGACY_CATALOG_CACHE is not None:
@@ -307,7 +315,7 @@ def lookup_legacy_catalog_entry(
 ) -> Optional[Dict[str, Any]]:
     """
     Resolve an exact article number and/or TY: prefix against the optional dev-only
-    Jura legacy catalog. Returns a normalized spec-shaped dict or None.
+    Jura extended catalog. Returns a normalized spec-shaped dict or None.
     """
     cat = load_legacy_catalog()
     if not cat:
@@ -424,7 +432,7 @@ def verify_board_interlock(
     Cross-check Mainboard firmware (TY:) against Display / Sub-MCU firmware (TY$:)
     using:
       1. Universal hardware family prefix check (works on all Jura models)
-      2. Legacy Jura service interlock matrix (board_interlocks in jura_legacy_catalog.json)
+      2. Jura Extended interlock matrix (board_interlocks in jura_extended_catalog.json)
 
     Returns a structured dict:
       {
@@ -480,7 +488,7 @@ def verify_board_interlock(
             ),
         }
 
-    # 2. Check legacy Jura interlock matrix (when available in dev catalog)
+    # 2. Check Jura Extended interlock matrix (when available in dev catalog)
     cat = load_legacy_catalog()
     interlocks = cat.get("board_interlocks") if isinstance(cat, dict) else None
     if isinstance(interlocks, list) and interlocks:
@@ -569,7 +577,7 @@ def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> 
     cache_key = f"{raw_up}|ART:{art_clean}" if art_clean else raw_up
     with _CACHE_LOCK:
         if cache_key in _PROFILE_LOOKUP_CACHE:
-            return copy.deepcopy(_PROFILE_LOOKUP_CACHE[cache_key])
+            return _shallow_copy_record(_PROFILE_LOOKUP_CACHE[cache_key])
 
         profiles = load_profiles()
         matched_profile = None
@@ -660,7 +668,7 @@ def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> 
                 matched_profile["article_number"] = art_clean
                 matched_profile["_software_fallback_spec"] = True
 
-        # 2b. Optional dev-only legacy Jura catalog fallback (below hand-verified docs/models/*.json)
+        # 2b. Optional dev-only Jura extended catalog fallback (below hand-verified docs/models/*.json)
         has_exact_verified_spec = bool(spec and not is_sw_fallback_spec)
         leg = lookup_legacy_catalog_entry(raw_model_or_ef, article_number=art_clean or None)
         if leg:
@@ -704,7 +712,7 @@ def find_profile(raw_model_or_ef: str, article_number: Optional[str] = None) -> 
         if len(_PROFILE_LOOKUP_CACHE) >= 512:
             _PROFILE_LOOKUP_CACHE.pop(next(iter(_PROFILE_LOOKUP_CACHE)), None)
         _PROFILE_LOOKUP_CACHE[cache_key] = matched_profile
-        return copy.deepcopy(matched_profile)
+        return _shallow_copy_record(matched_profile)
 
 def get_product_name(profile: dict, code: int) -> str:
     """Find human-readable product name for a numeric product code."""
@@ -1146,7 +1154,10 @@ def get_sensor_map_override(
     for cand in candidates:
         bucket = all_ov.get(cand)
         if isinstance(bucket, dict) and isinstance(bucket.get("sensor_map"), dict):
-            return copy.deepcopy(bucket["sensor_map"])
+            return {
+                k: (dict(v) if isinstance(v, dict) else v)
+                for k, v in bucket["sensor_map"].items()
+            }
     return {}
 
 
@@ -1156,13 +1167,31 @@ def get_effective_sensor_map(
     model_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Merge declarative sensor_map from docs/models/<EF>_*.json with local user overrides.
-    Precedence: local sensor_overrides.json > docs/models/<EF>_*.json.
+    Merge declarative sensor_map across all 3 layers:
+      Layer 3 (base):   bundled docs/models/<EF>_*.json
+      Layer 2 (middle): Ed25519-verified OTA synced Offset DB (synced_offsets_db.json)
+      Layer 1 (top):    local technician ~/.config/spectra/sensor_overrides.json
     """
     merged: Dict[str, Any] = {}
     spec = get_model_spec(ef_code or "", article_number=article_number)
     if isinstance(spec, dict) and isinstance(spec.get("sensor_map"), dict):
-        merged.update(copy.deepcopy(spec["sensor_map"]))
+        merged.update({
+            k: (dict(v) if isinstance(v, dict) else v)
+            for k, v in spec["sensor_map"].items()
+        })
+    try:
+        import offset_db_sync
+        synced = offset_db_sync.get_synced_machine_spec(
+            ef_code=ef_code or "",
+            article_number=article_number,
+        )
+        if isinstance(synced, dict) and isinstance(synced.get("sensor_map"), dict):
+            merged.update({
+                k: (dict(v) if isinstance(v, dict) else v)
+                for k, v in synced["sensor_map"].items()
+            })
+    except Exception:
+        pass
     local_ov = get_sensor_map_override(ef_code=ef_code, article_number=article_number, model_name=model_name)
     if local_ov:
         merged.update(local_ov)

@@ -1408,8 +1408,8 @@ class TestLlamaCpuFallback(unittest.TestCase):
         finally:
             spectra_ai.update_task_progress(active=False)
 
-    def test_legacy_jura_stats_txt_calibration_skips_ai_text_and_rejects_zero_hallucinations(self):
-        """Legacy Jura Statistics UTF-16LE `.txt` exports parse deterministically without AI text misreads."""
+    def test_jura_stats_txt_calibration_skips_ai_text_and_rejects_zero_hallucinations(self):
+        """OEM Jura Statistics UTF-16LE `.txt` exports parse deterministically without AI text misreads."""
         legacy_txt = (
             "Statistics software - List of statistics: Actual read from appliance\r\n"
             "\r\n"
@@ -1504,7 +1504,7 @@ class TestLlamaCpuFallback(unittest.TestCase):
         ), patch.object(
             spectra_ai,
             "extract_joe_from_text_with_ai",
-            side_effect=AssertionError("AI text extraction should be skipped for structured legacy Jura .txt"),
+            side_effect=AssertionError("AI text extraction should be skipped for structured Jura stats .txt"),
         ), patch.object(
             spectra_ai,
             "_query_llama_json",
@@ -1519,7 +1519,7 @@ class TestLlamaCpuFallback(unittest.TestCase):
             )
 
         self.assertTrue(res["success"])
-        self.assertEqual(res["extraction_source"], "legacy_jura_txt")
+        self.assertEqual(res["extraction_source"], "jura_stats_txt")
         self.assertEqual(res["detected_identity"]["article_number"], "15008")
         self.assertEqual(res["detected_identity"]["serial_number"], "20141218044550")
         self.assertEqual(res["detected_identity"]["market_region"], "CH")
@@ -1624,8 +1624,8 @@ class TestLlamaCpuFallback(unittest.TestCase):
                 self.assertEqual(summary["serial_number"], "20190101012345")
                 self.assertEqual(summary["serial_read_status"], "ok")
 
-    def test_legacy_jura_stats_txt_parses_digit_leading_beverages_without_product_prefix(self):
-        """Legacy Jura .txt coffee rows like '1 Cup Latte Macchiato:' without 'Product ' prefix must parse intact."""
+    def test_jura_stats_txt_parses_digit_leading_beverages_without_product_prefix(self):
+        """OEM Jura .txt coffee rows like '1 Cup Latte Macchiato:' without 'Product ' prefix must parse intact."""
         import spectra_probe
 
         sample_txt = (
@@ -1664,7 +1664,7 @@ class TestLlamaCpuFallback(unittest.TestCase):
             "      21     Total filter changes:\r\n"
         )
         parsed = spectra_probe.parse_joe_csv_text(sample_txt)
-        self.assertEqual(parsed["format"], "legacy_jura_stats_txt")
+        self.assertEqual(parsed["format"], "jura_stats_txt")
         self.assertEqual(parsed["total_products"], 5587)
         self.assertEqual(
             parsed["products"],

@@ -88,7 +88,7 @@
   <rect x="630" y="238" width="510" height="96" rx="4" fill="#070709" stroke="#FCEE09"/>
   <text x="646" y="260" fill="#FCEE09" font-size="12" font-weight="bold">2. Upload J.O.E. / Legacy CSV or Screenshot</text>
   <text x="646" y="280" fill="#E4E4E7" font-size="10.5">In Tab 01 Offset Calibrator (or EXPORT modal):</text>
-  <text x="646" y="298" fill="#00F0FF" font-size="10.5">• CSV (.csv/.txt): J.O.E. export or legacy Jura Service table</text>
+  <text x="646" y="298" fill="#00F0FF" font-size="10.5">• CSV (.csv/.txt): J.O.E. export or OEM diagnostic table</text>
   <text x="646" y="316" fill="#C084FC" font-size="10.5">• Image (.png/.jpg): Parsed via Gemma Vision (gemma3:4b / 4)</text>
 
   <line x1="885" y1="334" x2="885" y2="356" stroke="#FCEE09" stroke-width="2" marker-end="url(#arrowYellow)"/>

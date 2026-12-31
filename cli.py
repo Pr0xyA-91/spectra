@@ -459,8 +459,8 @@ def main():
             det_drv, det_ident = detect_driver(conn)
             det_vendor = (det_drv.vendor or "jura").strip().lower() if det_ident is not None else "jura"
 
-            if det_vendor == "nivona" and hasattr(det_drv, "efsp_read_eeprom_blocks"):
-                blocks = det_drv.efsp_read_eeprom_blocks(conn)
+            if det_vendor == "nivona" and hasattr(det_drv, "nivona_read_eeprom_blocks"):
+                blocks = det_drv.nivona_read_eeprom_blocks(conn)
                 if blocks:
                     live_byte_words = {}
                     live_word_idx = {}
@@ -472,13 +472,13 @@ def main():
                             live_word_idx[f"{b_addr // 2:04X}"] = w_val
 
                     if not os.path.exists(args.diff):
-                        diff_report = f"[-] Nivona EFSP baseline JSON file not found: {args.diff}"
+                        diff_report = f"[-] Nivona serial baseline JSON file not found: {args.diff}"
                     else:
                         with open(args.diff, "r", encoding="utf-8") as bf:
                             base_json = _json.load(bf)
                         base_words = {}
                         use_word_idx = False
-                        raw_blocks = base_json.get("blocks") or base_json.get("efsp_blocks")
+                        raw_blocks = base_json.get("blocks") or base_json.get("serial_blocks")
                         if isinstance(raw_blocks, dict):
                             for blk_k, blk_v in raw_blocks.items():
                                 blk_i = int(str(blk_k), 0)
@@ -495,7 +495,7 @@ def main():
                             if parsed_keys and any(pk % 2 == 1 for pk in parsed_keys) and max(parsed_keys) <= 0x07FF:
                                 use_word_idx = True
                         else:
-                            diff_report = f"[-] Baseline JSON '{args.diff}' lacks 'blocks', 'efsp_blocks', or 'eeprom' mapping."
+                            diff_report = f"[-] Baseline JSON '{args.diff}' lacks 'blocks', 'serial_blocks', or 'eeprom' mapping."
 
                         if not diff_report:
                             live_target = live_word_idx if use_word_idx else live_byte_words
@@ -509,7 +509,7 @@ def main():
 
                             rep_lines = [
                                 "=" * 82,
-                                f"SPECTRA NIVONA EFSP EEPROM DIFF (16-bit LE Words) — {target_port}",
+                                f"SPECTRA NIVONA SERIAL EEPROM DIFF (16-bit LE Words) — {target_port}",
                                 f"Model: {det_ident.model} | Firmware: {det_ident.firmware_version} | Blocks: {len(blocks)}/16",
                                 f"Baseline: {os.path.basename(args.diff)} ({len(all_addrs)} words compared, {len(diffs)} divergent)",
                                 "=" * 82,

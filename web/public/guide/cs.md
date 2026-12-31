@@ -1,6 +1,6 @@
 # Uživatelská příručka SPECTRA (Čeština)
 
-> **Přehledná příručka pro servisní dílnu a tým** · Platí pro **SPECTRA Build `20261229.1715`** a novější.
+> **Přehledná příručka pro servisní dílnu a tým** · Platí pro **SPECTRA Build `20261231.0942`** a novější.
 >
 > Tato příručka je napsaná lidsky a bez zbytečného technického žargonu. Provede vás od prvního spuštění programu přes čtení kávovaru, tisk protokolu pro zákazníka a export dat až po připojení ke GitHubu a nahlášení chyby.
 

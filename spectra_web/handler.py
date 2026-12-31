@@ -4,6 +4,7 @@
 import os
 import sys
 import re
+import html
 import time
 import json
 import socket
@@ -46,9 +47,17 @@ from spectra_web.routes_post_cloud_ai import PostCloudAiRoutesMixin
 
 
 class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRoutesMixin, BaseHTTPRequestHandler):
+    _SILENT_POLL_PATHS = frozenset({
+        "/api/app/heartbeat",
+        "/api/debug/status",
+        "/api/sensors",
+        "/api/ai/progress",
+        "/api/hmi/semantic/progress",
+    })
+
     def log_message(self, format, *args):
         try:
-            msg = format % args
+            code: Optional[int] = None
             lvl = "API"
             if len(args) >= 2:
                 try:
@@ -59,6 +68,11 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                         lvl = "WARN"
                 except Exception:
                     pass
+            if code == 200:
+                req_path = urlparse(getattr(self, "path", "") or "").path
+                if req_path in self._SILENT_POLL_PATHS:
+                    return
+            msg = format % args
             log_debug_event(lvl, "API", msg)
         except Exception:
             pass
@@ -263,7 +277,8 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                             pass
                         _wstate._active_session = None
                     conn = serial_io.JuraSerialConnection(norm_port)
-                detected_vendor = "jura"
+                prev_vendor = str(getattr(conn, "_detected_vendor", "") or "").strip().lower()
+                detected_vendor = prev_vendor or "jura"
                 detected_drv = None
                 detected_ident = None
                 try:
@@ -272,12 +287,21 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                     if detected_ident is not None and detected_drv is not None:
                         detected_vendor = (detected_drv.vendor or "jura").strip().lower()
                 except Exception:
-                    detected_vendor = "jura"
+                    detected_vendor = prev_vendor or "jura"
                     detected_drv = None
                     detected_ident = None
 
                 try:
                     setattr(conn, "_detected_vendor", detected_vendor)
+                    if detected_ident is not None:
+                        setattr(conn, "_detected_ident", detected_ident)
+                        raw_id = str(getattr(detected_ident, "raw_ident", "") or "").strip()
+                        if raw_id and detected_vendor == "jura" and not getattr(conn, "is_jura_ble", False):
+                            setattr(
+                                conn,
+                                "_cached_ty_resp",
+                                raw_id if raw_id.lower().startswith("ty:") else f"ty:{raw_id}",
+                            )
                 except Exception:
                     pass
 
@@ -301,7 +325,8 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                     data = sess.get_structured_summary()
 
                 _wstate._active_session = sess
-                _wstate._current_port = norm_port
+                with _wstate._cache_lock:
+                    _wstate._current_port = norm_port
             except Exception as e:
                 if conn is not None and _wstate._active_session is None:
                     try:
@@ -322,7 +347,7 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                 data["health_score"] = None
                 data["advisor_cards"] = []
                 data["live_health_checked"] = False
-            with _session_lock:
+            with _wstate._cache_lock:
                 _wstate._last_stats_cache = data
 
         self._send_json(data)
@@ -508,7 +533,14 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
 
             self.send_response(200)
             self.send_header("Content-Type", mime_type)
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            is_hashed_asset = (
+                clean_path.startswith("assets/")
+                and file_path != os.path.join(dist_real, "index.html")
+            )
+            if is_hashed_asset:
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            else:
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
             self._send_security_headers()
             self.end_headers()
             try:
@@ -518,7 +550,8 @@ class SpectraApiHandler(GetRoutesMixin, PostHardwareRoutesMixin, PostCloudAiRout
                     api_tok = _wstate.get_session_api_token()
                     if api_tok:
                         html_str = raw_bytes.decode("utf-8", errors="replace")
-                        meta_tag = f'<meta name="spectra-api-token" content="{api_tok}">'
+                        safe_tok = html.escape(api_tok, quote=True)
+                        meta_tag = f'<meta name="spectra-api-token" content="{safe_tok}">'
                         if "</head>" in html_str:
                             html_str = html_str.replace("</head>", meta_tag + "</head>", 1)
                         else:

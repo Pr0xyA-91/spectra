@@ -4,7 +4,7 @@ import { parseJsonResponse } from '../../utils/fetchSafe';
 
 export function useHardwareTelemetry({ lang, langRef }) {
   const [availablePorts, setAvailablePorts] = useState([]);
-  const [selectedPort, setSelectedPort] = useState('');
+  const [selectedPort, setSelectedPortState] = useState('');
   const [connectionMode, setConnectionMode] = useState('usb'); // 'usb' | 'ble'
   const [isScanningPorts, setIsScanningPorts] = useState(false);
   const connectionModeRef = useRef('usb');
@@ -40,13 +40,17 @@ export function useHardwareTelemetry({ lang, langRef }) {
   const [, setTxSuccessFlash] = useState(false);
   const [txResponseHistory, setTxResponseHistory] = useState([]);
 
-  // In-flight guard, active-port guard, stream-pause ref, and abort/timeout refs
+  // In-flight guard, monotonic session epoch, active-port guard, stream-pause ref, and abort/timeout refs
+  const sessionEpochRef = useRef(0);
+  const portsReqEpochRef = useRef(0);
   const inFlightPollRef = useRef(false);
   const activePollIdRef = useRef(0);
   const interrogatingRef = useRef(false);
   const pollFailCountRef = useRef(0);
+  const lastPortRef = useRef(selectedPort);
   const activePortRef = useRef(selectedPort);
   useEffect(() => {
+    lastPortRef.current = selectedPort;
     activePortRef.current = selectedPort;
   }, [selectedPort]);
   const isStreamPausedRef = useRef(isStreamPaused);
@@ -55,6 +59,9 @@ export function useHardwareTelemetry({ lang, langRef }) {
   }, [isStreamPaused]);
   const didInitPortsRef = useRef(false);
   const sensorAbortRef = useRef(null);
+  const interrogationAbortRef = useRef(null);
+  const healthCheckAbortRef = useRef(null);
+  const portsAbortRef = useRef(null);
   const interrogationTimersRef = useRef([]);
 
   const clearInterrogationTimers = useCallback(() => {
@@ -62,11 +69,62 @@ export function useHardwareTelemetry({ lang, langRef }) {
     interrogationTimersRef.current = [];
   }, []);
 
+  const invalidateSessionRequests = useCallback(({ abortPorts = false } = {}) => {
+    sessionEpochRef.current += 1;
+    clearInterrogationTimers();
+    if (sensorAbortRef.current) {
+      try { sensorAbortRef.current.abort(); } catch {}
+      sensorAbortRef.current = null;
+    }
+    if (interrogationAbortRef.current) {
+      try { interrogationAbortRef.current.abort(); } catch {}
+      interrogationAbortRef.current = null;
+    }
+    if (healthCheckAbortRef.current) {
+      try { healthCheckAbortRef.current.abort(); } catch {}
+      healthCheckAbortRef.current = null;
+    }
+    if (abortPorts && portsAbortRef.current) {
+      try { portsAbortRef.current.abort(); } catch {}
+      portsAbortRef.current = null;
+      setIsScanningPorts(false);
+    }
+    activePollIdRef.current += 1;
+    inFlightPollRef.current = false;
+    interrogatingRef.current = false;
+    setIsInterrogating(false);
+    setInterrogationProgress(0);
+    setInterrogationStage('');
+    setIsRunningHealthCheck(false);
+  }, [clearInterrogationTimers]);
+
+  const setSelectedPort = useCallback((nextPortOrUpdater) => {
+    const resolved = typeof nextPortOrUpdater === 'function'
+      ? nextPortOrUpdater(lastPortRef.current)
+      : nextPortOrUpdater;
+    if (resolved !== lastPortRef.current) {
+      lastPortRef.current = resolved;
+      activePortRef.current = resolved;
+      invalidateSessionRequests({ abortPorts: false });
+    }
+    setSelectedPortState(resolved);
+  }, [invalidateSessionRequests]);
+
   useEffect(() => {
     return () => {
+      sessionEpochRef.current += 1;
       clearInterrogationTimers();
       if (sensorAbortRef.current) {
         try { sensorAbortRef.current.abort(); } catch {}
+      }
+      if (interrogationAbortRef.current) {
+        try { interrogationAbortRef.current.abort(); } catch {}
+      }
+      if (healthCheckAbortRef.current) {
+        try { healthCheckAbortRef.current.abort(); } catch {}
+      }
+      if (portsAbortRef.current) {
+        try { portsAbortRef.current.abort(); } catch {}
       }
     };
   }, [clearInterrogationTimers]);
@@ -84,6 +142,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
     }
     const controller = new AbortController();
     sensorAbortRef.current = controller;
+    const myEpoch = sessionEpochRef.current;
     const myPollId = activePollIdRef.current + 1;
     activePollIdRef.current = myPollId;
     inFlightPollRef.current = true;
@@ -95,7 +154,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (activePortRef.current && port !== activePortRef.current) return;
+      if (myEpoch !== sessionEpochRef.current || (activePortRef.current && port !== activePortRef.current)) return;
 
       if (data.error) {
         pollFailCountRef.current += 1;
@@ -136,13 +195,16 @@ export function useHardwareTelemetry({ lang, langRef }) {
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
-      if (activePortRef.current && port !== activePortRef.current) return;
+      if (myEpoch !== sessionEpochRef.current || (activePortRef.current && port !== activePortRef.current)) return;
       pollFailCountRef.current += 1;
       if (!silent || pollFailCountRef.current >= 3) {
         setConnectionStatusText(createTranslator(langRef.current)('connError', { err: err.message }));
         setHardwareError(err.message);
       }
     } finally {
+      if (sensorAbortRef.current === controller) {
+        sensorAbortRef.current = null;
+      }
       if (activePollIdRef.current === myPollId) {
         inFlightPollRef.current = false;
       }
@@ -152,12 +214,27 @@ export function useHardwareTelemetry({ lang, langRef }) {
   // 2. Initial Load: Fetch Serial or Wireless BLE Ports & Calibration
   const fetchPorts = useCallback(async (forceSelect = false, modeOverride = null) => {
     const effMode = modeOverride || connectionModeRef.current || 'usb';
+    if (portsAbortRef.current) {
+      try { portsAbortRef.current.abort(); } catch {}
+    }
+    const controller = new AbortController();
+    portsAbortRef.current = controller;
+    const myPortsEpoch = portsReqEpochRef.current + 1;
+    portsReqEpochRef.current = myPortsEpoch;
+    const mySessionEpoch = sessionEpochRef.current;
     setIsScanningPorts(true);
     try {
       const endpoint = effMode === 'ble' ? '/api/ports?ble=1' : '/api/ports';
-      const res = await fetch(endpoint);
+      const res = await fetch(endpoint, { signal: controller.signal });
       if (!res.ok) return;
       const ports = await res.json();
+      if (
+        myPortsEpoch !== portsReqEpochRef.current ||
+        mySessionEpoch !== sessionEpochRef.current ||
+        effMode !== (connectionModeRef.current || 'usb')
+      ) {
+        return;
+      }
       setAvailablePorts(ports);
       if (ports.length > 0 && (forceSelect || !didInitPortsRef.current || !ports.includes(activePortRef.current))) {
         didInitPortsRef.current = true;
@@ -171,27 +248,32 @@ export function useHardwareTelemetry({ lang, langRef }) {
               ports.find((p) => p.includes('DEMO')) ||
               ports[0]
             );
-        activePortRef.current = hwPort;
         setSelectedPort(hwPort);
         setConnectionStatusText(createTranslator(langRef.current)('connStandby', { port: hwPort }));
       }
     } catch (e) {
+      if (e?.name === 'AbortError') return;
       console.warn('API error fetching ports:', e);
     } finally {
-      setIsScanningPorts(false);
+      if (portsAbortRef.current === controller) {
+        portsAbortRef.current = null;
+        setIsScanningPorts(false);
+      }
     }
-  }, [langRef]);
+  }, [langRef, setSelectedPort]);
 
   const switchConnectionMode = useCallback((nextMode) => {
     const mode = nextMode === 'ble' ? 'ble' : 'usb';
     connectionModeRef.current = mode;
     setConnectionMode(mode);
+    invalidateSessionRequests({ abortPorts: true });
     setIsPolling(false);
+    setIsConnected(false);
     if (mode === 'ble') {
       setConnectionStatusText('Scanning Bluetooth LE devices...');
     }
     fetchPorts(true, mode);
-  }, [fetchPorts]);
+  }, [fetchPorts, invalidateSessionRequests]);
 
   const fetchCalibration = useCallback(async () => {
     try {
@@ -217,6 +299,13 @@ export function useHardwareTelemetry({ lang, langRef }) {
     const port = activePortRef.current;
     if (!port || interrogatingRef.current) return;
     interrogatingRef.current = true;
+    const myEpoch = sessionEpochRef.current;
+    if (interrogationAbortRef.current) {
+      try { interrogationAbortRef.current.abort(); } catch {}
+    }
+    const controller = new AbortController();
+    interrogationAbortRef.current = controller;
+
     const tr = createTranslator(langRef.current);
     clearInterrogationTimers();
     setIsInterrogating(true);
@@ -225,21 +314,25 @@ export function useHardwareTelemetry({ lang, langRef }) {
     setConnectionStatusText(tr('connInterrogating', { port }));
 
     const t1 = setTimeout(() => {
+      if (myEpoch !== sessionEpochRef.current) return;
       setInterrogationProgress(28);
       setInterrogationStage(createTranslator(langRef.current)('stageReadGateways'));
     }, 600);
 
     const t2 = setTimeout(() => {
+      if (myEpoch !== sessionEpochRef.current) return;
       setInterrogationProgress(55);
       setInterrogationStage(createTranslator(langRef.current)('stageSweepBeverages'));
     }, 1400);
 
     const t3 = setTimeout(() => {
+      if (myEpoch !== sessionEpochRef.current) return;
       setInterrogationProgress(78);
       setInterrogationStage(createTranslator(langRef.current)('stageReadMaintenance'));
     }, 2400);
 
     const t4 = setTimeout(() => {
+      if (myEpoch !== sessionEpochRef.current) return;
       setInterrogationProgress(92);
       setInterrogationStage(createTranslator(langRef.current)('stageEvalHealth'));
     }, 3400);
@@ -247,10 +340,12 @@ export function useHardwareTelemetry({ lang, langRef }) {
     interrogationTimersRef.current = [t1, t2, t3, t4];
 
     try {
-      const res = await fetch(`/api/stats?port=${encodeURIComponent(port)}`);
+      const res = await fetch(`/api/stats?port=${encodeURIComponent(port)}`, {
+        signal: controller.signal,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (port !== activePortRef.current) return;
+      if (myEpoch !== sessionEpochRef.current || port !== activePortRef.current) return;
       if (data.error) {
         setConnectionStatusText(createTranslator(langRef.current)('connInterrogateFailed', { err: data.error }));
         setHardwareError(data.error);
@@ -270,7 +365,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
         setConnectionStatusText(createTranslator(langRef.current)('connInterrogateComplete', { model: data.machine_model || 'Appliance', preps: data.total_preparations || 0 }));
       }
     } catch (err) {
-      if (port !== activePortRef.current) return;
+      if (err?.name === 'AbortError' || myEpoch !== sessionEpochRef.current || port !== activePortRef.current) return;
       setConnectionStatusText(createTranslator(langRef.current)('connInterrogateError', { err: err.message }));
       setHardwareError(err.message);
       setInterrogationStage(createTranslator(langRef.current)('stageError', { err: err.message }));
@@ -279,7 +374,14 @@ export function useHardwareTelemetry({ lang, langRef }) {
       clearTimeout(t2);
       clearTimeout(t3);
       clearTimeout(t4);
+      if (interrogationAbortRef.current === controller) {
+        interrogationAbortRef.current = null;
+      }
+      if (myEpoch !== sessionEpochRef.current) {
+        return;
+      }
       const tEnd = setTimeout(() => {
+        if (myEpoch !== sessionEpochRef.current) return;
         interrogatingRef.current = false;
         setIsInterrogating(false);
         setInterrogationProgress(0);
@@ -289,13 +391,13 @@ export function useHardwareTelemetry({ lang, langRef }) {
     }
   }, [clearInterrogationTimers, langRef]);
 
-  // Auto-switch default command injector preset when Nivona / EFSP is detected
+  // Auto-switch default command injector preset when Nivona Serial is detected
   useEffect(() => {
-    const isEfsp =
-      String(liveData?.capabilities?.protocol || liveData?.protocol || '').toLowerCase().includes('efsp') ||
+    const isNivonaSerial =
+      String(liveData?.capabilities?.protocol || liveData?.protocol || '').toLowerCase().includes('nivona_serial') ||
       liveData?.capabilities?.vendor === 'Nivona' ||
       statsData?.vendor === 'Nivona';
-    if (isEfsp) {
+    if (isNivonaSerial) {
       setTxCommand((prev) => (prev === 'HZ:' ? 'SVE' : prev));
     }
   }, [liveData, statsData]);
@@ -335,6 +437,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
 
   const confirmMachineModel = useCallback(async (candidate) => {
     if (!candidate) return false;
+    const myEpoch = sessionEpochRef.current;
     try {
       const res = await fetch('/api/session/confirm_model', {
         method: 'POST',
@@ -346,6 +449,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
         }),
       });
       const data = await parseJsonResponse(res);
+      if (myEpoch !== sessionEpochRef.current) return false;
       if (data && data.success && data.updated_stats) {
         setStatsData(data.updated_stats);
         return true;
@@ -358,12 +462,7 @@ export function useHardwareTelemetry({ lang, langRef }) {
 
   const disconnectSession = useCallback(async (clearCache = true) => {
     const shouldClear = Boolean(clearCache);
-    if (sensorAbortRef.current) {
-      try { sensorAbortRef.current.abort(); } catch {}
-      sensorAbortRef.current = null;
-    }
-    activePollIdRef.current += 1;
-    inFlightPollRef.current = false;
+    invalidateSessionRequests({ abortPorts: true });
     pollFailCountRef.current = 0;
     setIsPolling(false);
     setIsConnected(false);
@@ -402,16 +501,24 @@ export function useHardwareTelemetry({ lang, langRef }) {
     } finally {
       clearTimeout(timer);
     }
-  }, [langRef]);
+  }, [invalidateSessionRequests, langRef]);
 
   const runHealthCheck = useCallback(async (portOverride = null) => {
     const port = portOverride || activePortRef.current;
     if (!port) return null;
+    const myEpoch = sessionEpochRef.current;
+    if (healthCheckAbortRef.current) {
+      try { healthCheckAbortRef.current.abort(); } catch {}
+    }
+    const controller = new AbortController();
+    healthCheckAbortRef.current = controller;
     setIsRunningHealthCheck(true);
     try {
-      const res = await fetch(`/api/stats/health?port=${encodeURIComponent(port)}`);
+      const res = await fetch(`/api/stats/health?port=${encodeURIComponent(port)}`, {
+        signal: controller.signal,
+      });
       const data = await parseJsonResponse(res);
-      if (port !== activePortRef.current) return null;
+      if (myEpoch !== sessionEpochRef.current || port !== activePortRef.current) return null;
       if (!data?.success) {
         setHardwareError(data?.error || 'Health check failed');
         return null;
@@ -434,11 +541,14 @@ export function useHardwareTelemetry({ lang, langRef }) {
       setHardwareError(null);
       return data;
     } catch (err) {
-      if (port !== activePortRef.current) return null;
+      if (err?.name === 'AbortError' || myEpoch !== sessionEpochRef.current || port !== activePortRef.current) return null;
       setHardwareError(err.message);
       return null;
     } finally {
-      setIsRunningHealthCheck(false);
+      if (healthCheckAbortRef.current === controller) {
+        healthCheckAbortRef.current = null;
+        setIsRunningHealthCheck(false);
+      }
     }
   }, []);
 

@@ -26,7 +26,9 @@ _DEBUG_SECRET_RE = re.compile(
     r"(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|"
     r"(?:Authorization\s*:\s*(?:Bearer|token)\s+)[^\s\"',}]+|"
     r"(?:access_token[\"']?\s*[:=]\s*[\"']?)[^\"'\s,}]+|"
-    r"(?:SPECTRA_GITHUB_TOKEN=)[^\s\"']+)",
+    r"(?:SPECTRA_GITHUB_TOKEN=)[^\s\"']+|"
+    r"(?:--api-key[\s=]+)[^\s\"',}]+|"
+    r"(?:SPECTRA_SIDECAR_NONCE\s*[:=]\s*)[^\s\"',}]+)",
     re.IGNORECASE,
 )
 
@@ -141,7 +143,7 @@ class TeeStream:
         self.source = source_name
         self._line_buf = ""
         self._lock = threading.Lock()
-        self._in_write = False
+        self._local = threading.local()
 
     def write(self, s: str):
         try:
@@ -149,7 +151,7 @@ class TeeStream:
         except Exception:
             pass
 
-        if not s or self._in_write:
+        if not s or getattr(self._local, "in_write", False):
             return
 
         with self._lock:
@@ -168,11 +170,11 @@ class TeeStream:
                     elif "[!]" in stripped or "warn" in low:
                         lvl = "WARN"
 
-                    self._in_write = True
+                    self._local.in_write = True
                     try:
                         log_debug_event(lvl, self.source, stripped)
                     finally:
-                        self._in_write = False
+                        self._local.in_write = False
 
     def flush(self):
         try:

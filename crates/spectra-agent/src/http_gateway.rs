@@ -280,7 +280,7 @@ pub async fn start_gateway_server(cfg: GatewayConfig) -> Result<GatewayHandle, S
                         let conn = hyper::server::conn::http1::Builder::new()
                             .timer(hyper_util::rt::TokioTimer::new())
                             .header_read_timeout(GATEWAY_IO_TIMEOUT)
-                            .keep_alive(false)
+                            .keep_alive(true)
                             .serve_connection(io, svc);
                         let _ = conn.await;
                     });
@@ -727,7 +727,12 @@ async fn handle_request(req: Request<Incoming>, state: Arc<GatewayShared>) -> Re
                 if is_html {
                     if let Some(ref tok) = state.api_token {
                         if let Ok(html_str) = String::from_utf8(bytes.clone()) {
-                            let meta_tag = format!(r#"<meta name="spectra-api-token" content="{tok}">"#);
+                            let escaped_tok = tok
+                                .replace('&', "&amp;")
+                                .replace('"', "&quot;")
+                                .replace('<', "&lt;")
+                                .replace('>', "&gt;");
+                            let meta_tag = format!(r#"<meta name="spectra-api-token" content="{escaped_tok}">"#);
                             let injected = if let Some(idx) = html_str.find("</head>") {
                                 format!("{}{meta_tag}{}", &html_str[..idx], &html_str[idx..])
                             } else {
@@ -738,8 +743,11 @@ async fn handle_request(req: Request<Incoming>, state: Arc<GatewayShared>) -> Re
                     }
                 }
                 let mime = mime_type_for_path(&file_path);
+                let is_hashed_asset = path.starts_with("/assets/") || path.starts_with("assets/");
                 let cache = if is_html {
                     "no-store, no-cache, must-revalidate"
+                } else if is_hashed_asset {
+                    "public, max-age=31536000, immutable"
                 } else {
                     "public, max-age=300"
                 };
@@ -1263,7 +1271,14 @@ mod tests {
 
     async fn http_call(port: u16, req: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        stream.write_all(req.as_bytes()).await.unwrap();
+        let req_to_send = if req.to_ascii_lowercase().contains("\r\nconnection:") {
+            req.to_string()
+        } else if let Some((head, body)) = req.split_once("\r\n\r\n") {
+            format!("{head}\r\nConnection: close\r\n\r\n{body}")
+        } else {
+            req.to_string()
+        };
+        stream.write_all(req_to_send.as_bytes()).await.unwrap();
         let mut resp = Vec::new();
         stream.read_to_end(&mut resp).await.unwrap();
         String::from_utf8_lossy(&resp).into_owned()

@@ -123,7 +123,8 @@ def _get_or_create_mapper(port: str) -> Tuple[Optional[memory_mapper.MemoryMappe
     else:
         _wstate._active_session.conn = conn
 
-    _wstate._current_port = norm_port
+    with _wstate._cache_lock:
+        _wstate._current_port = norm_port
 
     if _wstate._mapper_engine is None or _wstate._mapper_engine.conn != _wstate._active_session.conn:
         _wstate._mapper_engine = memory_mapper.MemoryMapperEngine(_wstate._active_session.conn)
@@ -131,8 +132,8 @@ def _get_or_create_mapper(port: str) -> Tuple[Optional[memory_mapper.MemoryMappe
     return _wstate._mapper_engine, None
 
 
-def _decode_nivona_efsp_raw_sensors(conn: Any) -> Dict[str, Any]:
-    """Poll Nivona EFSP SMA/SMI telemetry channels without sending Jura ASCII frames."""
+def _decode_nivona_serial_raw_sensors(conn: Any) -> Dict[str, Any]:
+    """Poll Nivona serial SMA/SMI telemetry channels without sending Jura ASCII frames."""
     from drivers.nivona.driver import NivonaDriver
 
     drv = NivonaDriver()
@@ -140,14 +141,14 @@ def _decode_nivona_efsp_raw_sensors(conn: Any) -> Dict[str, Any]:
     fields: List[Dict[str, Any]] = []
 
     sma_specs = (
-        (1, "Coffee Thermoblock NTC", "Thermal", "°C", 0.1, "EFSP Analog[1] coffee thermoblock temperature (0.1 °C/LSB)"),
-        (10, "Logic 5V Rail", "Power", "V", 0.001, "EFSP Analog[10] 5V logic rail voltage (mV)"),
-        (11, "Actuator 24V Bus", "Power", "V", 0.001, "EFSP Analog[11] 24V actuator rail voltage (mV)"),
-        (12, "Mains AC Voltage", "Power", "V", 1.0, "EFSP Analog[12] AC mains line voltage (V)"),
+        (1, "Coffee Thermoblock NTC", "Thermal", "°C", 0.1, "Nivona Serial Analog[1] coffee thermoblock temperature (0.1 °C/LSB)"),
+        (10, "Logic 5V Rail", "Power", "V", 0.001, "Nivona Serial Analog[10] 5V logic rail voltage (mV)"),
+        (11, "Actuator 24V Bus", "Power", "V", 0.001, "Nivona Serial Analog[11] 24V actuator rail voltage (mV)"),
+        (12, "Mains AC Voltage", "Power", "V", 1.0, "Nivona Serial Analog[12] AC mains line voltage (V)"),
     )
     sma_vals: Dict[int, Optional[int]] = {}
     for ch, name, category, unit, scale, desc in sma_specs:
-        val = drv._efsp_read_analog(conn, ch)
+        val = drv._nsp_read_analog(conn, ch)
         sma_vals[ch] = val
         key = f"SMA_{ch}"
         if val is not None:
@@ -167,7 +168,7 @@ def _decode_nivona_efsp_raw_sensors(conn: Any) -> Dict[str, Any]:
             val_bin_spaced = ""
             scaled = None
             formatted = "N/A"
-            notes = f"{desc}: No EFSP reply"
+            notes = f"{desc}: No Nivona serial reply"
 
         fields.append({
             "key": key,
@@ -195,20 +196,20 @@ def _decode_nivona_efsp_raw_sensors(conn: Any) -> Dict[str, Any]:
     )
     smi_vals: Dict[int, Optional[int]] = {}
     for ch, name, high_lbl, low_lbl in smi_specs:
-        val = drv._efsp_read_digital(conn, ch)
+        val = drv._nsp_read_digital(conn, ch)
         smi_vals[ch] = val
         key = f"SMI_{ch:02d}"
         if val is not None:
             raw_hex = f"{val & 0xFF:02X}"
             val_bin_spaced = f"{val & 0xFF:08b}"
-            state_lbl = high_lbl if val == 1 else low_lbl
+            state_lbl = high_lbl if val != 0 else low_lbl
             formatted = f"{val} ({state_lbl})"
-            notes = f"EFSP ReadDigitalIO({ch}) = {val} -> {state_lbl}"
+            notes = f"Nivona Serial ReadDigitalIO({ch}) = {val} -> {state_lbl}"
         else:
             raw_hex = ""
             val_bin_spaced = ""
             formatted = "N/A"
-            notes = f"EFSP ReadDigitalIO({ch}): No EFSP reply"
+            notes = f"Nivona Serial ReadDigitalIO({ch}): No reply"
 
         fields.append({
             "key": key,
@@ -223,7 +224,7 @@ def _decode_nivona_efsp_raw_sensors(conn: Any) -> Dict[str, Any]:
             "scale": 1.0,
             "scaled_val": val,
             "formatted": formatted,
-            "desc": f"EFSP Digital IO channel {ch}",
+            "desc": f"Nivona Serial Digital IO channel {ch}",
             "notes": notes,
             "is_custom": False,
         })
@@ -231,7 +232,7 @@ def _decode_nivona_efsp_raw_sensors(conn: Any) -> Dict[str, Any]:
     return {
         "timestamp": time.strftime("%H:%M:%S"),
         "vendor": "Nivona",
-        "protocol": "Eugster/Frismag EFSP Binary",
+        "protocol": "Nivona Serial Binary",
         "frames": {
             "SMA": ", ".join(f"A{ch}={val if val is not None else 'N/A'}" for ch, val in sma_vals.items()),
             "SMI": ", ".join(f"D{ch:02d}={val if val is not None else 'N/A'}" for ch, val in smi_vals.items()),
@@ -243,8 +244,23 @@ def _decode_nivona_efsp_raw_sensors(conn: Any) -> Dict[str, Any]:
 
 def _decode_raw_sensors(mapper: Any) -> Dict[str, Any]:
     conn = getattr(mapper, "conn", mapper)
-    if getattr(conn, "_detected_vendor", None) == "nivona" or getattr(mapper, "_detected_vendor", None) == "nivona":
-        return _decode_nivona_efsp_raw_sensors(conn)
+    vendor = str(
+        getattr(conn, "_detected_vendor", None)
+        or getattr(mapper, "_detected_vendor", None)
+        or ""
+    ).strip().lower()
+    if vendor == "nivona":
+        return _decode_nivona_serial_raw_sensors(conn)
+    if vendor and vendor not in ("jura", "auto"):
+        return {
+            "timestamp": time.strftime("%H:%M:%S"),
+            "vendor": vendor,
+            "unsupported": True,
+            "message": f"Raw Jura ASCII sensor frames are not supported for vendor '{vendor}'.",
+            "frames": {},
+            "fields": [],
+            "custom_mappings": load_custom_sensor_mappings(),
+        }
 
     # Query raw frames safely
     hz_raw = mapper.query_safe("HZ:", timeout=1.2) or ""
@@ -650,7 +666,7 @@ def compute_advisor_health(summary: Dict[str, Any], live_sensors: Optional[Dict[
             "severity": "ok"
         })
 
-    # 5. Additional Vendor Fault Counters (Nivona EFSP / Multi-Manufacturer)
+    # 5. Additional Vendor Fault Counters (Nivona Serial / Multi-Manufacturer)
     ntc_faults = _read_int_metric("ntc_faults")
     if ntc_faults > 0:
         score -= 10

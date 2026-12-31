@@ -1,0 +1,147 @@
+{
+  "manufacturer": "Jura",
+  "protocol_mode": "ascii_optical",
+  "model_family": "IMPRESSA J9.3 OT TFT Aroma+",
+  "ef_code": "EF520M",
+  "display_ef": "EF520D V01.05",
+  "series": "Jura Consumer",
+  "address_width": 4,
+  "max_words": 1024,
+  "article_number": "13610",
+  "article_numbers": [
+    "13610"
+  ],
+  "hardware": {
+    "thermoblocks": 1,
+    "has_steam_heater": false,
+    "has_optical_hopper": true,
+    "has_sub_bus": true,
+    "has_external_plumbing": false,
+    "flowmeter_pulses_per_ml": 2.366
+  },
+  "custom_registers": {},
+  "sensor_map": {
+    "drip_tray": {
+      "label": "Drip Tray",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "HZ:",
+      "field": "HZ_8",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-30T08:49:57Z",
+      "bit": 4,
+      "present_value": 0
+    },
+    "grounds_container": {
+      "label": "Coffee Grounds Container",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-30T08:42:12Z",
+      "bit": 12,
+      "present_value": 0,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_8",
+          "bit": 8,
+          "present_value": 0
+        }
+      ]
+    },
+    "water_tank": {
+      "label": "Water Tank",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-30T08:59:36Z",
+      "bit": 13,
+      "present_value": 0,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_8",
+          "bit": 16,
+          "present_value": 0
+        }
+      ]
+    },
+    "water_tank_lid": {
+      "label": "Water Tank Lid",
+      "tracked": false,
+      "verified_at": "2026-12-30T08:59:41Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "bean_hopper_lid": {
+      "label": "Bean Hopper Cover",
+      "tracked": false,
+      "verified_at": "2026-12-30T08:59:45Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "bypass_chute_lid": {
+      "label": "Ground Coffee Chute Lid",
+      "tracked": true,
+      "kind": "digital_bit",
+      "source": "live_io",
+      "command": "IC:",
+      "field": "IC_0",
+      "verified_cycles": 3,
+      "live_tested": true,
+      "verified_at": "2026-12-30T09:02:10Z",
+      "bit": 14,
+      "present_value": 0,
+      "secondary_signals": [
+        {
+          "kind": "digital_bit",
+          "source": "live_io",
+          "command": "HZ:",
+          "field": "HZ_8",
+          "bit": 20,
+          "present_value": 0
+        }
+      ]
+    },
+    "service_door": {
+      "label": "Service / Brew Unit Door",
+      "tracked": false,
+      "verified_at": "2026-12-30T09:02:15Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "milk_system": {
+      "label": "Milk Frother / Carafe",
+      "tracked": false,
+      "verified_at": "2026-12-30T09:02:21Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    },
+    "cup_platform": {
+      "label": "Cup Platform / Height Sensor",
+      "tracked": false,
+      "verified_at": "2026-12-30T09:02:23Z",
+      "notes": "Marked as not tracked by machine during Guided Probe"
+    }
+  },
+  "capabilities": {
+    "has_drip_tray_sensor": true,
+    "has_grounds_sensor": true,
+    "has_water_tank_sensor": true,
+    "has_water_tank_lid_sensor": false,
+    "has_bean_hopper_lid_sensor": false,
+    "has_bypass_chute_sensor": true,
+    "has_door_sensor": false,
+    "has_milk_system_sensor": false
+  }
+}

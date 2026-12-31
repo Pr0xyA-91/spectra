@@ -199,6 +199,7 @@ def start_inprocess_server() -> Tuple[Any, int, str]:
     """
     import web_server
     web_server.install_tee_streams()
+    web_server._state.ensure_session_api_token()
     httpd, port = web_server.bind_http_server(default_start=8080)
     web_server._current_http_port = port
     web_server._active_httpd = httpd

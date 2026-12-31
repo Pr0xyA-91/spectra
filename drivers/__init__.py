@@ -56,8 +56,8 @@ def get_driver(vendor_key: str) -> BaseApplianceDriver:
 def detect_driver(conn: Any) -> Tuple[Optional[BaseApplianceDriver], Optional[ApplianceIdentification]]:
     """
     Intelligently probe connected serial port across all supported manufacturers:
-    1. Nivona via Eugster/Frismag EFSP binary / ASCII protocol
-    2. Jura via Eugster/Frismag ASCII protocol (TY:) & Smart Connect @-protocol
+    1. Nivona via Nivona Serial binary / ASCII protocol
+    2. Jura via Jura ASCII protocol (TY:) & Smart Connect @-protocol
     3. Lamanti-KL via Kalerm Modbus RTU
     4. Lamanti-JN via Jetinno IO Board Serial Protocol
     Falls back across alternate driver-supported baudrates (e.g. 38400) on real hardware.

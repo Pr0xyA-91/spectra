@@ -21,10 +21,10 @@ from drivers.nivona.driver import (
     NivonaDriver,
     NIVONA_MODEL_CATALOG,
     NIVONA_ERROR_CODES,
-    build_efsp_telegram,
-    verify_efsp_checksum,
-    parse_efsp_program_version,
-    parse_efsp_ef573_eeprom_block1,
+    build_nivona_telegram,
+    verify_nivona_checksum,
+    parse_nivona_program_version,
+    parse_nivona_ef573_eeprom_block1,
 )
 from drivers.lamanti_kl.driver import (
     LamantiKLDriver,
@@ -269,21 +269,21 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
                     self.assertIn("Descaling", names)
                     self.assertIn("Rinsing", names)
 
-    def test_nivona_efsp_binary_protocol(self):
-        """Verify EFSP binary framing, checksums, and EF573 EEPROM Block 1 decoding."""
+    def test_nivona_serial_binary_protocol(self):
+        """Verify Nivona Serial binary framing, checksums, and EF573 EEPROM Block 1 decoding."""
         # 1. Framing & checksum vectors for Nivona RJ12 binary protocol
-        self.assertEqual(build_efsp_telegram(ord("V"), has_checksum=False), b"SVE")
-        self.assertEqual(build_efsp_telegram(ord("F")), bytes.fromhex("53 46 B9 45"))
-        self.assertEqual(build_efsp_telegram(ord("E"), ord("L")), bytes.fromhex("53 45 4C 6E 45"))
-        self.assertEqual(build_efsp_telegram(ord("E"), ord("R"), b"\x00"), bytes.fromhex("53 45 52 00 68 45"))
-        self.assertTrue(verify_efsp_checksum(bytes.fromhex("53 46 B9 45")))
-        self.assertFalse(verify_efsp_checksum(bytes.fromhex("53 46 BA 45")))
+        self.assertEqual(build_nivona_telegram(ord("V"), has_checksum=False), b"SVE")
+        self.assertEqual(build_nivona_telegram(ord("F")), bytes.fromhex("53 46 B9 45"))
+        self.assertEqual(build_nivona_telegram(ord("E"), ord("L")), bytes.fromhex("53 45 4C 6E 45"))
+        self.assertEqual(build_nivona_telegram(ord("E"), ord("R"), b"\x00"), bytes.fromhex("53 45 52 00 68 45"))
+        self.assertTrue(verify_nivona_checksum(bytes.fromhex("53 46 B9 45")))
+        self.assertFalse(verify_nivona_checksum(bytes.fromhex("53 46 BA 45")))
 
         # 2. ProgramVersion parser
-        self.assertEqual(parse_efsp_program_version(b"0573D022D12"), ("0573", "D022D12"))
-        self.assertIsNone(parse_efsp_program_version(b"bad"))
+        self.assertEqual(parse_nivona_program_version(b"0573D022D12"), ("0573", "D022D12"))
+        self.assertIsNone(parse_nivona_program_version(b"bad"))
 
-        # 3. Synthetic EFSP NICR 758 (EF573) end-to-end mock
+        # 3. Synthetic Nivona Serial NICR 758 (EF573) end-to-end mock
         block1 = bytearray(256)
         block1[0x64:0x68] = bytes([100, 80, 85, 2])
         struct.pack_into("<I", block1, 0x6C, 7362)   # espresso
@@ -295,12 +295,12 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
         block1[0xC5] = 28                            # NTC faults
         block1[0xC6] = 109                           # BU faults
 
-        parsed = parse_efsp_ef573_eeprom_block1(bytes(block1))
+        parsed = parse_nivona_ef573_eeprom_block1(bytes(block1))
         self.assertEqual(parsed["beverages"]["espresso"], 7362)
         self.assertEqual(parsed["maintenance"]["times_flushed"], 16683)
         self.assertEqual(parsed["faults"]["brew_unit"], 109)
 
-        class MockEfspPort:
+        class MockNivonaSerialPort:
             is_demo = False
             is_open = True
 
@@ -313,42 +313,42 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             def write(self, data: bytes) -> int:
                 if data == b"SVE":
                     self._rx = b"0573D022D12"
-                elif data == build_efsp_telegram(ord("F")):
-                    self._rx = build_efsp_telegram(ord("F"), data=b"NICR-788-CE----\x00")
-                elif data == build_efsp_telegram(ord("E"), ord("L")):
-                    self._rx = build_efsp_telegram(ord("E"), ord("L"), data=b"758573000000000-----")
-                elif data == build_efsp_telegram(ord("E"), ord("R"), b"\x01"):
-                    self._rx = build_efsp_telegram(ord("E"), ord("R"), data=b"\x01" + bytes(block1))
-                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x01"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([1, 0x02, 0x9B]))  # 66.7 C
-                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x0A"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([10, 0x13, 0x7B]))  # 4.99 V
-                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x0B"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([11, 0x62, 0xF5]))  # 25.33 V
-                elif data == build_efsp_telegram(ord("M"), ord("A"), b"\x0C"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("A"), data=bytes([12, 0x00, 0xE4]))  # 228 V
-                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x0B"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([11, 1]))  # Tank OK
-                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x07"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([7, 1]))   # Tray OK
-                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x03"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([3, 1]))   # Brew Group OK
-                elif data == build_efsp_telegram(ord("M"), ord("I"), b"\x09"):
-                    self._rx = build_efsp_telegram(ord("M"), ord("I"), data=bytes([9, 0]))   # Chute Open
+                elif data == build_nivona_telegram(ord("F")):
+                    self._rx = build_nivona_telegram(ord("F"), data=b"NICR-788-CE----\x00")
+                elif data == build_nivona_telegram(ord("E"), ord("L")):
+                    self._rx = build_nivona_telegram(ord("E"), ord("L"), data=b"758573000000000-----")
+                elif data == build_nivona_telegram(ord("E"), ord("R"), b"\x01"):
+                    self._rx = build_nivona_telegram(ord("E"), ord("R"), data=b"\x01" + bytes(block1))
+                elif data == build_nivona_telegram(ord("M"), ord("A"), b"\x01"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("A"), data=bytes([1, 0x02, 0x9B]))  # 66.7 C
+                elif data == build_nivona_telegram(ord("M"), ord("A"), b"\x0A"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("A"), data=bytes([10, 0x13, 0x7B]))  # 4.99 V
+                elif data == build_nivona_telegram(ord("M"), ord("A"), b"\x0B"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("A"), data=bytes([11, 0x62, 0xF5]))  # 25.33 V
+                elif data == build_nivona_telegram(ord("M"), ord("A"), b"\x0C"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("A"), data=bytes([12, 0x00, 0xE4]))  # 228 V
+                elif data == build_nivona_telegram(ord("M"), ord("I"), b"\x0B"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("I"), data=bytes([11, 1]))  # Tank OK
+                elif data == build_nivona_telegram(ord("M"), ord("I"), b"\x07"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("I"), data=bytes([7, 1]))   # Tray OK
+                elif data == build_nivona_telegram(ord("M"), ord("I"), b"\x03"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("I"), data=bytes([3, 1]))   # Brew Group OK
+                elif data == build_nivona_telegram(ord("M"), ord("I"), b"\x09"):
+                    self._rx = build_nivona_telegram(ord("M"), ord("I"), data=bytes([9, 0]))   # Chute Open
                 else:
-                    self._rx = build_efsp_telegram(ord("N"))  # NACK
+                    self._rx = build_nivona_telegram(ord("N"))  # NACK
                 return len(data)
 
             def read(self, max_bytes: int = 1024, timeout_sec: float = 0.5) -> bytes:
                 out, self._rx = self._rx[:max_bytes], self._rx[max_bytes:]
                 return out
 
-        conn = MockEfspPort()
+        conn = MockNivonaSerialPort()
         drv = NivonaDriver()
         ident = drv.probe(conn)
         self.assertIsNotNone(ident)
         self.assertEqual(ident.model, "Nivona CafeRomatica 758")
-        self.assertIn("EFSP Binary", ident.protocol_name)
+        self.assertIn("Nivona Serial Binary", ident.protocol_name)
 
         telem = drv.read_telemetry(conn)
         bev = {b.code: b.count for b in telem.beverages}
@@ -385,8 +385,8 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
         self.assertIn("Espresso", sess.export_csv())
         self.assertIn("Nivona CafeRomatica 758", sess.export_json())
 
-    def test_demo_nivona_efsp_end_to_end(self):
-        """Verify DEMO / SIMULATION (Nivona NICR768) runs EFSP binary end-to-end across all SPECTRA engines."""
+    def test_demo_nivona_serial_end_to_end(self):
+        """Verify DEMO / SIMULATION (Nivona NICR768) runs Nivona Serial binary end-to-end across all SPECTRA engines."""
         import spectra_probe
         import stats_collector as sc
         from spectra_mapper.engine import MemoryMapperEngine
@@ -407,7 +407,7 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             self.assertIsNotNone(ident)
             self.assertEqual(ident.vendor, "Nivona")
             self.assertEqual(ident.model, "Nivona CafeRomatica 768")
-            self.assertIn("EFSP", ident.protocol_name)
+            self.assertIn("Nivona Serial", ident.protocol_name)
             self.assertIsNotNone(ident.serial_number)
             self.assertTrue(ident.serial_number.startswith("768"))
             self.assertIn("SIM-RANDOM", ident.serial_number)
@@ -434,27 +434,27 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             self.assertEqual(live["telemetry"]["heater_coffee_c"], 92.5)
             self.assertEqual(live["readiness"], "Ready")
 
-            sve = NivonaDriver().efsp_query_readonly(conn, "SVE")
+            sve = NivonaDriver().nivona_query_readonly(conn, "SVE")
             self.assertTrue(sve["ok"])
             self.assertEqual(sve["program_version"], "0573D022D12")
-            sel = NivonaDriver().efsp_query_readonly(conn, "SEL")
+            sel = NivonaDriver().nivona_query_readonly(conn, "SEL")
             self.assertTrue(sel["ok"])
             self.assertIn("SIM-RANDOM", sel["serial_number"])
-            seq = NivonaDriver().efsp_query_readonly(conn, "SEQ")
+            seq = NivonaDriver().nivona_query_readonly(conn, "SEQ")
             self.assertTrue(seq["ok"])
             self.assertIn("SIM-PCB-RANDOM", seq["pcb_serial"])
 
             with tempfile.TemporaryDirectory() as tmp_models_dir:
                 mapper = MemoryMapperEngine(conn, models_dir=tmp_models_dir)
-                self.assertEqual(mapper.protocol_mode, "efsp")
+                self.assertEqual(mapper.protocol_mode, "nivona_serial")
                 self.assertIn("SIM-RANDOM", mapper.serial_number)
                 eeprom = mapper.sweep_eeprom()
                 self.assertEqual(len(eeprom), 2048)
-                self.assertEqual(len(mapper.raw_efsp_blocks), 16)
+                self.assertEqual(len(mapper.raw_nivona_blocks), 16)
 
             bundle = spectra_probe.capture_machine_bundle(conn)
             self.assertEqual(bundle["manufacturer"], "Nivona")
-            self.assertEqual(bundle["protocol"], "efsp_binary")
+            self.assertEqual(bundle["protocol"], "nivona_serial")
             self.assertEqual(len(bundle["eeprom_blocks_hex"]), 16)
             self.assertEqual(len(bundle["eeprom_words"]), 2048)
             self.assertIn("SIM-RANDOM", bundle["identity"]["serial_number"])
@@ -473,7 +473,7 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
                 self.respond_at_baud = respond_at_baud
                 self.baud_history: List[int] = []
                 self._rx = b""
-                self._mock = serial_io.MockNivonaEFSPMachine()
+                self._mock = serial_io.MockNivonaSerialMachine()
 
             def set_baudrate(self, baudrate: int) -> bool:
                 self.baudrate = int(baudrate)
@@ -593,7 +593,7 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             self.assertEqual(telem.operational_metrics["intakes_total"], 2764)
             self.assertEqual(telem.operational_metrics["water_hardness"], 2)
             self.assertEqual(telem.operational_metrics["descale_pct"], 42)
-            # System fault counters via BLE HR 500..504 (parity with EFSP EEPROM 0x01C4..0x01C8)
+            # System fault counters via BLE HR 500..504 (parity with Nivona Serial EEPROM 0x01C4..0x01C8)
             self.assertEqual(telem.error_counters["No-Heat Faults"], 0)
             self.assertEqual(telem.error_counters["NTC Sensor Faults"], 2)
             self.assertEqual(telem.error_counters["Brew Unit Faults"], 5)
@@ -832,66 +832,66 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             conn.close()
             self.assertFalse(conn.is_open)
 
-    def test_efsp_tier1_telegrams_transport_and_usb_vid_pids(self):
-        """Verify EFSP Tier 1 read-only telegrams (SMS/SMF/SEA/SEG/SRE), SER 0..255, SetBaudrate, NACKs, retries, and VID/PIDs."""
-        from drivers.nivona.driver import build_efsp_telegram
+    def test_nivona_serial_tier1_telegrams_transport_and_usb_vid_pids(self):
+        """Verify Nivona Serial Tier 1 read-only telegrams (SMS/SMF/SEA/SEG/SRE), SER 0..255, SetBaudrate, NACKs, retries, and VID/PIDs."""
+        from drivers.nivona.driver import build_nivona_telegram
 
         drv = NivonaDriver()
         self.assertEqual(drv.supported_baudrates, [9600, 38400, 460800])
 
-        # 1. Demo EFSP round-trip for all new Tier 1 read-only telegrams
+        # 1. Demo Nivona Serial round-trip for all new Tier 1 read-only telegrams
         conn = serial_io.JuraSerialConnection("DEMO / SIMULATION (Nivona NICR768)")
         try:
-            sms = drv.efsp_query_readonly(conn, "SMS 0")
+            sms = drv.nivona_query_readonly(conn, "SMS 0")
             self.assertTrue(sms["ok"])
             self.assertEqual(sms["text"], "READY")
 
-            smf_on = drv.efsp_query_readonly(conn, "SMF 1")
+            smf_on = drv.nivona_query_readonly(conn, "SMF 1")
             self.assertTrue(smf_on["ok"])
             self.assertEqual(smf_on["state"], 1)
-            smf_off = drv.efsp_query_readonly(conn, "SMF 2")
+            smf_off = drv.nivona_query_readonly(conn, "SMF 2")
             self.assertTrue(smf_off["ok"])
             self.assertEqual(smf_off["state"], 0)
 
-            sea = drv.efsp_query_readonly(conn, "SEA 0")
+            sea = drv.nivona_query_readonly(conn, "SEA 0")
             self.assertTrue(sea["ok"])
             self.assertEqual(sea["id_type"], 0)
             self.assertIn("SIM-GUID", sea["identification_ascii"])
 
-            seg = drv.efsp_query_readonly(conn, "SEG")
+            seg = drv.nivona_query_readonly(conn, "SEG")
             self.assertTrue(seg["ok"])
             self.assertEqual((seg["d0"], seg["d1"]), (0x01, 0x00))
 
-            sre = drv.efsp_query_readonly(conn, "SRE")
+            sre = drv.nivona_query_readonly(conn, "SRE")
             self.assertTrue(sre["ok"])
             self.assertTrue(sre["legacy"])
             self.assertEqual(sre["byte_count"], 256)
 
             # SER cap lifted from 0..15 to 0..255 (block 20 valid; 256 rejected)
             conn._nivona_mock.blocks[20] = bytes([0xA5]) * 256
-            ser20 = drv.efsp_query_readonly(conn, "SER 20")
+            ser20 = drv.nivona_query_readonly(conn, "SER 20")
             self.assertTrue(ser20["ok"])
             self.assertEqual(ser20["block"], 20)
             self.assertEqual(ser20["byte_count"], 256)
             with self.assertRaises(ValueError):
-                drv.efsp_query_readonly(conn, "SER 256")
+                drv.nivona_query_readonly(conn, "SER 256")
 
             # Write/actuator commands remain strictly refused
             for forbidden in ("SEW 0", "SMO 1", "SEY 1", "STR", "STS"):
                 with self.assertRaises(ValueError):
-                    drv.efsp_query_readonly(conn, forbidden)
+                    drv.nivona_query_readonly(conn, forbidden)
 
             # SetBaudrate negotiation ('S' 'R' <u32 BE baud> <u16 BE opt> <chk> 'E')
-            self.assertTrue(drv.efsp_set_baudrate(conn, 460800))
+            self.assertTrue(drv.nivona_set_baudrate(conn, 460800))
             self.assertEqual(conn.baudrate, 460800)
             with self.assertRaises(ValueError):
-                drv.efsp_set_baudrate(conn, 115200)
+                drv.nivona_set_baudrate(conn, 115200)
         finally:
             conn.close()
 
         # 2. Fast-exit on 3-byte ('SNE') and 4-byte ('SN\xb1E') NACK without retrying,
         #    and retry recovery on transient checksum corruption
-        class ScriptedEfspConn:
+        class ScriptedNivonaSerialConn:
             def __init__(self, responses):
                 self._responses = list(responses)
                 self.writes = 0
@@ -903,20 +903,20 @@ class TestMultiManufacturerDrivers(unittest.TestCase):
             def read(self, max_bytes: int = 1024, timeout_sec: float = 0.5) -> bytes:
                 return self._responses.pop(0) if self._responses else b""
 
-        pkt = build_efsp_telegram(ord("E"), ord("G"))
-        nack3 = ScriptedEfspConn([b"SNE", build_efsp_telegram(ord("E"), ord("G"), b"\x01\x02")])
-        self.assertIsNone(drv._efsp_xfer(nack3, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0))
+        pkt = build_nivona_telegram(ord("E"), ord("G"))
+        nack3 = ScriptedNivonaSerialConn([b"SNE", build_nivona_telegram(ord("E"), ord("G"), b"\x01\x02")])
+        self.assertIsNone(drv._nsp_xfer(nack3, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0))
         self.assertEqual(nack3.writes, 1)
 
-        nack4 = ScriptedEfspConn([b"SN\xb1E", build_efsp_telegram(ord("E"), ord("G"), b"\x01\x02")])
-        self.assertIsNone(drv._efsp_xfer(nack4, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0))
+        nack4 = ScriptedNivonaSerialConn([b"SN\xb1E", build_nivona_telegram(ord("E"), ord("G"), b"\x01\x02")])
+        self.assertIsNone(drv._nsp_xfer(nack4, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0))
         self.assertEqual(nack4.writes, 1)
 
-        good_seg = build_efsp_telegram(ord("E"), ord("G"), b"\x05\x0A")
+        good_seg = build_nivona_telegram(ord("E"), ord("G"), b"\x05\x0A")
         bad_seg = bytearray(good_seg)
         bad_seg[-2] ^= 0xFF
-        flaky = ScriptedEfspConn([bytes(bad_seg), good_seg])
-        res = drv._efsp_xfer(flaky, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0)
+        flaky = ScriptedNivonaSerialConn([bytes(bad_seg), good_seg])
+        res = drv._nsp_xfer(flaky, pkt, expected_len=7, timeout=0.15, retries=3, retry_delay=0.0)
         self.assertEqual(res, good_seg)
         self.assertEqual(flaky.writes, 2)
 

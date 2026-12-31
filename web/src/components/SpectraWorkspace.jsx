@@ -29,6 +29,7 @@ const SensorsTabView = React.lazy(() => import('./workspace/SensorsTabView'));
 const MemMapperTab = React.lazy(() => import('./MemMapperTab'));
 const HmiInspectorTab = React.lazy(() => import('./HmiInspectorTab'));
 const ExportCaptureModal = React.lazy(() => import('./workspace/ExportCaptureModal'));
+const ServiceReportModal = React.lazy(() => import('./workspace/ServiceReportModal'));
 const NoAiModelPromptModal = React.lazy(() => import('./workspace/NoAiModelPromptModal'));
 const AiSlowLimitModal = React.lazy(() => import('./workspace/AiSlowLimitModal'));
 const ConfigModal = React.lazy(() => import('./ConfigModal'));
@@ -374,26 +375,36 @@ export default function SpectraWorkspace({
     setShowGuideModal(true);
   }, [showGuideOnStartup]);
 
+  const [showServiceReportModal, setShowServiceReportModal] = useState(false);
+  const [serviceReportHtml, setServiceReportHtml] = useState('');
+  const [serviceReportLoading, setServiceReportLoading] = useState(false);
+  const [serviceReportError, setServiceReportError] = useState('');
+
+  const handleCloseServiceReportModal = useCallback(() => {
+    setShowServiceReportModal(false);
+  }, []);
+
   const handleOpenServiceReport = useCallback(async (includeAiSummary = false) => {
     const port = activePortRef.current;
     if (!port) return;
     const aiParam = includeAiSummary && aiEnabled ? '&ai_summary=1' : '';
     const reportUrl = `/api/service_report?port=${encodeURIComponent(port)}&lang=${encodeURIComponent(langRef.current)}${aiParam}`;
-    const win = window.open('about:blank', '_blank');
+    setShowServiceReportModal(true);
+    setServiceReportLoading(true);
+    setServiceReportError('');
+    setServiceReportHtml('');
     try {
       const resp = await fetch(reportUrl);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const html = await resp.text();
-      const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-      if (win) {
-        win.opener = null;
-        win.location.replace(blobUrl);
-      } else {
-        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      const text = await resp.text();
+      if (!resp.ok) {
+        const plain = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        throw new Error(plain || `HTTP ${resp.status}`);
       }
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-    } catch {
-      if (win) win.close();
+      setServiceReportHtml(text);
+    } catch (err) {
+      setServiceReportError(err?.message || 'Failed to generate service report');
+    } finally {
+      setServiceReportLoading(false);
     }
   }, [aiEnabled, activePortRef]);
 
@@ -1144,6 +1155,23 @@ export default function SpectraWorkspace({
         machineModel={statsData?.machine_model || ''}
         t={t}
       />
+
+      {/* ZONE 5f: SERVICE INSPECTION CERTIFICATE PREVIEW / PRINT MODAL */}
+      {showServiceReportModal && (
+        <ErrorBoundary variant="panel" onReset={handleCloseServiceReportModal}>
+          <Suspense fallback={null}>
+            <ServiceReportModal
+              isOpen={showServiceReportModal}
+              onClose={handleCloseServiceReportModal}
+              html={serviceReportHtml}
+              loading={serviceReportLoading}
+              error={serviceReportError}
+              machineModel={statsData?.machine_model || ''}
+              t={t}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {/* ZONE 6: FOOTER STATUS BAR */}
       <footer className={`px-4 py-2 border-t ${theme.border} ${theme.headerBg} text-[11px] text-gray-400 flex flex-wrap items-center justify-between gap-2`}>

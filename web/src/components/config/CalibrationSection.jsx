@@ -69,7 +69,7 @@ export default function CalibrationSection({
         )}
       </div>
 
-      {/* Optical Bean Sensor Threshold (Jura AS: only — hidden on Nivona EFSP) */}
+      {/* Optical Bean Sensor Threshold (Jura AS: only — hidden on Nivona Serial) */}
       {!isNivona && (
       <div className="p-3.5 bg-black/40 border border-zinc-800 rounded space-y-2.5">
         <div className="font-bold text-white flex items-center gap-2">

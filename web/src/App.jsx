@@ -198,7 +198,6 @@ export default function App() {
     let lastErrorCount = -1;
     let lastWarnCount = -1;
     let lastLogId = null;
-    let lastBuild = null;
 
     const checkCounts = async () => {
       if (!active || document.visibilityState === 'hidden') return;
@@ -207,15 +206,17 @@ export default function App() {
       }
       controller = new AbortController();
       try {
-        const res = await fetch('/api/debug/status', { signal: controller.signal });
+        const res = await fetch('/api/debug/status?summary_only=1', { signal: controller.signal });
         const data = await res.json();
         if (!active || !data || !data.success) return;
 
         const nextErrorCount = data.error_count || 0;
         const nextWarnCount = data.warn_count || 0;
         const logsArr = Array.isArray(data.logs) ? data.logs : [];
-        const latestLogId = logsArr.length > 0 ? (logsArr[logsArr.length - 1]?.id ?? null) : null;
-        const nextBuild = data.build ?? null;
+        const latestLogId =
+          data.latest_log_id !== undefined
+            ? data.latest_log_id
+            : (logsArr.length > 0 ? (logsArr[logsArr.length - 1]?.id ?? null) : null);
 
         const countsChanged = nextErrorCount !== lastErrorCount || nextWarnCount !== lastWarnCount;
         if (countsChanged) {
@@ -227,13 +228,7 @@ export default function App() {
           });
         }
 
-        if (
-          lastBuild === null ||
-          nextBuild !== lastBuild ||
-          latestLogId !== lastLogId ||
-          countsChanged
-        ) {
-          lastBuild = nextBuild;
+        if (latestLogId !== lastLogId || countsChanged) {
           lastLogId = latestLogId;
           setDebugSummary(data);
         }

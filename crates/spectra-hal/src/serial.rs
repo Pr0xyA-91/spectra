@@ -31,10 +31,14 @@ impl Default for SerialConfig {
     }
 }
 
+/// Default Jura 4:1 burst pacing group size (bytes written before each inter-byte delay).
+pub const DEFAULT_INTER_BYTE_GROUP_SIZE: usize = 4;
+
 /// Native serial transport implementation using `tokio-serial`.
 pub struct SerialTransport {
     config: SerialConfig,
     stream: SerialStream,
+    inter_byte_group_size: usize,
 }
 
 impl SerialTransport {
@@ -64,7 +68,11 @@ impl SerialTransport {
             }
         }
 
-        Ok(Self { config, stream })
+        Ok(Self {
+            config,
+            stream,
+            inter_byte_group_size: DEFAULT_INTER_BYTE_GROUP_SIZE,
+        })
     }
 
     /// Enumerates all available serial port device paths on the host system.
@@ -85,9 +93,29 @@ impl SerialTransport {
         self.config.inter_byte_delay = delay;
     }
 
+    /// Updates the inter-byte pacing group size fluently (e.g. `4` for Jura 4:1 burst pacing).
+    pub fn with_inter_byte_group_size(mut self, group_size: usize) -> Self {
+        self.inter_byte_group_size = group_size.max(1);
+        self
+    }
+
+    /// Updates the inter-byte pacing group size in-place.
+    pub fn set_inter_byte_group_size(&mut self, group_size: usize) {
+        self.inter_byte_group_size = group_size.max(1);
+    }
+
+    /// Returns the configured inter-byte pacing group size.
+    pub fn inter_byte_group_size(&self) -> usize {
+        self.inter_byte_group_size
+    }
+
     /// Wraps an existing `SerialStream`.
     pub fn from_stream(config: SerialConfig, stream: SerialStream) -> Self {
-        Self { config, stream }
+        Self {
+            config,
+            stream,
+            inter_byte_group_size: DEFAULT_INTER_BYTE_GROUP_SIZE,
+        }
     }
 
     /// Returns a reference to the serial configuration.
@@ -114,16 +142,19 @@ impl Transport for SerialTransport {
     ) -> BoxFuture<'a, HalResult<()>> {
         Box::pin(async move {
             let delay_opt = inter_byte_delay.or(self.config.inter_byte_delay);
+            let group_size = self.inter_byte_group_size.max(1);
+            let chunk_count = payload.len().div_ceil(group_size);
             let pacing_total = delay_opt
-                .map(|d| d.saturating_mul(payload.len().saturating_sub(1) as u32))
+                .map(|d| d.saturating_mul(chunk_count.saturating_sub(1) as u32))
                 .unwrap_or(Duration::ZERO);
             let timeout = self.config.timeout.saturating_add(pacing_total);
             let write_fut = async {
                 if let Some(delay) = delay_opt {
                     if !delay.is_zero() {
-                        for (i, &b) in payload.iter().enumerate() {
-                            self.stream.write_all(&[b]).await?;
-                            if i + 1 < payload.len() {
+                        let mut chunks = payload.chunks(group_size).peekable();
+                        while let Some(chunk) = chunks.next() {
+                            self.stream.write_all(chunk).await?;
+                            if chunks.peek().is_some() {
                                 tokio::time::sleep(delay).await;
                             }
                         }

@@ -37,7 +37,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 import profiles_db
-from drivers.nivona.driver import parse_efsp_ef573_eeprom_block1
+from drivers.nivona.driver import parse_nivona_ef573_eeprom_block1
 from spectra_stats import decoders as _decoders
 
 
@@ -158,25 +158,25 @@ def _parse_addr_key(raw_key: Any) -> Optional[int]:
 
 
 def _detect_manufacturer_and_protocol(data: Dict[str, Any]) -> Tuple[str, str, bool]:
-    """Detect normalized manufacturer, protocol, and EFSP block presence from dump JSON."""
+    """Detect normalized manufacturer, protocol, and Nivona serial block presence from dump JSON."""
     ident = data.get("identity") if isinstance(data.get("identity"), dict) else {}
     raw_mfr = data.get("manufacturer") or ident.get("manufacturer") or ""
     raw_proto = data.get("protocol") or ident.get("protocol") or ""
-    has_efsp_blocks = isinstance(data.get("eeprom_blocks_hex"), dict) and bool(data.get("eeprom_blocks_hex"))
+    has_nivona_blocks = isinstance(data.get("eeprom_blocks_hex"), dict) and bool(data.get("eeprom_blocks_hex"))
 
     protocol = str(raw_proto).strip().lower()
     mfr_str = str(raw_mfr).strip()
     if mfr_str and mfr_str.lower() not in ("unknown", "n/a", "none"):
         manufacturer = mfr_str.lower()
-    elif protocol == "efsp_binary" or has_efsp_blocks:
+    elif protocol == "nivona_serial" or has_nivona_blocks:
         manufacturer = "nivona"
     else:
         manufacturer = "jura"
-    return manufacturer, protocol, has_efsp_blocks
+    return manufacturer, protocol, has_nivona_blocks
 
 
-def _decode_efsp_blocks(eeprom_blocks_hex: Dict[str, Any]) -> Tuple[Dict[int, str], Optional[bytes]]:
-    """Decode 256-byte EFSP hex blocks into 16-bit LE words and return Block 1 bytes if present."""
+def _decode_nivona_blocks(eeprom_blocks_hex: Dict[str, Any]) -> Tuple[Dict[int, str], Optional[bytes]]:
+    """Decode 256-byte Nivona serial hex blocks into 16-bit LE words and return Block 1 bytes if present."""
     words: Dict[int, str] = {}
     block1_bytes: Optional[bytes] = None
     for raw_blk_key, raw_hex in eeprom_blocks_hex.items():
@@ -227,8 +227,8 @@ def _lookup_nested(mapping: Dict[str, Any], dotted_key: str) -> Any:
 
 
 def _extract_ef573_block1_rows(block1_bytes: bytes) -> List[List[Any]]:
-    """Parse EFSP Block 1 via `parse_efsp_ef573_eeprom_block1` into annotated CSV rows."""
-    parsed = parse_efsp_ef573_eeprom_block1(block1_bytes)
+    """Parse Nivona Serial Block 1 via `parse_nivona_ef573_eeprom_block1` into annotated CSV rows."""
+    parsed = parse_nivona_ef573_eeprom_block1(block1_bytes)
     if not parsed:
         return []
     rows: List[List[Any]] = []
@@ -248,13 +248,13 @@ def _extract_ef573_block1_rows(block1_bytes: bytes) -> List[List[Any]]:
             "mapped",
             category,
             unit,
-            f"{desc} (EFSP Block 1 +0x{rel_off:02X}, {width_label})",
+            f"{desc} (Nivona Block 1 +0x{rel_off:02X}, {width_label})",
         ])
     return rows
 
 
 def _load_dump_payload(dump_path: str) -> Dict[str, Any]:
-    """Load EEPROM words, identity hints, manufacturer, protocol, and EFSP block data."""
+    """Load EEPROM words, identity hints, manufacturer, protocol, and Nivona serial block data."""
     with open(dump_path, "r", encoding="utf-8-sig") as f:
         raw_text = f.read()
 
@@ -262,15 +262,15 @@ def _load_dump_payload(dump_path: str) -> Dict[str, Any]:
     hints: Dict[str, str] = {}
     manufacturer = "jura"
     protocol = ""
-    is_efsp = False
+    is_nivona_serial = False
     block1_bytes: Optional[bytes] = None
     stripped = raw_text.lstrip()
 
     if stripped.startswith("{"):
         data = json.loads(raw_text)
         if isinstance(data, dict):
-            manufacturer, protocol, has_efsp_blocks = _detect_manufacturer_and_protocol(data)
-            is_efsp = has_efsp_blocks or protocol == "efsp_binary"
+            manufacturer, protocol, has_nivona_blocks = _detect_manufacturer_and_protocol(data)
+            is_nivona_serial = has_nivona_blocks or protocol == "nivona_serial"
 
             ident = data.get("identity") if isinstance(data.get("identity"), dict) else data
             for k_src, k_dst in (
@@ -288,7 +288,7 @@ def _load_dump_payload(dump_path: str) -> Dict[str, Any]:
                 raw_map = data["eeprom_words"]
             elif isinstance(data.get("non_zero_eeprom"), dict):
                 raw_map = data["non_zero_eeprom"]
-            elif not is_efsp:
+            elif not is_nivona_serial:
                 raw_map = data
 
             if isinstance(raw_map, dict):
@@ -298,11 +298,11 @@ def _load_dump_payload(dump_path: str) -> Dict[str, Any]:
                     if addr is not None and word is not None:
                         words[addr] = word
 
-            if has_efsp_blocks:
-                blk_words, block1_bytes = _decode_efsp_blocks(data["eeprom_blocks_hex"])
+            if has_nivona_blocks:
+                blk_words, block1_bytes = _decode_nivona_blocks(data["eeprom_blocks_hex"])
                 for addr, word in blk_words.items():
                     words.setdefault(addr, word)
-            elif is_efsp and words:
+            elif is_nivona_serial and words:
                 block1_bytes = _reconstruct_block1_from_words(words)
 
         return {
@@ -310,7 +310,7 @@ def _load_dump_payload(dump_path: str) -> Dict[str, Any]:
             "hints": hints,
             "manufacturer": manufacturer,
             "protocol": protocol,
-            "is_efsp": is_efsp,
+            "is_nivona_serial": is_nivona_serial,
             "block1_bytes": block1_bytes,
         }
 
@@ -335,7 +335,7 @@ def _load_dump_payload(dump_path: str) -> Dict[str, Any]:
         "hints": hints,
         "manufacturer": manufacturer,
         "protocol": protocol,
-        "is_efsp": is_efsp,
+        "is_nivona_serial": is_nivona_serial,
         "block1_bytes": block1_bytes,
     }
 
@@ -505,11 +505,11 @@ def export_register_csv(
     words: Dict[int, str] = payload["words"]
     hints: Dict[str, str] = payload["hints"]
     manufacturer: str = payload["manufacturer"]
-    is_efsp: bool = bool(payload["is_efsp"])
+    is_nivona_serial: bool = bool(payload["is_nivona_serial"])
     block1_bytes: Optional[bytes] = payload["block1_bytes"]
     is_jura = manufacturer.strip().lower() == "jura"
 
-    if not words and not (is_efsp and block1_bytes):
+    if not words and not (is_nivona_serial and block1_bytes):
         raise ValueError(f"No EEPROM words found in {dump_path}")
 
     spec = resolve_spec_for_words(
@@ -528,7 +528,7 @@ def export_register_csv(
 
     with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=delimiter)
-        if is_efsp:
+        if is_nivona_serial:
             writer.writerow(["Address", "ByteOffset", "Width", "Hex", "Decimal", "Name", "Status", "Category", "Unit", "Description"])
             if block1_bytes is not None:
                 for row in _extract_ef573_block1_rows(block1_bytes):
@@ -561,7 +561,7 @@ def export_register_csv(
                 unit = meta.get("unit", "")
                 desc = meta.get("description", "")
 
-            if is_efsp:
+            if is_nivona_serial:
                 writer.writerow([f"0x{addr:04X}", f"0x{addr * 2:04X}", "u16_le", hx, dec, name, status, category, unit, desc])
             else:
                 writer.writerow([f"0x{addr:04X}", hx, dec, name, status, category, unit, desc])

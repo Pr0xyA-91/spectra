@@ -320,11 +320,15 @@ class LamantiKLDriver(BaseApplianceDriver):
                     "desc": "Unknown hardware fault reported by Kalerm logic board"
                 })
                 readiness = f"FAULT: {fault_info['name']}"
+                is_blocking = str(fault_info.get("severity", "")).upper() == "CRITICAL"
                 alerts.append({
                     "id": f"kalerm_fault_{fault_code}",
+                    "name": fault_info["name"],
+                    "blocking": is_blocking,
                     "level": fault_info["severity"],
                     "title": fault_info["name"],
-                    "description": fault_info["desc"]
+                    "description": fault_info["desc"],
+                    "details": fault_info["desc"],
                 })
                 error_counters[f"E{fault_code:02d}"] = 1
             else:

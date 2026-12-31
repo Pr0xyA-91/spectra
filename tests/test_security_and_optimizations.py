@@ -171,47 +171,60 @@ class TestSecurityAndOptimizations(unittest.TestCase):
 
     def test_web_port_sanitization(self):
         """Verify is_valid_port rejects dangerous injection payloads."""
-        try:
-            import gui_web
-            self.assertTrue(gui_web.is_valid_port("/dev/ttyUSB0"))
-            self.assertTrue(gui_web.is_valid_port("/dev/ttyACM0"))
-            self.assertTrue(gui_web.is_valid_port("/dev/pts/3"))
-            self.assertTrue(gui_web.is_valid_port("COM3"))
-            self.assertTrue(gui_web.is_valid_port("DEMO / SIMULATION (Jura S8)"))
+        import web_server
+        self.assertTrue(web_server.is_valid_port("/dev/ttyUSB0"))
+        self.assertTrue(web_server.is_valid_port("/dev/ttyACM0"))
+        self.assertTrue(web_server.is_valid_port("/dev/pts/3"))
+        self.assertTrue(web_server.is_valid_port("COM3"))
+        self.assertTrue(web_server.is_valid_port("DEMO / SIMULATION (Jura S8)"))
 
-            # Injections
-            self.assertFalse(gui_web.is_valid_port("/dev/ttyUSB0; rm -rf /"))
-            self.assertFalse(gui_web.is_valid_port("/dev/ttyUSB0 | cat /etc/passwd"))
-            self.assertFalse(gui_web.is_valid_port("/dev/ttyUSB0\nInjected-Header: 1"))
-            self.assertFalse(gui_web.is_valid_port("/dev/ttyUSB0\r\nEvil: 1"))
-            self.assertFalse(gui_web.is_valid_port("/dev/tty/../../../etc/shadow"))
-            self.assertFalse(gui_web.is_valid_port("COM3; whoami"))
-            self.assertFalse(gui_web.is_valid_port(""))
-            self.assertFalse(gui_web.is_valid_port(None))
-        except ImportError:
-            pass
+        # Injections
+        self.assertFalse(web_server.is_valid_port("/dev/ttyUSB0; rm -rf /"))
+        self.assertFalse(web_server.is_valid_port("/dev/ttyUSB0 | cat /etc/passwd"))
+        self.assertFalse(web_server.is_valid_port("/dev/ttyUSB0\nInjected-Header: 1"))
+        self.assertFalse(web_server.is_valid_port("/dev/ttyUSB0\r\nEvil: 1"))
+        self.assertFalse(web_server.is_valid_port("/dev/tty/../../../etc/shadow"))
+        self.assertFalse(web_server.is_valid_port("COM3; whoami"))
+        self.assertFalse(web_server.is_valid_port(""))
+        self.assertFalse(web_server.is_valid_port(None))
 
     def test_spectra_app_inprocess_server_and_lifecycle(self):
-        """Verify spectra_app in-process background server, heartbeat endpoint, and clean teardown."""
+        """Verify spectra_app in-process background server initializes API token, heartbeat endpoint, and clean teardown."""
         import spectra_app
         import web_server
+        import urllib.error
         import urllib.request
         import json
 
         # Verify cleanup_resources safe execution
         web_server.cleanup_resources()
+        prev_tok = web_server._state._session_api_token
+        web_server._state._session_api_token = ""
 
         # Start in-process server
         httpd, port, url = spectra_app.start_inprocess_server()
         try:
             self.assertGreater(port, 1024)
             self.assertTrue(url.startswith("http://127.0.0.1:"))
+            tok = web_server._state._session_api_token
+            self.assertTrue(bool(tok), "start_inprocess_server() must initialize a session API token")
 
-            # Test heartbeat endpoint
+            # Unauthenticated request must be rejected with 401
+            unauth_req = urllib.request.Request(
+                f"{url}/api/app/heartbeat",
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(unauth_req, timeout=2.5)
+            self.assertEqual(ctx.exception.code, 401)
+            ctx.exception.close()
+
+            # Authenticated heartbeat endpoint succeeds
             req = urllib.request.Request(
                 f"{url}/api/app/heartbeat",
                 data=b"{}",
-                headers={"Content-Type": "application/json"}
+                headers={"Content-Type": "application/json", "X-Spectra-Token": tok},
             )
             with urllib.request.urlopen(req, timeout=2.5) as resp:
                 self.assertEqual(resp.status, 200)
@@ -220,6 +233,7 @@ class TestSecurityAndOptimizations(unittest.TestCase):
                 self.assertEqual(data.get("status"), "ALIVE")
         finally:
             spectra_app.shutdown_spectra_cleanly(httpd)
+            web_server._state._session_api_token = prev_tok
 
     def test_spectra_app_browser_finder(self):
         """Verify chromeless browser discovery function executes without unhandled exceptions."""
@@ -296,10 +310,14 @@ class TestSecurityAndOptimizations(unittest.TestCase):
         self.assertGreaterEqual(len(diag["threads"]), 1)
 
         # 3. Test REST API endpoints via in-process server
+        prev_tok = web_server._state._session_api_token
         httpd, port, url = spectra_app.start_inprocess_server()
         try:
+            tok = web_server._state._session_api_token
+            auth_hdr = {"X-Spectra-Token": tok}
+
             # GET /api/debug/status
-            req = urllib.request.Request(f"{url}/api/debug/status")
+            req = urllib.request.Request(f"{url}/api/debug/status", headers=auth_hdr)
             with urllib.request.urlopen(req, timeout=2.5) as resp:
                 self.assertEqual(resp.status, 200)
                 data = json.loads(resp.read().decode("utf-8"))
@@ -317,7 +335,7 @@ class TestSecurityAndOptimizations(unittest.TestCase):
             req = urllib.request.Request(
                 f"{url}/api/debug/client_error",
                 data=post_data,
-                headers={"Content-Type": "application/json"}
+                headers={"Content-Type": "application/json", **auth_hdr},
             )
             with urllib.request.urlopen(req, timeout=2.5) as resp:
                 self.assertEqual(resp.status, 200)
@@ -335,7 +353,7 @@ class TestSecurityAndOptimizations(unittest.TestCase):
             req = urllib.request.Request(
                 f"{url}/api/debug/clear",
                 data=b"{}",
-                headers={"Content-Type": "application/json"}
+                headers={"Content-Type": "application/json", **auth_hdr},
             )
             with urllib.request.urlopen(req, timeout=2.5) as resp:
                 self.assertEqual(resp.status, 200)
@@ -343,6 +361,7 @@ class TestSecurityAndOptimizations(unittest.TestCase):
                 self.assertTrue(res.get("success"))
         finally:
             spectra_app.shutdown_spectra_cleanly(httpd)
+            web_server._state._session_api_token = prev_tok
 
 
 if __name__ == "__main__":

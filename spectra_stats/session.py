@@ -815,7 +815,16 @@ class JuraStatsSession:
             # ================================================================
             update_prog(0.12, "Probing machine type (TY:)...")
             self.log("Probing ASCII machine identification query (TY:)...")
-            ty_resp = self.conn.query_ascii("TY:", timeout=1.0)
+            cached_ty = getattr(self.conn, "_cached_ty_resp", None)
+            if isinstance(cached_ty, str) and cached_ty.lower().startswith("ty:"):
+                ty_resp = cached_ty
+            else:
+                ty_resp = self.conn.query_ascii("TY:", timeout=1.0)
+                if ty_resp and ty_resp.lower().startswith("ty:"):
+                    try:
+                        setattr(self.conn, "_cached_ty_resp", ty_resp)
+                    except Exception:
+                        pass
             ascii_model_hint = ""
             ascii_profile_hint = None
 
@@ -1772,7 +1781,7 @@ class JuraStatsSession:
                 self.log(f"Parsed Maintenance Counts: {self.maint_counts}")
 
             # Maintenance Percentages (@TG:C0)
-            update_prog(0.88, "Reading maintenance life percentages (@TG:C0)...")
+            update_prog(0.88, "Reading maintenance wear percentages (@TG:C0)...")
             tgc0_resp = self._send_encrypted_cmd("@TG:C0\r\n", key=0x41, timeout=1.2)
             mp = jp.parse_tgc0(tgc0_resp) if tgc0_resp else None
             if not mp and _rewake_smart_connect():
@@ -1994,7 +2003,7 @@ class JuraStatsSession:
     def export_text_report(self) -> str:
         """
         Generate clean formatted diagnostics report matching
-        the classic Jura Service Diagnostics format.
+        the standard Jura Bus Diagnostics format.
         """
         data = self.get_structured_summary()
         now_str = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
@@ -2077,7 +2086,7 @@ class JuraStatsSession:
         out.append("MAINTENANCE & HYGIENE COUNTERS:")
         out.append("-" * 78)
         for m in data['maintenance']:
-            pct_str = f" [Life remaining: {m['percentage']}%]" if m['percentage'] is not None else ""
+            pct_str = f" [Wear: {m['percentage']}%]" if m['percentage'] is not None else ""
             out.append(f"   {m['count']:>8}      Total {m['label']}{pct_str}")
         out.append("")
 
@@ -2210,7 +2219,7 @@ class JuraStatsSession:
             writer.writerow(["Beverage", bev["code"], bev["name"], bev["count"], "cups"])
 
         for m in data["maintenance"]:
-            writer.writerow(["Maintenance", m["index"], m["label"], m["count"], f"Life: {m['percentage']}%" if m['percentage'] is not None else ""])
+            writer.writerow(["Maintenance", m["index"], m["label"], m["count"], f"Wear: {m['percentage']}%" if m['percentage'] is not None else ""])
 
         if self.telemetry:
             for k, v in self.telemetry.items():

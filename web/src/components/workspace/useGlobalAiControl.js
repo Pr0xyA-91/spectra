@@ -23,6 +23,7 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
   const [showNoModelPromptModal, setShowNoModelPromptModal] = useState(false);
   const [noModelPromptChoice, setNoModelPromptChoice] = useState('');
   const [autoEnableAiAfterPull, setAutoEnableAiAfterPull] = useState(false);
+  const [aiToggleError, setAiToggleError] = useState(null);
 
   const aiModelRef = useRef(aiModel);
   useEffect(() => {
@@ -168,6 +169,32 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     };
   }, [aiTask?.active, aiDownload?.active, aiBusyCount, isBackendStarting, fetchAiGlobalStatus]);
 
+  const isNoModelError = (data) => {
+    if (!data || typeof data !== 'object') return false;
+    if (data.requires_model_install === true || data.no_model === true || data.code === 'no_model') {
+      return true;
+    }
+    const statusModels = data?.status?.system?.runtime?.models;
+    if (Array.isArray(statusModels) && statusModels.length === 0) {
+      return true;
+    }
+    if (Array.isArray(data.installed_models) && data.installed_models.length === 0) {
+      return true;
+    }
+    const errMsg = String(data.error || data.message || '').toLowerCase();
+    if (
+      errMsg &&
+      (
+        (errMsg.includes('no local') && errMsg.includes('model')) ||
+        errMsg.includes('no model') ||
+        errMsg.includes('not installed')
+      )
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const handleToggleAi = useCallback(async (nextEnabled, modelOverride = null) => {
     const targetEnabled = Boolean(nextEnabled);
     if (toggleInFlightRef.current) {
@@ -175,6 +202,7 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     }
     toggleInFlightRef.current = true;
     toggleEpochRef.current += 1;
+    setAiToggleError(null);
 
     // Abort any earlier mount/poll /api/ai/status so it cannot overwrite toggle state
     if (statusAbortRef.current) {
@@ -216,39 +244,70 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
           model: modelOverride || aiModelRef.current || undefined,
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (targetEnabled && (data?.requires_model_install || !data?.success)) {
-          setAiEnabled(false);
-          if (data?.status?.system) setIfChanged(setAiSystem, 'system', data.status.system);
+      if (!res.ok) {
+        let errMsg = `HTTP ${res.status}`;
+        try {
+          const errData = await res.json();
+          if (errData?.error || errData?.message) {
+            errMsg = errData.error || errData.message;
+          }
+        } catch {}
+        setAiToggleError(errMsg);
+        console.error('[SPECTRA AI] Toggle HTTP error:', errMsg);
+        if (targetEnabled) setAiEnabled(false);
+        return false;
+      }
+
+      const data = await res.json();
+      if (data?.status?.system) setIfChanged(setAiSystem, 'system', data.status.system);
+
+      if (targetEnabled && (data?.requires_model_install || !data?.success)) {
+        setAiEnabled(false);
+        if (isNoModelError(data)) {
           setNoModelPromptChoice(
             modelOverride || data?.status?.system?.hardware?.recommended_model || 'gemma4:e2b'
           );
           setShowNoModelPromptModal(true);
-          return false;
+        } else {
+          const errMsg = data?.error || data?.message || 'Failed to enable Local AI';
+          setAiToggleError(errMsg);
+          console.error('[SPECTRA AI] Toggle failed:', errMsg);
         }
-        const finalEnabled = Boolean(data?.status?.ai_enabled ?? data?.ai_enabled ?? targetEnabled);
-        setAiEnabled(finalEnabled);
-        if (data?.preferred_model) setAiModel(data.preferred_model);
-        if (data?.status) {
-          setIfChanged(setAiTask, 'task', data.status.task || { active: false });
-          setIfChanged(setAiDownload, 'download', data.status.download || { active: false });
-          if (data.status.system) setIfChanged(setAiSystem, 'system', data.status.system);
-        }
-        return finalEnabled;
+        return false;
       }
-    } catch {}
-    finally {
+
+      if (!targetEnabled && data?.success === false) {
+        const errMsg = data?.error || data?.message || 'Failed to disable Local AI';
+        setAiToggleError(errMsg);
+        console.error('[SPECTRA AI] Toggle failed:', errMsg);
+        return false;
+      }
+
+      const finalEnabled = Boolean(data?.status?.ai_enabled ?? data?.ai_enabled ?? targetEnabled);
+      setAiEnabled(finalEnabled);
+      setAiToggleError(null);
+      if (data?.preferred_model) setAiModel(data.preferred_model);
+      if (data?.status) {
+        setIfChanged(setAiTask, 'task', data.status.task || { active: false });
+        setIfChanged(setAiDownload, 'download', data.status.download || { active: false });
+      }
+      return finalEnabled;
+    } catch (err) {
+      const errMsg = err?.message || 'Network error while toggling Local AI';
+      setAiToggleError(errMsg);
+      console.error('[SPECTRA AI] Toggle request error:', err);
+      if (targetEnabled) setAiEnabled(false);
+      return false;
+    } finally {
       setLocalTransition(null);
       toggleInFlightRef.current = false;
     }
-    if (targetEnabled) setAiEnabled(false);
-    return false;
   }, [onDisableAi]);
 
   const handleStartPullFromNoModelPrompt = useCallback(async (chosenModel) => {
     const modelTag = (chosenModel || aiSystemRef.current?.hardware?.recommended_model || 'gemma4:e2b').trim();
     setShowNoModelPromptModal(false);
+    setAiToggleError(null);
     setAutoEnableAiAfterPull(true);
     onOpenAiConfig?.();
     await handleSaveAiConfig({ model: modelTag, auto_unload: aiAutoUnload });
@@ -328,6 +387,8 @@ export function useGlobalAiControl({ onDisableAi, onOpenAiConfig }) {
     setShowNoModelPromptModal,
     noModelPromptChoice,
     setNoModelPromptChoice,
+    aiToggleError,
+    setAiToggleError,
     fetchAiGlobalStatus,
     handleSaveAiConfig,
     handleToggleAi,

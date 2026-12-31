@@ -103,7 +103,7 @@ spectra/
   1. `01 // OVERVIEW`: Health scorecard, Diagnostic Advisor, 1-click Service Certificate, Local AI bench triage / handoff summary / visual photo triage, and inline J.O.E. CSV/screenshot offset calibration.
   2. `02 // SENSORS & OSCILLOSCOPE`: Device-aware SVG Digital Twin (`DigitalTwinSchematic.jsx`), HTML5 Canvas `TB1`/`TB2` & flow oscilloscope (`OscilloscopeStripChart.jsx`), AI curve anomaly analysis, `AS:` calibration, and `RawFrameInspector.jsx`.
   3. `03 // BEVERAGES`, `04 // MAINTENANCE`, `05 // ALERTS`, `06 // IDENTITY`: Decoded counters, wear gauges, active vs. latched faults, and GS1/EF/Display Sub-MCU identity.
-  4. `07 // COMMAND INJECTOR`: Read-safe interactive terminal supporting Jura ASCII, `$:`, and Nivona read-only EFSP commands (`SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`).
+  4. `07 // COMMAND INJECTOR`: Read-safe interactive terminal supporting Jura ASCII, `$:`, and Nivona Serial read-only commands (`SVE`, `SF`, `SEL`, `SEQ`, `SER`, `SMA`, `SMI`).
   5. `08 // MEM MAPPER`: 512-word EEPROM heatmap, baseline diff, AI Explain Diff, Raw Sensor Comparator, and **`03 // GUIDED HARDWARE PROBE`** (`GuidedProbeView.jsx`).
   6. `09 // FIRMWARE INSPECTOR`: Multi-format `ELF32`, `APK`, and `MCU .bin` analyzer, 3-tier semantic localization audit, Phrase Explorer, and non-destructive patcher.
 * **REST Sidecar (`spectra_web/`)**: Split cleanly across `handler.py`, `routes_get.py` (telemetry, exports, BLE/USB port scanning, mapper/probe/HMI/archive queries), `routes_post_hw.py` (interrogation, sweeps, read-safe commands, guided probe steps, HMI actions), `routes_post_cloud_ai.py` (Local AI, GitHub OAuth/upload/issue reporting, offset calibration/sync, updater), `sensors.py`, `security.py`, `prefs.py`, and `state.py`.
@@ -112,7 +112,7 @@ spectra/
 * **`serial_io.py`**: Unified transport supporting Linux POSIX `termios`, Windows/cross-platform `pyserial`, USB-first port ranking (`_windows_port_rank`), exclusive port locking (`SerialPortLockedError`), read-only command validation, BLE wrapper connections (`ble://<addr>`, `ble://demo`, `ble://jura:<addr>`, `ble://jura:demo`), and offline demo machines.
 * **`drivers/`**: Implements `BaseApplianceDriver` contracts (`probe`, `read_live_sensors`, `read_telemetry`) across:
   * `drivers/jura/` (`driver.py` + `ble_transport.py`)
-  * `drivers/nivona/` (`driver.py` + `ble_transport.py`, including `MockNivonaEFSPMachine` & BLE mocks)
+  * `drivers/nivona/` (`driver.py` + `ble_transport.py`, including Nivona Serial & BLE mocks)
   * `drivers/lamanti_kl/driver.py` (Kalerm Modbus RTU + ADB)
   * `drivers/lamanti_jn/driver.py` (Jetinno binary IO)
 

@@ -117,7 +117,7 @@ def validate_calibration_source_text(raw_text: str, file_name: str = "") -> Tupl
             return (
                 False,
                 f"Source file cannot be read: unsupported binary/document format ({ext}). "
-                "Upload a J.O.E. CSV (.csv), legacy Jura Statistics export (.txt), or a screenshot image.",
+                "Upload a J.O.E. CSV (.csv), Jura Statistics export (.txt), or a screenshot image.",
             )
 
     if not raw_text or not str(raw_text).strip():
@@ -133,7 +133,7 @@ def validate_calibration_source_text(raw_text: str, file_name: str = "") -> Tupl
         return (
             False,
             "Source file cannot be read: binary file content detected. "
-            "Upload a plain-text J.O.E. CSV (.csv), legacy Jura Statistics export (.txt), or a screenshot image.",
+            "Upload a plain-text J.O.E. CSV (.csv), Jura Statistics export (.txt), or a screenshot image.",
         )
 
     sample = cleaned[:4096]
@@ -151,8 +151,8 @@ def validate_calibration_source_text(raw_text: str, file_name: str = "") -> Tupl
     return (True, "")
 
 
-def _is_legacy_jura_stats_txt(lines: List[str]) -> bool:
-    """Detect official legacy Jura Statistics software `.txt` exports (value-first columnar layout)."""
+def _is_jura_stats_txt(lines: List[str]) -> bool:
+    """Detect Jura Statistics `.txt` exports (value-first columnar layout)."""
     section_hits = 0
     section_headers = (
         "production data",
@@ -183,8 +183,8 @@ def _is_legacy_jura_stats_txt(lines: List[str]) -> bool:
     return False
 
 
-def _parse_legacy_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
-    """Deterministically parse legacy Jura Statistics software `.txt` exports."""
+def _parse_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
+    """Deterministically parse Jura Statistics `.txt` exports."""
     result: Dict[str, Any] = {
         "model_name": "",
         "article_number": "",
@@ -194,7 +194,7 @@ def _parse_legacy_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
         "maintenance": {},
         "products": {},
         "total_products": None,
-        "format": "legacy_jura_stats_txt",
+        "format": "jura_stats_txt",
         "raw_lines": [],
     }
 
@@ -292,7 +292,7 @@ def _parse_legacy_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
                     except ValueError:
                         pass
                 elif lbl_low in ("serial number", "serial no", "seriennummer") and not result["serial_number"]:
-                    # Legacy Jura Statistics prints the 16-bit internal serial word (e.g. 351) here;
+                    # Jura Statistics `.txt` prints the 16-bit internal serial word (e.g. 351) here;
                     # only treat it as a full factory serial if it is already >= 8 digits.
                     if len(val_txt) >= 8:
                         result["serial_number"] = val_txt
@@ -356,10 +356,10 @@ def _parse_legacy_jura_stats_txt(lines: List[str]) -> Dict[str, Any]:
 def parse_joe_csv_lines(lines: List[str]) -> Dict[str, Any]:
     """Parse lines of an official J.O.E. app CSV export or legacy/freeform diagnostic `.txt` file."""
     cleaned_lines = [_clean_uploaded_text(ln) for ln in (lines or [])]
-    if _is_legacy_jura_stats_txt(cleaned_lines):
-        legacy = _parse_legacy_jura_stats_txt(cleaned_lines)
-        if legacy["products"] or legacy["maintenance"] or legacy["model_name"]:
-            return legacy
+    if _is_jura_stats_txt(cleaned_lines):
+        parsed_txt = _parse_jura_stats_txt(cleaned_lines)
+        if parsed_txt["products"] or parsed_txt["maintenance"] or parsed_txt["model_name"]:
+            return parsed_txt
 
     result = {
         "model_name": "",
@@ -483,14 +483,14 @@ def parse_joe_csv_lines(lines: List[str]) -> Dict[str, Any]:
 
 
 def parse_joe_csv_text(csv_text: str) -> Dict[str, Any]:
-    """Parse J.O.E. CSV or legacy Jura Statistics `.txt` from raw string content."""
+    """Parse J.O.E. CSV or Jura Statistics `.txt` from raw string content."""
     if not csv_text:
         return {}
     return parse_joe_csv_lines(_clean_uploaded_text(csv_text).splitlines())
 
 
 def parse_joe_csv(filepath: str) -> Dict[str, Any]:
-    """Parse an official J.O.E. app CSV or legacy Jura Statistics `.txt` export file from disk."""
+    """Parse an official J.O.E. app CSV or Jura Statistics `.txt` export file from disk."""
     if not filepath or not os.path.isfile(filepath):
         return {}
 
@@ -1153,7 +1153,7 @@ def generate_mock_python_code(gateways: Dict[str, str], eeprom: Dict[int, int], 
     return "\n".join(lines)
 
 
-def _capture_nivona_efsp_bundle(
+def _capture_nivona_serial_bundle(
     conn,
     nivona_drv,
     ident,
@@ -1162,8 +1162,8 @@ def _capture_nivona_efsp_bundle(
     use_ollama: bool = False,
     ollama_model: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Capture complete Nivona EFSP binary bundle (SVE/SF/SEL/SEQ, 16x256B SER blocks, SMA/SMI)."""
-    from drivers.nivona.driver import build_efsp_telegram
+    """Capture complete Nivona serial binary bundle (SVE/SF/SEL/SEQ, 16x256B SER blocks, SMA/SMI)."""
+    from drivers.nivona.driver import build_nivona_telegram
 
     raw_ident = str(getattr(ident, "raw_ident", "") or "").strip()
     sve_str = raw_ident.split(" (", 1)[0].strip() if raw_ident else ""
@@ -1172,9 +1172,9 @@ def _capture_nivona_efsp_bundle(
     seq_str = ""
     if hasattr(conn, "write") and hasattr(conn, "read"):
         try:
-            seq_raw = nivona_drv._efsp_xfer(
+            seq_raw = nivona_drv._nsp_xfer(
                 conn,
-                build_efsp_telegram(ord("E"), ord("Q")),
+                build_nivona_telegram(ord("E"), ord("Q")),
                 expected_len=20,
                 timeout=0.6,
             )
@@ -1194,10 +1194,10 @@ def _capture_nivona_efsp_bundle(
     eeprom: Dict[int, int] = {}
     for blk in range(16):
         if not getattr(conn, "is_open", True):
-            raise IOError("Serial port disconnected during EFSP EEPROM sweep.")
+            raise IOError("Serial port disconnected during Nivona serial EEPROM sweep.")
         if on_progress:
             on_progress(int((blk / 16) * 100), blk * 128)
-        raw_blk = nivona_drv._efsp_read_eeprom_block(conn, blk)
+        raw_blk = nivona_drv._nsp_read_eeprom_block(conn, blk)
         if raw_blk and len(raw_blk) >= 256:
             blk_bytes = bytes(raw_blk[:256])
             eeprom_blocks_hex[f"{blk:02X}"] = blk_bytes.hex()
@@ -1214,10 +1214,10 @@ def _capture_nivona_efsp_bundle(
 
     sma_snap: Dict[str, Optional[int]] = {}
     for ch in (1, 10, 11, 12):
-        sma_snap[f"A{ch:02d}"] = nivona_drv._efsp_read_analog(conn, ch)
+        sma_snap[f"A{ch:02d}"] = nivona_drv._nsp_read_analog(conn, ch)
     smi_snap: Dict[str, Optional[int]] = {}
     for ch in (3, 7, 9, 11):
-        smi_snap[f"D{ch:02d}"] = nivona_drv._efsp_read_digital(conn, ch)
+        smi_snap[f"D{ch:02d}"] = nivona_drv._nsp_read_digital(conn, ch)
     live_sensors: Dict[str, Any] = {
         "sma": sma_snap,
         "smi": smi_snap,
@@ -1238,7 +1238,7 @@ def _capture_nivona_efsp_bundle(
     article_num = sve_str[:4] if len(sve_str) >= 4 and sve_str[:4].isdigit() else ef_code
     identity = {
         "manufacturer": "Nivona",
-        "protocol": "efsp_binary",
+        "protocol": "nivona_serial",
         "ef_code": ef_code,
         "model_name": model_name,
         "firmware": fw_ver,
@@ -1246,7 +1246,7 @@ def _capture_nivona_efsp_bundle(
         "pcb_serial": seq_str or "N/A",
         "article_number": article_num,
         "production_date": "N/A",
-        "platform_family": f"Eugster/Frismag EFSP ({ef_code})",
+        "platform_family": f"Nivona Serial ({ef_code})",
         "address_width": 4,
         "max_words": 2048,
     }
@@ -1272,7 +1272,7 @@ def _capture_nivona_efsp_bundle(
 
     return {
         "manufacturer": "Nivona",
-        "protocol": "efsp_binary",
+        "protocol": "nivona_serial",
         "metadata": {
             "timestamp": datetime.datetime.now().isoformat(),
             "spectra_build": BUILD_NUMBER,
@@ -1280,7 +1280,7 @@ def _capture_nivona_efsp_bundle(
             "probe_version": "1.1.0",
             "port": getattr(conn, "raw_port_label", getattr(conn, "port_name", "UNKNOWN")),
             "manufacturer": "Nivona",
-            "protocol": "efsp_binary",
+            "protocol": "nivona_serial",
         },
         "identity": identity,
         "gateways": gateways,
@@ -1318,16 +1318,16 @@ def capture_machine_bundle(
         try:
             from drivers.nivona.driver import NivonaDriver
             nivona_drv = NivonaDriver()
-            efsp_ident = nivona_drv._efsp_probe(conn)
-            if efsp_ident is None:
-                efsp_ident = nivona_drv.probe(conn)
-            if efsp_ident is not None and getattr(efsp_ident, "vendor", "") == "Nivona":
-                proto_up = str(getattr(efsp_ident, "protocol_name", "") or "").upper()
-                if "EFSP" in proto_up or (detected_vendor == "nivona" and not is_demo):
-                    return _capture_nivona_efsp_bundle(
+            nsp_ident = nivona_drv._nsp_probe(conn)
+            if nsp_ident is None:
+                nsp_ident = nivona_drv.probe(conn)
+            if nsp_ident is not None and getattr(nsp_ident, "vendor", "") == "Nivona":
+                proto_up = str(getattr(nsp_ident, "protocol_name", "") or "").upper()
+                if "NIVONA SERIAL" in proto_up or (detected_vendor == "nivona" and not is_demo):
+                    return _capture_nivona_serial_bundle(
                         conn,
                         nivona_drv,
-                        efsp_ident,
+                        nsp_ident,
                         joe_data=joe_data,
                         on_progress=on_progress,
                         use_ollama=use_ollama,

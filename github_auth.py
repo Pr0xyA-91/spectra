@@ -378,7 +378,10 @@ def resolve_token() -> Optional[Dict[str, str]]:
     gh_bin = _find_gh_binary()
     if gh_bin:
         try:
-            res = subprocess.run([gh_bin, "auth", "token"], capture_output=True, text=True, timeout=3)
+            run_kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": 3}
+            if os.name == "nt":
+                run_kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+            res = subprocess.run([gh_bin, "auth", "token"], **run_kwargs)
             if res.returncode == 0 and res.stdout.strip():
                 return {"token": res.stdout.strip(), "login": None, "method": "gh_cli"}
         except Exception:
@@ -629,6 +632,8 @@ _TOKEN_REDACT_PATTERNS = (
     re.compile(r"(?i)((?:Proxy-)?Authorization\s*:\s*(?:Bearer|token|Basic)\s+)[^\s\"']+"),
     re.compile(r"(?i)(https?://)([^:@/\s]+:[^@/\s]+)@"),
     re.compile(r"(?i)((?:token|access_token|api_key|password|client_secret)[\"']?\s*[:=]\s*[\"']?)[^\s\"',}&]+"),
+    re.compile(r"(?i)(--api-key[\s=]+)[^\s\"',}]+"),
+    re.compile(r"(?i)(SPECTRA_SIDECAR_NONCE\s*[:=]\s*)[^\s\"',}]+"),
 )
 _USER_PATH_PATTERNS = (
     (re.compile(r"file:///home/[^/\s\"']+(?:/|$)"), "file:///~/"),
