@@ -30,7 +30,6 @@ try:
 except ModuleNotFoundError:
     restore_eeprom_mod = None
 import github_auth
-import gui_web
 import hmi_inspector
 import report_archive
 import serial_io

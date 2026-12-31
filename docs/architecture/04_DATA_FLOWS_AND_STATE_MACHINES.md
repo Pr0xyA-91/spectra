@@ -17,13 +17,13 @@ stateDiagram-v2
     
     state DetectWired {
         [*] --> Probe9600: Probe at 9600 8N1
-        Probe9600 --> NivonaEFSP: NivonaDriver SVE -> '0573...' (SF, SEL)
+        Probe9600 --> NivonaSerial: NivonaDriver SVE -> '0573...' (SF, SEL)
         Probe9600 --> JuraASCII: JuraDriver TY: -> 'ty:EF...'
         Probe9600 --> JuraSmartConnect: JuraDriver @T0 -> '@t0' (0x5B / 0xDB 4:1)
         Probe9600 --> KalermModbus: LamantiKLDriver Modbus RTU
         Probe9600 --> JetinnoBin: LamantiJNDriver 0xFE/0xFA
         Probe9600 --> AltBaudSweep: No reply -> try 38400 / 115200 8N1
-        AltBaudSweep --> NivonaEFSP: Match at 38400
+        AltBaudSweep --> NivonaSerial: Match at 38400
         AltBaudSweep --> KalermModbus: Match at 115200
         AltBaudSweep --> JetinnoBin: Match at 115200
     }
@@ -31,7 +31,7 @@ stateDiagram-v2
     JuraASCII --> JuraSweep: 8-bit (RT:00..F0) or 16-bit (RT:0000..01F0) + TY$: + RE:
     JuraSmartConnect --> SmartSweeps: @T1 -> @t2: -> @T3: then @TR:32,xx / @TG: / @TF:
     JuraBLE --> JuraBLEStats: STATISTICS_CMD/DATA (1533/1534) + MACHINE_STATUS (1524)
-    NivonaEFSP --> NivonaBlocks: SER 0..15 (256B blocks) + SMA/SMI live IO
+    NivonaSerial --> NivonaBlocks: SER 0..15 (256B blocks) + SMA/SMI live IO
     NivonaBLE --> NivonaBLERead: HR 200..221, 101..106, 600..641, 500..504 + HX
     KalermModbus --> BuildTelemetry
     JetinnoBin --> BuildTelemetry
@@ -79,7 +79,7 @@ sequenceDiagram
         UI->>Agent: GET /api/sensors?port=...&fast=1
         Agent->>API: Proxy GET /api/sensors (60s cap)
         API->>Link: Acquire _session_lock
-        Link->>HW: HZ:/AS: or EFSP SMA/SMI or BLE HX/STATUS
+        Link->>HW: HZ:/AS: or Nivona Serial SMA/SMI or BLE HX/STATUS
         HW-->>Link: Raw telemetry frame
         Link-->>API: Decoded sensors, switches & NTC °C
         API-->>UI: JSON telemetry + capabilities
@@ -95,7 +95,7 @@ sequenceDiagram
 ## 3. Identifier Synthesis (Jura GS1 & Nivona Serial Resolution)
 
 1. **Jura Top-Tronic**: Combines EEPROM `0x30`/`0x0030` (Appliance Number), `0x31`/`0x0031` (Serial Word), `0x32`/`0x0032` (packed 16-bit Production Date: `Year = 1990 + (val >> 9)`, `Month = (val >> 5) & 0x0F`, `Day = val & 0x1F`), and the profile's 5-digit Article Number (`07610917` + article + Modulo-10 GS1 check digit via `calculate_gs1_check_digit()`) to synthesize AI `(01)` GTIN-14 and AI `(21)` serial identifiers.
-2. **Nivona EFSP / BLE**: Reads `SEL` (wired) or `HA` / Device Info (BLE) serial string; the leading 3 digits (e.g., `758...` $\to$ `0758`) resolve the exact CafeRomatica model in `NIVONA_MODEL_CATALOG`, falling back to `SF` ident and `SVE` `EF` type code.
+2. **Nivona Serial / BLE**: Reads `SEL` (wired) or `HA` / Device Info (BLE) serial string; the leading 3 digits (e.g., `758...` $\to$ `0758`) resolve the exact CafeRomatica model in `NIVONA_MODEL_CATALOG`, falling back to `SF` ident and `SVE` `EF` type code.
 
 ---
 

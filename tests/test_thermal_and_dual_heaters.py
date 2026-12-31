@@ -555,9 +555,9 @@ class TestJuraThermalAndDualHeaters(unittest.TestCase):
         sum_sc = sess_sc.get_structured_summary()
         self.assertIn("Smart Connect", sum_sc["protocol_mode"])
         maint_sc = {m["label"]: (m["count"], m["percentage"]) for m in sum_sc["maintenance"]}
-        self.assertEqual(maint_sc.get("Cleaning"), (184, 85))
-        self.assertEqual(maint_sc.get("FilterChange"), (2, 25))
-        self.assertEqual(maint_sc.get("Decalc"), (41, 95))
+        self.assertEqual(maint_sc.get("Cleaning"), (184, 15))
+        self.assertEqual(maint_sc.get("FilterChange"), (2, 75))
+        self.assertEqual(maint_sc.get("Decalc"), (41, 5))
 
     def test_optical_bean_calibration_and_dev_slider(self):
         """Test optical bean sensor threshold calibration and dev branch UI toggle."""

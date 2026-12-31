@@ -2,16 +2,14 @@
 """
 SPECTRA - Nivona Appliance Driver
 Supports Nivona CafeRomatica (NICR 5xx, 6xx, 7xx, 8xx, 9xx, 10xx, NIVO 810x) series.
-Engineered for Eugster/Frismag AG electronic architecture:
-- Primary wired RJ12 protocol: EFSP Binary Framing (`S` 0x53 .. `E` 0x45, ~sum checksum, 9600 8N1)
+Engineered for Nivona electronic architecture:
+- Primary wired RJ12 protocol: Nivona Serial Binary Framing (`S` 0x53 .. `E` 0x45, ~sum checksum, 9600 8N1)
   verified live on Nivona NICR 758 (Type 0573 / EF573, ATmega324PA) via RJ12 UART service adapter.
 - Legacy / Demo fallback: Cleartext ASCII (`TY:`, `RE:`, `HZ:`).
 """
 
-from typing import Dict, List, Any, Optional, Callable, Tuple, Iterable
+from typing import Dict, List, Any, Optional, Callable, Tuple
 import re
-import struct
-import time
 
 from drivers.base import (
     BaseApplianceDriver,
@@ -20,7 +18,6 @@ from drivers.base import (
     ApplianceTelemetry,
     BeverageCounter,
     MaintenanceMetric,
-    SensorReading,
 )
 from .ble_transport import (
     NIVONA_BLE_BEVERAGE_REGISTERS,
@@ -31,187 +28,34 @@ from .ble_transport import (
     NIVONA_BLE_FAULT_REGISTERS,
     ble_query_readonly as _ble_query_readonly,
 )
-
-# ============================================================================
-# EFSP Binary Framing Constants & Helpers (Eugster/Frismag Service Protocol)
-# ============================================================================
-
-EFSP_START = 0x53  # 'S'
-EFSP_END = 0x45    # 'E'
-EFSP_ACK = 0x41    # 'A'
-EFSP_NACK = 0x4E   # 'N'
-
-
-def build_efsp_telegram(
-    cmd: int,
-    subcmd: int = 0,
-    data: bytes = b"",
-    has_checksum: bool = True,
-) -> bytes:
-    """Serialize an EFSP binary telegram: 'S' + cmd + [subcmd] + data + [~sum] + 'E'."""
-    body = bytearray([cmd & 0xFF])
-    if subcmd:
-        body.append(subcmd & 0xFF)
-    if data:
-        body.extend(data)
-    if has_checksum:
-        chk = (~sum(body)) & 0xFF
-        return bytes([EFSP_START]) + bytes(body) + bytes([chk, EFSP_END])
-    return bytes([EFSP_START]) + bytes(body) + bytes([EFSP_END])
+from .serial_catalog import (
+    NIVONA_ERROR_CODES,
+    NIVONA_MODEL_CATALOG,
+    _NIVONA_SERIAL_CATALOG_CACHE,
+    _NIVONA_SERIAL_CATALOG_PATH,
+    _load_nivona_serial_catalog,
+    _read_int_field,
+    nivona_required_eeprom_pages,
+    get_nivona_family_profile,
+    normalize_nivona_family_id,
+    parse_nivona_eeprom_with_profile,
+    parse_nivona_ef573_eeprom_block1,
+    parse_nivona_error_log_struct,
+)
+from .serial_protocol import (
+    NSP_ACK,
+    NSP_END,
+    NSP_NACK,
+    NSP_START,
+    NivonaSerialProtocolMixin,
+    build_nivona_telegram,
+    parse_nivona_program_version,
+    verify_nivona_checksum,
+)
 
 
-def verify_efsp_checksum(frame: bytes) -> bool:
-    """Verify EFSP frame framing ('S'..'E') and one's-complement byte sum checksum."""
-    if not frame or len(frame) < 4:
-        return False
-    if frame[0] != EFSP_START or frame[-1] != EFSP_END:
-        return False
-    calc = (~sum(frame[1:-2])) & 0xFF
-    return calc == frame[-2]
-
-
-def parse_efsp_program_version(raw: bytes) -> Optional[Tuple[str, str]]:
-    """
-    Parse 11-byte ReadProgramVersion ('SVE') ASCII reply, e.g. b'0573D022D12'.
-    Returns (machine_type_4char, software_package_7char) or None if invalid.
-    """
-    if not raw or len(raw) < 8:
-        return None
-    try:
-        text = raw[:11].decode("ascii").strip("\x00\r\n ")
-    except UnicodeDecodeError:
-        return None
-    if len(text) >= 8 and text[:4].isdigit() and all(32 <= ord(c) < 127 for c in text):
-        return text[:4], text[4:]
-    return None
-
-
-def parse_efsp_ef573_eeprom_block1(block1: bytes) -> Dict[str, Any]:
-    """
-    Decode verified EF573 (Type 0573) statistics & settings from EEPROM Block 1 (256 bytes,
-    absolute offsets 0x0100..0x01FF; relative offsets 0x64..0xE8 inside block1).
-    """
-    if not block1 or len(block1) < 0xEC:
-        return {}
-
-    def u8(rel: int) -> int:
-        return block1[rel]
-
-    def u16(rel: int) -> int:
-        return struct.unpack_from("<H", block1, rel)[0]
-
-    def u32(rel: int) -> int:
-        return struct.unpack_from("<I", block1, rel)[0]
-
-    return {
-        "grinding_corr_s1_pct": u8(0x64),
-        "grinding_corr_s12_pct": u8(0x65),
-        "grinding_corr_s3_pct": u8(0x66),
-        "water_hardness": u8(0x67),
-        "beverages": {
-            "espresso": u32(0x6C),
-            "coffee": u32(0x70),           # EFSP: "white coffee"
-            "coffee_lungo": u32(0x74),
-            "americano": u32(0x78),
-            "cappuccino": u32(0x7C),
-            "latte_macchiato": u32(0x80),
-            "warm_milk": u32(0x84),
-            "hot_water": u32(0x88),
-            "my_coffee": u32(0x8C),
-            "steam": u32(0x90),
-            "ground_coffee": u32(0x94),
-        },
-        "intakes_1_cup": u32(0x98),
-        "intakes_2_cups": u32(0x9C),
-        "intakes_total": u32(0xA0),
-        "maintenance": {
-            "times_cleaned": u32(0xA4),
-            "frother_cleanings": u32(0xA8),
-            "times_flushed": u32(0xAC),
-            "frother_rinses": u32(0xB0),
-            "filter_rinses": u32(0xB4),
-            "filter_replacements": u32(0xB8),
-            "times_decalcified": u32(0xBC),
-            "app_deliveries": u32(0xC0),
-        },
-        "faults": {
-            "no_heat": u8(0xC4),
-            "ntc": u8(0xC5),
-            "brew_unit": u8(0xC6),
-            "motor_valve": u8(0xC7),
-            "system": u8(0xC8),
-        },
-        "decalc_counter": u32(0xCC),
-        "since_descale_msg": u32(0xD0),
-        "cleaning_counter_bu": u16(0xD6),
-        "cleaning_counter_foamer": u16(0xDC),
-        "filter_qty_ml": u32(0xE4),
-    }
-
-
-# Known Nivona CafeRomatica Model Codes
-NIVONA_MODEL_CATALOG = {
-    "0500": "Nivona CafeRomatica 520 / 530",
-    "0520": "Nivona CafeRomatica 520",
-    "0530": "Nivona CafeRomatica 530",
-    "0550": "Nivona CafeRomatica 550",
-    "0560": "Nivona CafeRomatica 560",
-    "0573": "Nivona CafeRomatica 7xx Series (EF573)",
-    "0646": "Nivona CafeRomatica 646",
-    "0656": "Nivona CafeRomatica 656",
-    "0660": "Nivona CafeRomatica 660",
-    "0670": "Nivona CafeRomatica 670",
-    "0680": "Nivona CafeRomatica 680",
-    "0698": "Nivona CafeRomatica 768 / 769 / 778 / 788",
-    "0756": "Nivona CafeRomatica 756",
-    "0757": "Nivona CafeRomatica 757",
-    "0758": "Nivona CafeRomatica 758",
-    "0759": "Nivona CafeRomatica 759",
-    "0767": "Nivona CafeRomatica 767",
-    "0768": "Nivona CafeRomatica 768",
-    "0769": "Nivona CafeRomatica 769",
-    "0777": "Nivona CafeRomatica 777",
-    "0778": "Nivona CafeRomatica 778",
-    "0779": "Nivona CafeRomatica 779",
-    "0788": "Nivona CafeRomatica 788",
-    "0789": "Nivona CafeRomatica 789",
-    "0790": "Nivona CafeRomatica 790",
-    "0795": "Nivona CafeRomatica 795",
-    "0830": "Nivona CafeRomatica 830",
-    "0831": "Nivona CafeRomatica 831",
-    "0841": "Nivona CafeRomatica 841",
-    "0842": "Nivona CafeRomatica 842",
-    "0845": "Nivona CafeRomatica 845",
-    "0858": "Nivona CafeRomatica 858",
-    "0859": "Nivona CafeRomatica 859",
-    "0877": "Nivona CafeRomatica 877",
-    "0930": "Nivona CafeRomatica 930",
-    "0960": "Nivona CafeRomatica 960",
-    "0970": "Nivona CafeRomatica 970",
-    "1030": "Nivona CafeRomatica 1030",
-    "1040": "Nivona CafeRomatica 1040",
-    "EF1040": "Nivona NIVO 8101 / 8103 (EF1040)",
-    "8101": "Nivona NIVO 8101",
-    "8103": "Nivona NIVO 8103",
-}
-
-# Nivona Error Codes (Eugster/Frismag AG specification)
-NIVONA_ERROR_CODES = {
-    1: {"name": "Thermoblock NTC Sensor Short/Open", "severity": "CRITICAL", "desc": "Temperature sensor coffee heater disconnected or defective"},
-    2: {"name": "Steam Heater NTC Sensor Short/Open", "severity": "CRITICAL", "desc": "Secondary heater sensor disconnected or defective"},
-    3: {"name": "Ceramic Valve NTC Sensor Defective", "severity": "WARNING", "desc": "Multiway valve temperature sensor faulty"},
-    5: {"name": "Thermoblock Heating Timeout", "severity": "CRITICAL", "desc": "Coffee heater failed to reach operating temperature within timeout"},
-    7: {"name": "NTC Sensor Malfunction", "severity": "WARNING", "desc": "Abnormal temperature delta or sensor curve mismatch"},
-    8: {"name": "Brew Unit Blocked / Encoder Fault", "severity": "CRITICAL", "desc": "Brew group mechanical jamming or motor microswitch failure"},
-    9: {"name": "Multi-way Valve Position Error", "severity": "CRITICAL", "desc": "Ceramic multi-way valve failed to index to target port"},
-    10: {"name": "Main Electronic Communication Error", "severity": "CRITICAL", "desc": "UART / I2C bus communication timeout on logic board"},
-    20: {"name": "Brew Unit Drive Bus Failure", "severity": "CRITICAL", "desc": "No communication with brewing unit motor controller"},
-    21: {"name": "Brew Unit Travel Time Exceeded", "severity": "WARNING", "desc": "Brew group drive took too long to complete cycle (gear wear or lubrication needed)"},
-}
-
-
-class NivonaDriver(BaseApplianceDriver):
-    """Nivona CafeRomatica appliance driver for SPECTRA (EFSP binary RJ12 + ASCII fallback)."""
+class NivonaDriver(NivonaSerialProtocolMixin, BaseApplianceDriver):
+    """Nivona CafeRomatica appliance driver for SPECTRA (Nivona serial binary RJ12 + ASCII fallback)."""
 
     vendor: str = "Nivona"
     name: str = "Nivona CafeRomatica Module"
@@ -229,98 +73,21 @@ class NivonaDriver(BaseApplianceDriver):
     )
 
     # ------------------------------------------------------------------
-    # EFSP Binary Wire Helpers
+    # Nivona Serial Binary Probe
     # ------------------------------------------------------------------
 
-    def _efsp_xfer(
-        self,
-        conn: Any,
-        pkt: bytes,
-        expected_len: int,
-        timeout: float = 0.6,
-        check_crc: bool = True,
-        retries: int = 1,
-        retry_delay: float = 0.1,
-    ) -> Optional[bytes]:
-        """Transmit an EFSP binary telegram and read the fixed-length response."""
-        if not (hasattr(conn, "write") and hasattr(conn, "read")):
-            return None
-        attempts = max(1, int(retries))
-        for attempt in range(attempts):
-            try:
-                if hasattr(conn, "drain_rx"):
-                    try:
-                        conn.drain_rx()
-                    except Exception:
-                        pass
-                elif hasattr(conn, "flush"):
-                    try:
-                        conn.flush()
-                    except Exception:
-                        pass
-                conn.write(pkt)
-                buf = bytearray()
-                eff_timeout = max(float(timeout), 0.12)
-                deadline = time.monotonic() + eff_timeout
-                first = True
-                got_nack = False
-                while len(buf) < expected_len:
-                    rem = deadline - time.monotonic()
-                    if rem <= 0:
-                        break
-                    chunk = conn.read(
-                        max(expected_len - len(buf), 64),
-                        timeout_sec=min(rem, min(eff_timeout, 0.25) if first else 0.12),
-                    )
-                    first = False
-                    if not chunk:
-                        if buf:
-                            # Allow one short grace wait if transfer is mid-frame
-                            if deadline - time.monotonic() <= 0:
-                                break
-                            continue
-                        break
-                    buf.extend(chunk)
-                    # Fast-exit on 3-byte unchecksummed NACK ('S' 'N' 'E') or
-                    # 4-byte checksummed NACK ('S' 'N' 0xB1 'E')
-                    if (
-                        len(buf) == 3
-                        and buf[0] == EFSP_START
-                        and buf[1] == EFSP_NACK
-                        and buf[2] == EFSP_END
-                    ) or (
-                        len(buf) == 4
-                        and buf[0] == EFSP_START
-                        and buf[1] == EFSP_NACK
-                        and buf[3] == EFSP_END
-                    ):
-                        got_nack = True
-                        break
-                if got_nack:
-                    return None
-                raw = bytes(buf)
-                if len(raw) >= expected_len:
-                    raw = raw[:expected_len]
-                    if not check_crc or verify_efsp_checksum(raw):
-                        return raw
-            except Exception:
-                pass
-            if attempt + 1 < attempts and retry_delay > 0:
-                time.sleep(retry_delay)
-        return None
-
-    def _efsp_probe(self, conn: Any) -> Optional[ApplianceIdentification]:
-        """Probe via authentic EFSP ReadProgramVersion ('SVE') + Ident ('SF') + Serial ('SEL')."""
-        ver_raw = self._efsp_xfer(
+    def _nsp_probe(self, conn: Any) -> Optional[ApplianceIdentification]:
+        """Probe via authentic Nivona serial ReadProgramVersion ('SVE') + Ident ('SF') + Serial ('SEL')."""
+        ver_raw = self._nsp_xfer(
             conn,
-            build_efsp_telegram(ord("V"), has_checksum=False),
+            build_nivona_telegram(ord("V"), has_checksum=False),
             expected_len=11,
             timeout=0.15,
             check_crc=False,
             retries=2,
             retry_delay=0.02,
         )
-        parsed = parse_efsp_program_version(ver_raw) if ver_raw else None
+        parsed = parse_nivona_program_version(ver_raw) if ver_raw else None
         if not parsed:
             return None
 
@@ -328,20 +95,27 @@ class NivonaDriver(BaseApplianceDriver):
 
         # ReadIdentification ('SF<chk>E' -> 20B)
         ident_str = ""
-        id_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("F")), expected_len=20, timeout=0.6, retries=3)
+        id_raw = self._nsp_xfer(conn, build_nivona_telegram(ord("F")), expected_len=20, timeout=0.6, retries=3)
         if id_raw and id_raw[1] == ord("F"):
             ident_str = id_raw[2:18].split(b"\x00", 1)[0].decode("ascii", errors="replace").rstrip("-").strip()
 
         # ReadSerialNumber ('SEL<chk>E' -> 25B)
         serial_str = ""
-        sn_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("L")), expected_len=25, timeout=0.6, retries=3)
+        sn_raw = self._nsp_xfer(conn, build_nivona_telegram(ord("E"), ord("L")), expected_len=25, timeout=0.6, retries=3)
         if sn_raw and sn_raw[1] == ord("E") and sn_raw[2] == ord("L"):
             serial_str = sn_raw[3:23].decode("ascii", errors="replace").strip("\x00 ")
 
-        # Resolve exact model: serial 3-digit prefix (e.g. '758573...' -> '0758') > ident > machine_type
+        # Resolve exact model: serial 3-digit prefix (e.g. '758573...' -> '0758') > catalog article > ident > machine_type
+        profile = get_nivona_family_profile(machine_type, sw_pkg)
         matched_model: Optional[str] = None
         if len(serial_str) >= 3 and serial_str[:3].isdigit():
             matched_model = NIVONA_MODEL_CATALOG.get(f"0{serial_str[:3]}")
+        if not matched_model and profile and ident_str:
+            cat_models = profile.get("models") or {}
+            for art_key, art_name in cat_models.items():
+                if art_key.rstrip("-").strip().upper() == ident_str.upper():
+                    matched_model = art_name
+                    break
         if not matched_model and ident_str:
             for code, title in NIVONA_MODEL_CATALOG.items():
                 if code.lstrip("0") and code.lstrip("0") in ident_str:
@@ -360,20 +134,25 @@ class NivonaDriver(BaseApplianceDriver):
             model=model_label,
             serial_number=serial_str or None,
             firmware_version=f"{ef_code} {sw_pkg}".strip(),
-            protocol_name=f"Eugster/Frismag EFSP Binary ({active_baud} 8N1)",
+            protocol_name=f"Nivona Serial Binary ({active_baud} 8N1)",
             raw_ident=raw_ident,
         )
         try:
-            setattr(conn, "_cached_efsp_ident", ident)
+            setattr(conn, "_cached_nsp_ident", ident)
             setattr(conn, "_cached_ef", ef_code)
+            setattr(conn, "_cached_nsp_mtype", machine_type)
+            setattr(conn, "_cached_nsp_sw_pkg", sw_pkg)
             setattr(conn, "_detected_vendor", "nivona")
         except Exception:
             pass
+        io_analog = ((profile or {}).get("io") or {}).get("analog") or {}
+        has_flow = any(v.get("kind") == "flow" for v in io_analog.values())
+        has_dual = any(v.get("id") in ("heater_steam", "heater_milk") for v in io_analog.values())
         self.capabilities = ApplianceCapabilities(
             has_live_sensors=True,
             has_thermal_sensors=True,
-            has_dual_heaters=False,
-            has_flowmeter=False,
+            has_dual_heaters=has_dual,
+            has_flowmeter=has_flow,
             has_beverage_counters=True,
             has_maintenance_counters=True,
             has_lifetime_metrics=True,
@@ -381,352 +160,6 @@ class NivonaDriver(BaseApplianceDriver):
             has_actuator_tests=False,
         )
         return ident
-
-    def _efsp_read_eeprom_block(self, conn: Any, block_num: int) -> Optional[bytes]:
-        """Read one 256-byte EEPROM block via EFSP ReadEepromBlock ('SER<blk><chk>E' -> 262B)."""
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("E"), ord("R"), bytes([block_num & 0xFF])),
-            expected_len=262,
-            timeout=1.0,
-            retries=3,
-        )
-        if raw and raw[1] == ord("E") and raw[2] == ord("R") and raw[3] == (block_num & 0xFF):
-            return raw[4:260]
-        return None
-
-    def _efsp_read_eeprom_block_old(self, conn: Any) -> Optional[bytes]:
-        """Read legacy 256-byte EEPROM block via EFSP ReadEepromBlockTelegramOld ('SRE' -> 260B, no checksum)."""
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("R"), has_checksum=False),
-            expected_len=260,
-            timeout=1.0,
-            check_crc=False,
-            retries=3,
-        )
-        if raw and raw[0] == EFSP_START and raw[1] == ord("R") and raw[-1] == EFSP_END:
-            return raw[2:258]
-        return None
-
-    def _efsp_read_analog(self, conn: Any, channel: int) -> Optional[int]:
-        """Read 16-bit big-endian analog channel via EFSP ReadAnalogIO ('SMA<ch><chk>E' -> 8B)."""
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("M"), ord("A"), bytes([channel & 0xFF])),
-            expected_len=8,
-            timeout=0.3,
-            retries=3,
-        )
-        if raw and raw[1] == ord("M") and raw[2] == ord("A") and raw[3] == (channel & 0xFF):
-            return (raw[4] << 8) | raw[5]
-        return None
-
-    def _efsp_read_digital(self, conn: Any, channel: int) -> Optional[int]:
-        """Read digital IO channel status via EFSP ReadDigitalIO ('SMI<ch><chk>E' -> 7B)."""
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("M"), ord("I"), bytes([channel & 0xFF])),
-            expected_len=7,
-            timeout=0.25,
-            retries=3,
-        )
-        if raw and raw[1] == ord("M") and raw[2] == ord("I") and raw[3] == (channel & 0xFF):
-            return raw[4]
-        return None
-
-    def _efsp_read_digital_feedback(self, conn: Any, channel: int) -> Optional[int]:
-        """Read digital actuator feedback channel via EFSP ReadDigitalFeedback ('SMF<ch><chk>E' -> 7B)."""
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("M"), ord("F"), bytes([channel & 0xFF])),
-            expected_len=7,
-            timeout=0.25,
-            retries=3,
-        )
-        if raw and raw[1] == ord("M") and raw[2] == ord("F") and raw[3] == (channel & 0xFF):
-            return raw[4]
-        return None
-
-    def _efsp_read_ascii_string(self, conn: Any, channel: int) -> Optional[str]:
-        """Read 32-byte NUL-terminated live ASCII string via EFSP ReadAsciiString ('SMS<ch><chk>E' -> 38B)."""
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("M"), ord("S"), bytes([channel & 0xFF])),
-            expected_len=38,
-            timeout=0.4,
-            retries=3,
-        )
-        if raw and raw[1] == ord("M") and raw[2] == ord("S") and raw[3] == (channel & 0xFF):
-            return raw[4:36].split(b"\x00", 1)[0].decode("ascii", errors="replace").strip()
-        return None
-
-    def _efsp_read_identification_number(self, conn: Any, id_type: int) -> Optional[bytes]:
-        """Read 32-byte module/GUID identification number via EFSP ReadIdentificationNumber ('SEA<u16 BE><chk>E' -> 39B)."""
-        payload = struct.pack(">H", id_type & 0xFFFF)
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("E"), ord("A"), payload),
-            expected_len=39,
-            timeout=0.6,
-            retries=3,
-        )
-        if raw and raw[1] == ord("E") and raw[2] == ord("A") and raw[3:5] == payload:
-            return raw[5:37]
-        return None
-
-    def _efsp_read_production_flag(self, conn: Any) -> Optional[Tuple[int, int]]:
-        """Read 2-byte production flags via EFSP ReadProductionFlag ('SEG<chk>E' -> 7B)."""
-        raw = self._efsp_xfer(
-            conn,
-            build_efsp_telegram(ord("E"), ord("G")),
-            expected_len=7,
-            timeout=0.4,
-            retries=3,
-        )
-        if raw and raw[1] == ord("E") and raw[2] == ord("G"):
-            return raw[3], raw[4]
-        return None
-
-    def efsp_set_baudrate(self, conn: Any, baudrate: int, option: int = 0) -> bool:
-        """
-        Negotiate UART baudrate via EFSP SetBaudrateTelegram ('S' 'R' <u32 BE baud> <u16 BE opt> <chk> 'E').
-        Switches the host serial port baudrate only after receiving a valid 4-byte ACK ('S' 'A' <chk> 'E').
-        """
-        target = int(baudrate)
-        if target not in self.supported_baudrates:
-            raise ValueError(f"Unsupported EFSP baudrate {target}; supported: {self.supported_baudrates}")
-        pkt = build_efsp_telegram(ord("R"), data=struct.pack(">IH", target, int(option) & 0xFFFF))
-        ack = self._efsp_xfer(conn, pkt, expected_len=4, timeout=0.4, check_crc=True, retries=2)
-        if not (ack and ack[1] == EFSP_ACK):
-            return False
-        if callable(getattr(conn, "set_baudrate", None)):
-            return bool(conn.set_baudrate(target))
-        return True
-
-    def efsp_read_eeprom_blocks(
-        self,
-        conn: Any,
-        block_indices: Optional[Iterable[int]] = None,
-    ) -> Dict[int, bytes]:
-        """Read specified 256-byte EFSP EEPROM blocks (default: blocks 0..15)."""
-        indices = list(range(16)) if block_indices is None else [int(i) for i in block_indices]
-        blocks: Dict[int, bytes] = {}
-        for blk in indices:
-            if 0 <= blk <= 255:
-                data = self._efsp_read_eeprom_block(conn, blk)
-                if data is not None:
-                    blocks[blk] = data
-        return blocks
-
-    def efsp_query_readonly(self, conn: Any, raw_cmd: str) -> Dict[str, Any]:
-        """
-        Safely execute ONLY read-only EFSP commands:
-        SVE, SF, SEL, SEQ, SEG, SRE, SER <blk>, SMA <ch>, SMI <ch>, SMF <ch>, SMS <ch>, SEA <idType>.
-        Rejects any write or actuator command with ValueError.
-        """
-        err_msg = (
-            "Only read-only EFSP commands (SVE, SF, SEL, SEQ, SEG, SRE, "
-            "SER <blk>, SMA <ch>, SMI <ch>, SMF <ch>, SMS <ch>, SEA <idType>) are permitted."
-        )
-        cmd_str = str(raw_cmd or "").strip()
-        if cmd_str.upper().startswith("EFSP:"):
-            cmd_str = cmd_str[5:].strip()
-        cmd_up = cmd_str.upper()
-        if not cmd_up:
-            raise ValueError(err_msg)
-
-        if cmd_up == "SVE":
-            ver_raw = self._efsp_xfer(
-                conn,
-                build_efsp_telegram(ord("V"), has_checksum=False),
-                expected_len=11,
-                timeout=0.15,
-                check_crc=False,
-                retries=2,
-                retry_delay=0.02,
-            )
-            prog_str = ""
-            if ver_raw:
-                prog_str = ver_raw[:11].decode("ascii", errors="replace").strip("\x00\r\n ")
-            parsed = parse_efsp_program_version(ver_raw) if ver_raw else None
-            return {
-                "cmd": "SVE",
-                "ok": bool(ver_raw),
-                "program_version": prog_str,
-                "machine_type": parsed[0] if parsed else "",
-                "software_package": parsed[1] if parsed else "",
-                "raw_hex": ver_raw.hex() if ver_raw else "",
-            }
-
-        if cmd_up == "SF":
-            id_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("F")), expected_len=20, timeout=0.6, retries=3)
-            model_id = ""
-            if id_raw and id_raw[1] == ord("F"):
-                model_id = id_raw[2:18].split(b"\x00", 1)[0].decode("ascii", errors="replace").rstrip("-").strip()
-            return {
-                "cmd": "SF",
-                "ok": bool(id_raw and id_raw[1] == ord("F")),
-                "model_id": model_id,
-                "raw_hex": id_raw.hex() if id_raw else "",
-            }
-
-        if cmd_up == "SEL":
-            sn_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("L")), expected_len=25, timeout=0.6, retries=3)
-            serial_str = ""
-            if sn_raw and sn_raw[1] == ord("E") and sn_raw[2] == ord("L"):
-                serial_str = sn_raw[3:23].decode("ascii", errors="replace").strip("\x00 ")
-            return {
-                "cmd": "SEL",
-                "ok": bool(sn_raw and sn_raw[1] == ord("E") and sn_raw[2] == ord("L")),
-                "serial_number": serial_str,
-                "raw_hex": sn_raw.hex() if sn_raw else "",
-            }
-
-        if cmd_up == "SEQ":
-            pcb_raw = self._efsp_xfer(conn, build_efsp_telegram(ord("E"), ord("Q")), expected_len=20, timeout=0.6, retries=3)
-            pcb_serial = ""
-            if pcb_raw and pcb_raw[1] == ord("E") and pcb_raw[2] == ord("Q"):
-                pcb_serial = pcb_raw[3:18].decode("ascii", errors="replace").strip("\x00 ")
-            return {
-                "cmd": "SEQ",
-                "ok": bool(pcb_raw and pcb_raw[1] == ord("E") and pcb_raw[2] == ord("Q")),
-                "pcb_serial": pcb_serial,
-                "raw_hex": pcb_raw.hex() if pcb_raw else "",
-            }
-
-        if cmd_up == "SEG":
-            flags = self._efsp_read_production_flag(conn)
-            return {
-                "cmd": "SEG",
-                "ok": flags is not None,
-                "d0": flags[0] if flags is not None else None,
-                "d1": flags[1] if flags is not None else None,
-                "raw_hex": bytes(flags).hex() if flags is not None else "",
-            }
-
-        if cmd_up == "SRE":
-            block = self._efsp_read_eeprom_block_old(conn)
-            return {
-                "cmd": "SRE",
-                "ok": block is not None,
-                "block": 0,
-                "legacy": True,
-                "byte_count": len(block) if block is not None else 0,
-                "block_hex": block.hex() if block is not None else "",
-                "raw_hex": block.hex() if block is not None else "",
-            }
-
-        m = re.fullmatch(r"(SER|SMA|SMI|SMF|SMS|SEA)(?:[\s:]+|\()([0-9A-FX]+)\)?", cmd_up)
-        if not m:
-            raise ValueError(err_msg)
-
-        op, arg = m.group(1), m.group(2)
-        try:
-            if arg.startswith("0X") or any(c in "ABCDEF" for c in arg):
-                idx = int(arg, 16)
-            else:
-                idx = int(arg, 10)
-        except ValueError as exc:
-            raise ValueError(err_msg) from exc
-
-        max_idx = 0xFFFF if op == "SEA" else 255
-        if not (0 <= idx <= max_idx):
-            raise ValueError(f"{op} index {idx} out of range (0..{max_idx}).")
-
-        if op == "SER":
-            block = self._efsp_read_eeprom_block(conn, idx)
-            return {
-                "cmd": f"SER {idx}",
-                "ok": block is not None,
-                "block": idx,
-                "byte_count": len(block) if block is not None else 0,
-                "block_hex": block.hex() if block is not None else "",
-                "raw_hex": block.hex() if block is not None else "",
-            }
-
-        if op == "SEA":
-            id_bytes = self._efsp_read_identification_number(conn, idx)
-            ascii_val = ""
-            if id_bytes is not None:
-                ascii_val = id_bytes.split(b"\x00", 1)[0].decode("ascii", errors="replace").strip()
-            return {
-                "cmd": f"SEA {idx}",
-                "ok": id_bytes is not None,
-                "id_type": idx,
-                "identification_ascii": ascii_val,
-                "raw_hex": id_bytes.hex() if id_bytes is not None else "",
-            }
-
-        if op == "SMS":
-            text = self._efsp_read_ascii_string(conn, idx)
-            return {
-                "cmd": f"SMS {idx}",
-                "ok": text is not None,
-                "channel": idx,
-                "text": text if text is not None else "",
-                "label": f"ASCII String {idx}",
-            }
-
-        if op == "SMF":
-            fb_val = self._efsp_read_digital_feedback(conn, idx)
-            return {
-                "cmd": f"SMF {idx}",
-                "ok": fb_val is not None,
-                "channel": idx,
-                "state": (1 if fb_val else 0) if fb_val is not None else None,
-                "raw": fb_val,
-                "label": f"Digital Feedback {idx}",
-            }
-
-        if op == "SMA":
-            val = self._efsp_read_analog(conn, idx)
-            decoded: Any = val
-            unit = "raw"
-            label = f"Analog Channel {idx}"
-            if val is not None:
-                if idx == 1:
-                    decoded = round(val / 10.0, 1)
-                    unit = "°C"
-                    label = "Coffee Thermoblock NTC"
-                elif idx == 10:
-                    decoded = val
-                    unit = "mV"
-                    label = "Logic 5V Rail"
-                elif idx == 11:
-                    decoded = val
-                    unit = "mV"
-                    label = "Actuator 24V Bus"
-                elif idx == 12:
-                    decoded = val
-                    unit = "V"
-                    label = "Mains AC Voltage"
-            return {
-                "cmd": f"SMA {idx}",
-                "ok": val is not None,
-                "channel": idx,
-                "raw_u16": val,
-                "decoded_value": decoded,
-                "unit": unit,
-                "label": label,
-            }
-
-        # SMI
-        digital_labels = {
-            3: "Brew Group Lock",
-            7: "Drip Tray",
-            9: "Pre-Ground Chute",
-            11: "Water Tank",
-        }
-        d_val = self._efsp_read_digital(conn, idx)
-        return {
-            "cmd": f"SMI {idx}",
-            "ok": d_val is not None,
-            "channel": idx,
-            "state": (1 if d_val else 0) if d_val is not None else None,
-            "raw": d_val,
-            "label": digital_labels.get(idx, f"Digital Channel {idx}"),
-        }
 
     # ------------------------------------------------------------------
     # BLE H* Binary Transport Helpers (AD00 / AD03 TX / AD02 Notify)
@@ -741,7 +174,7 @@ class NivonaDriver(BaseApplianceDriver):
         )
 
     def ble_query_readonly(self, conn: Any, raw_cmd: str) -> Dict[str, Any]:
-        """Execute a strictly read-only Eugster BLE H* diagnostic command."""
+        """Execute a strictly read-only Nivona BLE H* diagnostic command."""
         if not self._is_ble_conn(conn):
             return {"ok": False, "error": "Active connection is not a Nivona BLE H* transport."}
         return _ble_query_readonly(conn, raw_cmd)
@@ -754,7 +187,7 @@ class NivonaDriver(BaseApplianceDriver):
             return None
 
         ver_str = conn.ble_read_version() or ""
-        parsed = parse_efsp_program_version(ver_str.encode("ascii", errors="ignore")) if ver_str else None
+        parsed = parse_nivona_program_version(ver_str.encode("ascii", errors="ignore")) if ver_str else None
         machine_type = parsed[0] if parsed else ""
         sw_pkg = parsed[1] if parsed else ver_str
 
@@ -783,11 +216,11 @@ class NivonaDriver(BaseApplianceDriver):
             model=model_label,
             serial_number=serial_str or None,
             firmware_version=f"{ef_code} {sw_pkg}".strip(),
-            protocol_name="Eugster/Frismag BLE H* Protocol",
+            protocol_name="Nivona BLE H* Protocol",
             raw_ident=raw_ident or ef_code,
         )
         try:
-            setattr(conn, "_cached_efsp_ident", ident)
+            setattr(conn, "_cached_nsp_ident", ident)
             setattr(conn, "_cached_ef", ef_code)
             setattr(conn, "_detected_vendor", "nivona")
         except Exception:
@@ -814,7 +247,7 @@ class NivonaDriver(BaseApplianceDriver):
         """Read live process status (HX) and care progress (HR 600..641) over BLE H*."""
         if not self._is_ble_conn(conn):
             return None
-        cached_ident = ident or getattr(conn, "_cached_efsp_ident", None)
+        cached_ident = ident or getattr(conn, "_cached_nsp_ident", None)
         if cached_ident is None:
             cached_ident = self._ble_probe(conn)
         if cached_ident is None:
@@ -1019,20 +452,28 @@ class NivonaDriver(BaseApplianceDriver):
     def probe(self, conn: Any) -> Optional[ApplianceIdentification]:
         """
         Probe interface for Nivona identification.
-        1. Eugster/Frismag BLE H* binary protocol (when connected over ble://).
-        2. Authentic EFSP binary ReadProgramVersion ('SVE') over RJ12.
+        1. Nivona BLE H* binary protocol (when connected over ble://).
+        2. Authentic Nivona serial binary ReadProgramVersion ('SVE') over RJ12.
         3. Legacy / Demo cleartext ASCII fallback ('TY:' / 'RE:0000').
         """
         try:
             if self._is_ble_conn(conn):
                 ble_ident = self._ble_probe(conn)
                 if ble_ident is not None:
+                    try:
+                        setattr(conn, "_cached_ident", ble_ident)
+                    except Exception:
+                        pass
                     return ble_ident
                 return None
 
-            efsp_ident = self._efsp_probe(conn)
-            if efsp_ident is not None:
-                return efsp_ident
+            nsp_ident = self._nsp_probe(conn)
+            if nsp_ident is not None:
+                try:
+                    setattr(conn, "_cached_ident", nsp_ident)
+                except Exception:
+                    pass
+                return nsp_ident
 
             # Legacy / Demo ASCII check: TY: command
             resp = self._query_ascii(conn, "TY:", timeout=1.0)
@@ -1051,13 +492,18 @@ class NivonaDriver(BaseApplianceDriver):
                     is_nivona = True
 
                 if is_nivona:
-                    return ApplianceIdentification(
+                    ascii_ident = ApplianceIdentification(
                         vendor="Nivona",
                         model=matched_model or f"Nivona CafeRomatica ({raw_ident})",
                         firmware_version=raw_ident,
-                        protocol_name="Eugster/Frismag AG Cleartext ASCII",
+                        protocol_name="Nivona Cleartext ASCII",
                         raw_ident=raw_ident,
                     )
+                    try:
+                        setattr(conn, "_cached_ident", ascii_ident)
+                    except Exception:
+                        pass
+                    return ascii_ident
                 # Valid TY: response from a non-Nivona machine (e.g. Jura optical) — don't waste 0.8s on RE:0000
                 return None
 
@@ -1072,7 +518,7 @@ class NivonaDriver(BaseApplianceDriver):
                             model=model_title,
                             serial_number=val,
                             firmware_version=code,
-                            protocol_name="Eugster/Frismag AG EEPROM Mode",
+                            protocol_name="Nivona EEPROM Mode",
                             raw_ident=val,
                         )
         except Exception:
@@ -1080,31 +526,16 @@ class NivonaDriver(BaseApplianceDriver):
 
         return None
 
-    def _read_live_sensors_efsp(
+    def _read_live_sensors_nivona_serial(
         self,
         conn: Any,
         fast_poll: bool = False,
         ident: Optional[ApplianceIdentification] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Read live analog/digital sensors via EFSP Monitoring ('SMA' / 'SMI')."""
-        tb_raw = self._efsp_read_analog(conn, 1)
-        if tb_raw is None:
-            return None
-
-        self.capabilities = ApplianceCapabilities(
-            has_live_sensors=True,
-            has_thermal_sensors=True,
-            has_dual_heaters=False,
-            has_flowmeter=False,
-            has_beverage_counters=True,
-            has_maintenance_counters=True,
-            has_lifetime_metrics=True,
-            has_active_alerts=True,
-            has_actuator_tests=False,
-        )
-
+        """Read live analog/digital sensors via Nivona serial Monitoring ('SMA' / 'SMI'), catalog-driven per EF family."""
         ef_code = ""
-        cached_ident = ident or getattr(conn, "_cached_efsp_ident", None)
+        sw_pkg = str(getattr(conn, "_cached_nsp_sw_pkg", "") or "")
+        cached_ident = ident or getattr(conn, "_cached_nsp_ident", None)
         if cached_ident is not None:
             for cand_txt in (
                 getattr(cached_ident, "ef_code", ""),
@@ -1127,54 +558,360 @@ class NivonaDriver(BaseApplianceDriver):
             cached_ef = str(getattr(conn, "_cached_ef", "") or "").strip()
             if cached_ef:
                 ef_code = cached_ef.upper() if cached_ef.upper().startswith("EF") else f"EF{cached_ef.lstrip('0') or cached_ef}"
-        if not ef_code and not getattr(conn, "_efsp_sve_probed", False):
+        if not ef_code and not getattr(conn, "_nsp_sve_probed", False):
             try:
-                setattr(conn, "_efsp_sve_probed", True)
+                setattr(conn, "_nsp_sve_probed", True)
             except Exception:
                 pass
-            ver_raw = self._efsp_xfer(
+            ver_raw = self._nsp_xfer(
                 conn,
-                build_efsp_telegram(ord("V"), has_checksum=False),
+                build_nivona_telegram(ord("V"), has_checksum=False),
                 expected_len=11,
                 timeout=0.3,
                 check_crc=False,
             )
-            parsed_ver = parse_efsp_program_version(ver_raw) if ver_raw else None
+            parsed_ver = parse_nivona_program_version(ver_raw) if ver_raw else None
             if parsed_ver:
-                mtype, _ = parsed_ver
+                mtype, sw_pkg = parsed_ver
                 ef_code = f"EF{mtype.lstrip('0') or mtype}"
                 try:
                     setattr(conn, "_cached_ef", ef_code)
+                    setattr(conn, "_cached_nsp_mtype", mtype)
+                    setattr(conn, "_cached_nsp_sw_pkg", sw_pkg)
                 except Exception:
                     pass
         if not ef_code:
             ef_code = "EF573"
 
-        # On EF573, Analog[1] is coffee thermoblock temperature in 0.1 °C units (e.g. 667 -> 66.7 °C)
+        profile = get_nivona_family_profile(ef_code, sw_pkg)
+        io_analog: Dict[str, Dict[str, Any]] = ((profile or {}).get("io") or {}).get("analog") or {}
+        io_digital: Dict[str, Dict[str, Any]] = ((profile or {}).get("io") or {}).get("digital") or {}
+
+        # Primary NTC channel (ch 0 on classic AVR 0507/0571/0691; ch 1 on STM32/NIVO)
+        ntc_ch = 1
+        for ch_s, meta in io_analog.items():
+            if meta.get("id") == "heater_coffee":
+                ntc_ch = int(ch_s)
+                break
+
+        tb_raw = self._nsp_read_analog(conn, ntc_ch)
+        if tb_raw is None:
+            return None
+
+        has_flow_cap = any(m.get("kind") == "flow" for m in io_analog.values())
+        has_dual_cap = any(m.get("id") in ("heater_steam", "heater_milk") for m in io_analog.values())
+        has_bean_cap = any(m.get("id") in ("bean_hopper", "bean_level") for m in io_digital.values())
+        has_valve_cap = any(m.get("id") == "valve_pos" for m in io_analog.values())
+        has_bu_pos_cap = any(m.get("id") == "bu_pos" for m in io_analog.values())
+
+        self.capabilities = ApplianceCapabilities(
+            has_live_sensors=True,
+            has_thermal_sensors=True,
+            has_dual_heaters=has_dual_cap,
+            has_flowmeter=has_flow_cap,
+            has_beverage_counters=True,
+            has_maintenance_counters=True,
+            has_lifetime_metrics=True,
+            has_active_alerts=True,
+            has_actuator_tests=False,
+        )
+
+        # Coffee Thermoblock NTC (0.1 °C/LSB on STM32/NIVO; verify range 0..2000)
         temp_c = round(tb_raw / 10.0, 1) if 0 < tb_raw < 2000 else None
-        v5_mv = self._efsp_read_analog(conn, 10) if not fast_poll else None
-        v24_mv = self._efsp_read_analog(conn, 11) if not fast_poll else None
-        mains_v = self._efsp_read_analog(conn, 12) if not fast_poll else None
-
-        # Verified EF573 Digital IO switches (SMI, active-high 1 = OK / Seated / Closed):
-        #   D11 = Water Tank, D07 = Drip Tray, D03 = Brew Group Lock, D09 = Pre-Ground Chute
-        d_tank = self._efsp_read_digital(conn, 11)
-        d_tray = self._efsp_read_digital(conn, 7)
-        d_brew = self._efsp_read_digital(conn, 3)
-        d_chute = self._efsp_read_digital(conn, 9)
-
-        digital_states: Dict[int, int] = {}
-        for ch, val in ((3, d_brew), (7, d_tray), (9, d_chute), (11, d_tank)):
-            if val is not None:
-                digital_states[ch] = val
-
-        tank_ok = (d_tank == 1) if d_tank is not None else True
-        tray_ok = (d_tray == 1) if d_tray is not None else True
-        brew_ok = (d_brew == 1) if d_brew is not None else True
-        chute_closed = (d_chute == 1) if d_chute is not None else True
-
         temp_ok = (15.0 <= temp_c <= 130.0) if temp_c is not None else False
-        switches_ok = tank_ok and tray_ok and brew_ok and chute_closed
+
+        sensors: List[Dict[str, Any]] = [
+            {
+                "id": "heater_coffee",
+                "name": "Coffee Thermoblock",
+                "status": f"{temp_c:.1f} °C" if temp_c is not None else "No Reply",
+                "ok": temp_ok,
+                "badge": f"{temp_c:.1f} °C" if temp_c is not None else "NO FRAME",
+                "details": f"Nivona Serial ReadAnalogIO({ntc_ch}) raw={tb_raw} (0.1 °C/LSB)",
+                "icon": "☕",
+                "value": temp_c,
+                "unit": "°C",
+            }
+        ]
+
+        analog_raw_tokens: List[str] = [f"A{ntc_ch}={tb_raw}"]
+        flow_volume_ml = 0.0
+        flow_rate_ml_s = 0.0
+        steam_temp_c: Optional[float] = None
+
+        # Tier slow-changing power rails (3.3V / 5V / 24V / mains AC): query on tick 0
+        # and every 5th poll tick, reusing cached values on intermediate ticks while
+        # keeping all dynamic sensors (NTC, flow, brew unit, switches) polled every tick.
+        _static_rail_ids = frozenset({
+            "rail_3v", "rail_display_3v", "rail_main_3v",
+            "rail_5v", "rail_niso_5v", "rail_display_5v", "rail_power_5v",
+            "rail_24v", "mains_ac",
+        })
+        poll_tick = int(getattr(conn, "_nsp_live_poll_tick", 0))
+        try:
+            setattr(conn, "_nsp_live_poll_tick", poll_tick + 1)
+        except Exception:
+            pass
+        poll_static_rails = (poll_tick % 5 == 0)
+        rail_cache = getattr(conn, "_nsp_static_rail_cache", None)
+        if not isinstance(rail_cache, dict):
+            rail_cache = {}
+            try:
+                setattr(conn, "_nsp_static_rail_cache", rail_cache)
+            except Exception:
+                pass
+
+        if io_analog:
+            # Poll family-accurate analog channels from IO-Map
+            for ch_s, meta in sorted(io_analog.items(), key=lambda kv: int(kv[0])):
+                ch = int(ch_s)
+                if ch == ntc_ch:
+                    continue
+                sid = meta.get("id", f"analog_{ch}")
+                kind = meta.get("kind", "")
+                # In fast_poll, only read dynamic brew channels (current/flow/secondary NTC/power)
+                if fast_poll and kind not in ("current", "flow", "ntc", "power"):
+                    continue
+                # Skip pulse-length and redundant load-only mains channel in normal live view
+                if sid in ("flow_pulse_len", "mains_ac_load", "heater_milk_dt", "ntc_2_dt"):
+                    continue
+                is_static_rail = (sid in _static_rail_ids or kind == "voltage")
+                if is_static_rail and not poll_static_rails and ch in rail_cache:
+                    val = rail_cache[ch]
+                else:
+                    val = self._nsp_read_analog(conn, ch, retries=1, timeout=0.12)
+                    if is_static_rail and val is not None:
+                        rail_cache[ch] = val
+                if val is None:
+                    continue
+                analog_raw_tokens.append(f"A{ch}={val}")
+                fac = float(meta.get("factor", 1.0) or 1.0)
+                unit = meta.get("unit", "")
+                scaled = round(val * fac, 2 if fac < 0.1 else 1) if fac != 1.0 else val
+                if sid == "flow_volume":
+                    flow_volume_ml = float(scaled)
+                elif sid == "flow_rate":
+                    flow_rate_ml_s = round(float(scaled) / 60.0, 2) if unit == "ml/min" else float(scaled)
+                elif sid in ("heater_steam", "heater_milk") and 0 < val < 2000:
+                    steam_temp_c = round(val / 10.0, 1)
+                    scaled = steam_temp_c
+
+                ok = True
+                icon = "📊"
+                if kind == "ntc":
+                    ok = 10.0 <= float(scaled) <= 160.0
+                    icon = "🔥"
+                elif kind == "current":
+                    ok = int(val) < 3500
+                    icon = "⚙️"
+                elif kind == "flow":
+                    icon = "🌊"
+                elif kind == "power":
+                    ok = 0 <= float(scaled) <= 100
+                    icon = "🔥"
+                elif sid in ("rail_display_3v", "rail_main_3v", "rail_3v"):
+                    ok = 2.9 <= float(scaled) <= 3.6
+                    icon = "⚡"
+                elif sid in ("rail_5v", "rail_niso_5v", "rail_display_5v", "rail_power_5v"):
+                    ok = 4.5 <= float(scaled) <= 5.5
+                    icon = "⚡"
+                elif sid == "rail_24v":
+                    ok = 18.0 <= float(scaled) <= 30.0
+                    icon = "🔋"
+                elif sid == "mains_ac":
+                    ok = 100 <= float(scaled) <= 255
+                    icon = "🔌"
+                elif kind == "position":
+                    icon = "🧭"
+
+                status_txt = f"{scaled} {unit}".strip()
+                sensors.append({
+                    "id": sid,
+                    "name": meta.get("name", f"Analog Channel {ch}"),
+                    "status": status_txt,
+                    "ok": ok,
+                    "badge": status_txt,
+                    "details": f"Nivona Serial ReadAnalogIO({ch}) raw={val} ({meta.get('keyword', '')})",
+                    "icon": icon,
+                    "value": scaled,
+                    "unit": unit,
+                })
+        else:
+            # Fallback EF573 analog channels (used when nivona_serial_catalog.json is absent)
+            def _read_static_rail(ch_num: int) -> Optional[int]:
+                if fast_poll:
+                    return None
+                if not poll_static_rails and ch_num in rail_cache:
+                    return rail_cache[ch_num]
+                v = self._nsp_read_analog(conn, ch_num)
+                if v is not None:
+                    rail_cache[ch_num] = v
+                return v
+
+            v5_mv = _read_static_rail(10)
+            v24_mv = _read_static_rail(11)
+            mains_v = _read_static_rail(12)
+            analog_raw_tokens.extend([f"A10={v5_mv}", f"A11={v24_mv}", f"A12={mains_v}"])
+            if v5_mv is not None:
+                sensors.append({
+                    "id": "rail_5v",
+                    "name": "Logic 5V Rail",
+                    "status": f"{v5_mv / 1000.0:.2f} V",
+                    "ok": 4500 <= v5_mv <= 5500,
+                    "badge": f"{v5_mv / 1000.0:.2f} V",
+                    "details": f"Nivona Serial ReadAnalogIO(10) raw={v5_mv} mV",
+                    "icon": "⚡",
+                    "value": round(v5_mv / 1000.0, 2),
+                    "unit": "V",
+                })
+            if v24_mv is not None:
+                sensors.append({
+                    "id": "rail_24v",
+                    "name": "Actuator 24V Bus",
+                    "status": f"{v24_mv / 1000.0:.2f} V",
+                    "ok": 18000 <= v24_mv <= 30000,
+                    "badge": f"{v24_mv / 1000.0:.2f} V",
+                    "details": f"Nivona Serial ReadAnalogIO(11) raw={v24_mv} mV",
+                    "icon": "🔋",
+                    "value": round(v24_mv / 1000.0, 2),
+                    "unit": "V",
+                })
+            if mains_v is not None:
+                sensors.append({
+                    "id": "mains_ac",
+                    "name": "Mains AC Voltage",
+                    "status": f"{mains_v} V AC",
+                    "ok": 100 <= mains_v <= 255,
+                    "badge": f"{mains_v} V",
+                    "details": f"Nivona Serial ReadAnalogIO(12) raw={mains_v} V",
+                    "icon": "🔌",
+                    "value": mains_v,
+                    "unit": "V",
+                })
+
+        # Digital IO switches (SMI) — catalog-driven per EF family with EF573 fallback
+        switches: List[Dict[str, Any]] = []
+        alerts: List[Dict[str, Any]] = []
+        digital_states: Dict[int, int] = {}
+        switches_ok = True
+
+        if io_digital:
+            for ch_s, meta in sorted(io_digital.items(), key=lambda kv: int(kv[0])):
+                ch = int(ch_s)
+                grp = meta.get("group", "safety")
+                if fast_poll and grp == "actuator":
+                    continue
+                d_val = self._nsp_read_digital(conn, ch, retries=1, timeout=0.12)
+                if d_val is None:
+                    continue
+                digital_states[ch] = d_val
+                sid = meta.get("id", f"digital_{ch}")
+                name = meta.get("name", f"Digital Channel {ch}")
+                icon = meta.get("icon", "🔘")
+                ok_when = int(meta.get("ok_when", 1))
+                if grp == "actuator":
+                    active = bool(d_val)
+                    switches.append({
+                        "id": sid,
+                        "name": name,
+                        "status": "Active / ON" if active else "Idle / OFF",
+                        "ok": True,
+                        "badge": "ON" if active else "OFF",
+                        "details": f"Nivona Serial ReadDigitalIO({ch}) = {d_val} ({meta.get('keyword', '')})",
+                        "icon": icon,
+                    })
+                else:
+                    # Nivona STM32 boards (verified live on NICR-790C SMI(7)) may return
+                    # non-zero multi-state values (e.g. 1 or 2) when a switch is OK/present.
+                    is_ok = (d_val != 0) if ok_when == 1 else (d_val == 0)
+                    is_blocking = sid in ("water_tank", "drip_tray", "brew_group", "powder_chute")
+                    fail_badges = {
+                        "water_tank": ("Full / Seated", "Empty / Removed", "REFILL"),
+                        "drip_tray": ("Inserted", "Tray Missing / Out", "MISSING"),
+                        "drip_tray_full": ("OK / Not Full", "Tray Full", "FULL"),
+                        "brew_group": ("Locked in Place", "Brew Group Unlocked / Out", "MISSING"),
+                        "powder_chute": ("Closed", "Lid Open", "OPEN"),
+                        "bean_hopper": ("Closed", "Hopper Lid Open", "OPEN"),
+                        "bean_level": ("OK / Beans Present", "Refill Beans", "REFILL"),
+                    }
+                    ok_txt, fail_txt, fail_badge = fail_badges.get(sid, ("OK / Nominal", "Triggered / Open", "CHECK"))
+                    if not is_ok:
+                        if is_blocking:
+                            switches_ok = False
+                        alerts.append({
+                            "name": f"{name}: {fail_txt}",
+                            "details": f"Nivona Serial ReadDigitalIO({ch}) = {d_val} (expected {ok_when})",
+                            "blocking": is_blocking,
+                        })
+                    switches.append({
+                        "id": sid,
+                        "name": name,
+                        "status": ok_txt if is_ok else fail_txt,
+                        "ok": is_ok,
+                        "badge": "OK" if is_ok else fail_badge,
+                        "details": f"Nivona Serial ReadDigitalIO({ch}) = {d_val} ({meta.get('keyword', '')})",
+                        "icon": icon,
+                    })
+        else:
+            d_tank = self._nsp_read_digital(conn, 11)
+            d_tray = self._nsp_read_digital(conn, 7)
+            d_brew = self._nsp_read_digital(conn, 3)
+            d_chute = self._nsp_read_digital(conn, 9)
+            for ch, val in ((3, d_brew), (7, d_tray), (9, d_chute), (11, d_tank)):
+                if val is not None:
+                    digital_states[ch] = val
+            tank_ok = (d_tank != 0) if d_tank is not None else False
+            tray_ok = (d_tray != 0) if d_tray is not None else False
+            brew_ok = (d_brew != 0) if d_brew is not None else False
+            chute_closed = (d_chute != 0) if d_chute is not None else False
+            switches_ok = tank_ok and tray_ok and brew_ok and chute_closed
+            switches.extend([
+                {
+                    "id": "water_tank",
+                    "name": "Water Tank Float Switch",
+                    "status": "No Reply" if d_tank is None else ("Full / Seated" if tank_ok else "Empty / Removed"),
+                    "ok": tank_ok,
+                    "badge": "NO REPLY" if d_tank is None else ("OK" if tank_ok else "REFILL"),
+                    "details": f"Nivona Serial ReadDigitalIO(11) = {d_tank}",
+                    "icon": "💧",
+                },
+                {
+                    "id": "drip_tray",
+                    "name": "Drip Tray Sensor",
+                    "status": "No Reply" if d_tray is None else ("Inserted" if tray_ok else "Tray Missing / Out"),
+                    "ok": tray_ok,
+                    "badge": "NO REPLY" if d_tray is None else ("OK" if tray_ok else "MISSING"),
+                    "details": f"Nivona Serial ReadDigitalIO(7) = {d_tray}",
+                    "icon": "📥",
+                },
+                {
+                    "id": "brew_group",
+                    "name": "Brew Group Presence Switch",
+                    "status": "No Reply" if d_brew is None else ("Locked in Place" if brew_ok else "Brew Group Unlocked / Out"),
+                    "ok": brew_ok,
+                    "badge": "NO REPLY" if d_brew is None else ("OK" if brew_ok else "MISSING"),
+                    "details": f"Nivona Serial ReadDigitalIO(3) = {d_brew}",
+                    "icon": "⚙️",
+                },
+                {
+                    "id": "powder_chute",
+                    "name": "Pre-Ground Coffee Chute",
+                    "status": "No Reply" if d_chute is None else ("Closed" if chute_closed else "Lid Open"),
+                    "ok": chute_closed,
+                    "badge": "NO REPLY" if d_chute is None else ("OK" if chute_closed else "OPEN"),
+                    "details": f"Nivona Serial ReadDigitalIO(9) = {d_chute}",
+                    "icon": "🥄",
+                },
+            ])
+            if d_tank is not None and not tank_ok:
+                alerts.append({"name": "Water Tank Empty / Removed", "details": "Refill or seat water tank", "blocking": True})
+            if d_tray is not None and not tray_ok:
+                alerts.append({"name": "Drip Tray Missing / Out", "details": "Insert drip tray", "blocking": True})
+            if d_brew is not None and not brew_ok:
+                alerts.append({"name": "Brew Group Unlocked / Out", "details": "Seat and lock brew group", "blocking": True})
+            if d_chute is not None and not chute_closed:
+                alerts.append({"name": "Pre-Ground Coffee Chute Open", "details": "Close pre-ground coffee lid", "blocking": True})
+
         ready_ok = temp_ok and (temp_c is not None and temp_c >= 60.0) and switches_ok
         if not switches_ok:
             readiness = "Service Required"
@@ -1185,160 +922,67 @@ class NivonaDriver(BaseApplianceDriver):
         else:
             readiness = "Check Sensor"
 
-        switches: List[Dict[str, Any]] = [
-            {
-                "id": "water_tank",
-                "name": "Water Tank Float Switch",
-                "status": "Full / Seated" if tank_ok else "Empty / Removed",
-                "ok": tank_ok,
-                "badge": "OK" if tank_ok else "REFILL",
-                "details": f"EFSP ReadDigitalIO(11) = {d_tank}",
-                "icon": "💧",
-            },
-            {
-                "id": "drip_tray",
-                "name": "Drip Tray Sensor",
-                "status": "Inserted" if tray_ok else "Tray Missing / Out",
-                "ok": tray_ok,
-                "badge": "OK" if tray_ok else "MISSING",
-                "details": f"EFSP ReadDigitalIO(7) = {d_tray}",
-                "icon": "📥",
-            },
-            {
-                "id": "brew_group",
-                "name": "Brew Group Presence Switch",
-                "status": "Locked in Place" if brew_ok else "Brew Group Unlocked / Out",
-                "ok": brew_ok,
-                "badge": "OK" if brew_ok else "MISSING",
-                "details": f"EFSP ReadDigitalIO(3) = {d_brew}",
-                "icon": "⚙️",
-            },
-            {
-                "id": "powder_chute",
-                "name": "Pre-Ground Coffee Chute",
-                "status": "Closed" if chute_closed else "Lid Open",
-                "ok": chute_closed,
-                "badge": "OK" if chute_closed else "OPEN",
-                "details": f"EFSP ReadDigitalIO(9) = {d_chute}",
-                "icon": "🥄",
-            },
-            {
-                "id": "machine_ready",
-                "name": "Appliance Operating State",
-                "status": (
-                    "Ready / Nominal (EFSP Live)"
-                    if ready_ok
-                    else ("Not Ready (Check Contacts)" if not switches_ok else f"Heating / Standby ({temp_c} °C)")
-                ),
-                "ok": ready_ok,
-                "badge": "READY" if ready_ok else ("CHECK" if not switches_ok else "HEATING"),
-                "details": f"EFSP Analog[1]={tb_raw} ({temp_c} °C), D11={d_tank}, D07={d_tray}, D03={d_brew}, D09={d_chute}",
-                "icon": "☕",
-            },
-        ]
-
-        sensors: List[Dict[str, Any]] = [
-            {
-                "id": "heater_coffee",
-                "name": "Coffee Thermoblock",
-                "status": f"{temp_c:.1f} °C" if temp_c is not None else "No Reply",
-                "ok": temp_ok,
-                "badge": f"{temp_c:.1f} °C" if temp_c is not None else "NO FRAME",
-                "details": f"EFSP ReadAnalogIO(1) raw={tb_raw} (0.1 °C/LSB)",
-                "icon": "☕",
-                "value": temp_c,
-                "unit": "°C",
-            }
-        ]
-        if v5_mv is not None:
-            sensors.append({
-                "id": "rail_5v",
-                "name": "Logic 5V Rail",
-                "status": f"{v5_mv / 1000.0:.2f} V",
-                "ok": 4500 <= v5_mv <= 5500,
-                "badge": f"{v5_mv / 1000.0:.2f} V",
-                "details": f"EFSP ReadAnalogIO(10) raw={v5_mv} mV",
-                "icon": "⚡",
-                "value": round(v5_mv / 1000.0, 2),
-                "unit": "V",
-            })
-        if v24_mv is not None:
-            sensors.append({
-                "id": "rail_24v",
-                "name": "Actuator 24V Bus",
-                "status": f"{v24_mv / 1000.0:.2f} V",
-                "ok": 18000 <= v24_mv <= 30000,
-                "badge": f"{v24_mv / 1000.0:.2f} V",
-                "details": f"EFSP ReadAnalogIO(11) raw={v24_mv} mV",
-                "icon": "🔋",
-                "value": round(v24_mv / 1000.0, 2),
-                "unit": "V",
-            })
-        if mains_v is not None:
-            sensors.append({
-                "id": "mains_ac",
-                "name": "Mains AC Voltage",
-                "status": f"{mains_v} V AC",
-                "ok": 100 <= mains_v <= 255,
-                "badge": f"{mains_v} V",
-                "details": f"EFSP ReadAnalogIO(12) raw={mains_v} V",
-                "icon": "🔌",
-                "value": mains_v,
-                "unit": "V",
-            })
-
-        alerts: List[Dict[str, Any]] = []
-        if not tank_ok:
-            alerts.append({"name": "Water Tank Empty / Removed", "details": "Refill or seat water tank", "blocking": True})
-        if not tray_ok:
-            alerts.append({"name": "Drip Tray Missing / Out", "details": "Insert drip tray", "blocking": True})
-        if not brew_ok:
-            alerts.append({"name": "Brew Group Unlocked / Out", "details": "Seat and lock brew group", "blocking": True})
-        if not chute_closed:
-            alerts.append({"name": "Pre-Ground Coffee Chute Open", "details": "Close pre-ground coffee lid", "blocking": True})
+        switches.append({
+            "id": "machine_ready",
+            "name": "Appliance Operating State",
+            "status": (
+                "Ready / Nominal (Nivona Serial Live)"
+                if ready_ok
+                else ("Not Ready (Check Contacts)" if not switches_ok else f"Heating / Standby ({temp_c} °C)")
+            ),
+            "ok": ready_ok,
+            "badge": "READY" if ready_ok else ("CHECK" if not switches_ok else "HEATING"),
+            "details": f"Nivona Serial Analog[{ntc_ch}]={tb_raw} ({temp_c} °C), digital={digital_states}",
+            "icon": "☕",
+        })
 
         return {
-            "protocol": "Eugster/Frismag EFSP Binary",
+            "protocol": "Nivona Serial Binary",
             "readiness": readiness,
             "switches": switches,
             "sensors": sensors,
             "alerts": alerts,
             "telemetry": {
-                "is_dual_heater": False,
-                "heater_count": 1,
+                "is_dual_heater": has_dual_cap,
+                "heater_count": 2 if has_dual_cap else 1,
                 "heater_coffee_c": temp_c,
                 "heater_coffee_str": f"{temp_c:.1f} °C" if temp_c is not None else "No Frame",
                 "heater_coffee_status": "Ready to Brew" if ready_ok else "Heating",
-                "heater_steam_str": "Not Installed (Single Heater)",
-                "heater_steam_status": "Not Installed",
+                "heater_steam_c": steam_temp_c,
+                "heater_steam_str": (
+                    f"{steam_temp_c:.1f} °C"
+                    if steam_temp_c is not None
+                    else ("No Frame" if has_dual_cap else "Not Installed (Single Heater)")
+                ),
+                "heater_steam_status": "Active" if steam_temp_c is not None else "Not Installed",
                 "machine_state_badge": "READY" if ready_ok else "HEATING",
                 "machine_state_status": readiness,
                 "flow_pulses": 0,
-                "flow_rate_ml_s": 0.0,
-                "flow_volume_ml": 0.0,
+                "flow_rate_ml_s": flow_rate_ml_s,
+                "flow_volume_ml": flow_volume_ml,
             },
             "capabilities": {
                 "vendor": "Nivona",
-                "topology": "nivona_single",
-                "protocol": "Eugster/Frismag EFSP Binary",
+                "topology": "nivona_dual" if has_dual_cap else "nivona_single",
+                "protocol": "Nivona Serial Binary",
                 "ef_code": ef_code,
                 "has_live_frame": True,
                 "has_coffee_temp": temp_c is not None,
-                "has_steam_temp": False,
-                "has_flowmeter": False,
-                "has_bu_encoder": False,
-                "has_valve_state": False,
+                "has_steam_temp": steam_temp_c is not None,
+                "has_flowmeter": has_flow_cap,
+                "has_bu_encoder": has_bu_pos_cap,
+                "has_valve_state": has_valve_cap,
                 "has_as_shunt": False,
-                "has_bean_sensor": False,
-                "has_grounds_sensor": False,
+                "has_bean_sensor": has_bean_cap,
+                "has_grounds_sensor": any(m.get("id") == "drip_tray_full" for m in io_digital.values()),
                 "has_door_sensor": False,
                 "has_cup_sensor": False,
                 "has_pressure_sensor": False,
                 "has_filter_sensor": False,
             },
             "raw_frames": {
-                "primary_cmd": "EFSP:SMA(1)",
-                "primary_raw": f"A1={tb_raw} A10={v5_mv} A11={v24_mv} A12={mains_v}",
+                "primary_cmd": f"NSP:SMA({ntc_ch})",
+                "primary_raw": " ".join(analog_raw_tokens),
                 "tokens": [f"D{k}={v}" for k, v in sorted(digital_states.items())],
                 "cs": "",
                 "ic": "",
@@ -1350,7 +994,7 @@ class NivonaDriver(BaseApplianceDriver):
     def read_live_sensors(self, conn: Any, fast_poll: bool = False) -> Dict[str, Any]:
         """
         Query real-time hardware microswitches and thermal status.
-        Prefers EFSP binary monitoring ('SMA'/'SMI') on real hardware; falls back to ASCII 'HZ:'.
+        Prefers Nivona serial binary monitoring ('SMA'/'SMI') on real hardware; falls back to ASCII 'HZ:'.
         """
         switches: List[Dict[str, Any]] = []
         sensors: List[Dict[str, Any]] = []
@@ -1363,10 +1007,10 @@ class NivonaDriver(BaseApplianceDriver):
                 if ble_live is not None:
                     return ble_live
 
-            # 1. Try authentic EFSP binary monitoring first
-            efsp_live = self._read_live_sensors_efsp(conn, fast_poll=fast_poll)
-            if efsp_live is not None:
-                return efsp_live
+            # 1. Try authentic Nivona serial binary monitoring first
+            nsp_live = self._read_live_sensors_nivona_serial(conn, fast_poll=fast_poll)
+            if nsp_live is not None:
+                return nsp_live
 
             # 2. Fallback: ASCII HZ: (Hardware Zustand — Demo / Legacy)
             hz_raw = self._query_ascii(conn, "HZ:", timeout=1.0)
@@ -1432,7 +1076,7 @@ class NivonaDriver(BaseApplianceDriver):
                 "icon": "🗑️",
             })
 
-            temp_c: Optional[float] = 92.5 if has_valid else None
+            temp_c: Optional[float] = 92.5 if is_demo_conn else None
             if not fast_poll:
                 rt_temp = self._query_ascii(conn, "RT:0002", timeout=0.8)
                 if rt_temp and rt_temp.startswith("rt:"):
@@ -1486,7 +1130,7 @@ class NivonaDriver(BaseApplianceDriver):
 
             flow_vol = round(flow_pulses / 2.366, 1)
             return {
-                "protocol": "Eugster/Frismag AG ASCII",
+                "protocol": "Nivona ASCII",
                 "readiness": readiness,
                 "switches": switches,
                 "sensors": sensors,
@@ -1508,7 +1152,7 @@ class NivonaDriver(BaseApplianceDriver):
                 "capabilities": {
                     "vendor": "Nivona",
                     "topology": "nivona_single",
-                    "protocol": "Eugster/Frismag AG ASCII",
+                    "protocol": "Nivona ASCII",
                     "ef_code": "",
                     "has_live_frame": got_frame,
                     "has_coffee_temp": temp_c is not None,
@@ -1546,19 +1190,26 @@ class NivonaDriver(BaseApplianceDriver):
         self,
         conn: Any,
         progress_cb: Optional[Callable[[float, str], None]] = None,
+        ident: Optional[ApplianceIdentification] = None,
     ) -> ApplianceTelemetry:
         """
         Extract complete Nivona CafeRomatica counters, maintenance metrics, and fault logs.
-        Uses EFSP binary ReadEepromBlock(1) on real EFSP hardware; falls back to ASCII/Demo.
+        Uses Nivona serial binary ReadEepromBlock(1) on real hardware; falls back to ASCII/Demo.
         """
         if progress_cb:
             progress_cb(0.10, "Probing Nivona CafeRomatica hardware...")
 
-        ident = self.probe(conn) or ApplianceIdentification(
-            vendor="Nivona",
-            model="Nivona CafeRomatica Appliance",
-            protocol_name="Eugster/Frismag AG Protocol",
-        )
+        if ident is None:
+            cached = getattr(conn, "_cached_ident", None) or getattr(conn, "_cached_nsp_ident", None)
+            if isinstance(cached, ApplianceIdentification) and (cached.vendor or "").lower() == "nivona":
+                ident = cached
+
+        if ident is None:
+            ident = self.probe(conn) or ApplianceIdentification(
+                vendor="Nivona",
+                model="Nivona CafeRomatica Appliance",
+                protocol_name="Nivona Serial Protocol",
+            )
 
         if progress_cb:
             progress_cb(0.30, f"Reading diagnostic memory for {ident.model}...")
@@ -1590,13 +1241,22 @@ class NivonaDriver(BaseApplianceDriver):
                 if val is not None:
                     maintenance.append(MaintenanceMetric(name=label, count=int(val)))
 
-            settings_map: Dict[str, int] = {}
-            for reg_id, key in NIVONA_BLE_SETTINGS_REGISTERS.items():
-                val = conn.ble_read_register(reg_id)
-                if val is not None:
-                    settings_map[key] = int(val)
+            cached_settings = getattr(conn, "_cached_nivona_ble_settings", None)
+            if isinstance(cached_settings, dict) and cached_settings:
+                settings_map = dict(cached_settings)
+            else:
+                settings_map = {}
+                for reg_id, key in NIVONA_BLE_SETTINGS_REGISTERS.items():
+                    val = conn.ble_read_register(reg_id)
+                    if val is not None:
+                        settings_map[key] = int(val)
+                if settings_map:
+                    try:
+                        setattr(conn, "_cached_nivona_ble_settings", dict(settings_map))
+                    except Exception:
+                        pass
 
-            # Verified HR 500..504 system fault counters (1:1 match with EFSP EEPROM 0x01C4..0x01C8)
+            # Verified HR 500..504 system fault counters (1:1 match with Nivona serial EEPROM 0x01C4..0x01C8)
             error_counters: Dict[str, int] = {}
             fault_metrics: Dict[str, int] = {}
             for reg_id, key, label in NIVONA_BLE_FAULT_REGISTERS:
@@ -1651,16 +1311,135 @@ class NivonaDriver(BaseApplianceDriver):
                 raw_telemetry=ls,
             )
 
-        # 1. Authentic EFSP Binary EEPROM Path (verified on EF573 / NICR 758)
-        if "EFSP" in (ident.protocol_name or ""):
-            block1 = self._efsp_read_eeprom_block(conn, 1)
+        # 1. Authentic Nivona Serial Binary EEPROM Path (catalog-driven across all 21 EF families, EF573 fallback)
+        if "Nivona Serial" in (ident.protocol_name or ""):
+            mtype = str(getattr(conn, "_cached_nsp_mtype", "") or getattr(conn, "_cached_ef", "") or "")
+            sw_pkg = str(getattr(conn, "_cached_nsp_sw_pkg", "") or "")
+            profile = get_nivona_family_profile(mtype, sw_pkg)
+
+            if profile:
+                req_pages = nivona_required_eeprom_pages(profile)
+                max_page = max(req_pages) if req_pages else 1
+                eep_buf = bytearray((max_page + 1) * 256)
+                pages_read = 0
+                for p_idx in req_pages:
+                    blk = self._nsp_read_eeprom_block(conn, p_idx)
+                    if blk is None and p_idx == 0:
+                        blk = self._nsp_read_eeprom_block_old(conn)
+                    if blk is not None:
+                        eep_buf[p_idx * 256 : p_idx * 256 + len(blk)] = blk[:256]
+                        pages_read += 1
+
+                if pages_read > 0:
+                    parsed = parse_nivona_eeprom_with_profile(bytes(eep_buf), profile)
+                    beverages: List[BeverageCounter] = []
+                    total_cups = 0
+                    non_coffee_preps = 0
+                    for item in parsed.get("beverages", []):
+                        code = item["key"]
+                        val = int(item["count"])
+                        beverages.append(BeverageCounter(
+                            code=code,
+                            name=item["label"],
+                            count=val,
+                            category=item.get("category", "Coffee"),
+                        ))
+                        if code in ("hot_water", "warm_milk", "steam"):
+                            non_coffee_preps += val
+                        else:
+                            total_cups += val
+
+                    prog = parsed.get("maintenance_progress", {})
+                    prog_map = {
+                        "times_cleaned": ("clean_bu_pct", "clean_bu_due"),
+                        "frother_cleanings": ("clean_frother_pct", "clean_frother_due"),
+                        "times_decalcified": ("descale_pct", "descale_due"),
+                    }
+                    maintenance: List[MaintenanceMetric] = []
+                    for item in parsed.get("maintenance", []):
+                        mkey = item["key"]
+                        pct_k, due_k = prog_map.get(mkey, ("", ""))
+                        pct_val = prog.get(pct_k) if pct_k else None
+                        due_val = bool(prog.get(due_k, False)) if due_k else False
+                        maintenance.append(MaintenanceMetric(
+                            name=item["label"],
+                            count=int(item["count"]),
+                            percent=float(pct_val) if isinstance(pct_val, (int, float)) else None,
+                            warning=due_val,
+                        ))
+
+                    flt_map = parsed.get("faults", {})
+                    flt_labels = parsed.get("fault_labels", {})
+                    error_counters: Dict[str, int] = {
+                        flt_labels.get(k, k): int(v) for k, v in flt_map.items()
+                    }
+
+                    if progress_cb:
+                        progress_cb(0.80, "Querying live Nivona serial sensors...")
+                    ls = self._read_live_sensors_nivona_serial(conn, ident=ident) or self.read_live_sensors(conn)
+
+                    active_alerts: List[Dict[str, Any]] = list(ls.get("alerts", []))
+                    for fc_name, fc_val in error_counters.items():
+                        if fc_val > 0:
+                            active_alerts.append({
+                                "name": f"{fc_name}: {fc_val}",
+                                "details": f"Historical Nivona serial EEPROM counter ({fc_val} recorded event(s))",
+                                "blocking": False,
+                                "level": "INFO",
+                            })
+                    for el_entry in parsed.get("error_log", []):
+                        active_alerts.append({
+                            "name": f"Error {el_entry['error_id']}: {el_entry['name']}",
+                            "details": f"{el_entry['timestamp']} (value={el_entry['value']})",
+                            "blocking": False,
+                            "level": "WARNING",
+                        })
+                    ls["error_counters"] = dict(error_counters)
+                    ls["alerts"] = list(active_alerts)
+                    if parsed.get("error_log"):
+                        ls["error_log"] = parsed["error_log"]
+
+                    intakes = parsed.get("intakes", {})
+                    settings = parsed.get("settings", {})
+                    op_metrics: Dict[str, Any] = {
+                        "protocol": ident.protocol_name,
+                        "firmware": ident.firmware_version or "",
+                        "ef_family": profile.get("ef_code", mtype),
+                        "eeprom_pages_read": pages_read,
+                        "readiness": ls.get("readiness", "Ready"),
+                        **intakes,
+                        **settings,
+                        **{f"{k}_faults": v for k, v in flt_map.items()},
+                        **prog,
+                    }
+
+                    if progress_cb:
+                        progress_cb(1.0, "Nivona serial extraction completed successfully.")
+
+                    return ApplianceTelemetry(
+                        vendor="Nivona",
+                        model=ident.model,
+                        identification=ident,
+                        total_cups=total_cups,
+                        total_preparations=total_cups + non_coffee_preps,
+                        beverages=beverages,
+                        maintenance=maintenance,
+                        switches=ls.get("switches", []),
+                        sensors=ls.get("sensors", []),
+                        error_counters=error_counters,
+                        active_alerts=active_alerts,
+                        operational_metrics=op_metrics,
+                        raw_telemetry=ls,
+                    )
+
+            block1 = self._nsp_read_eeprom_block(conn, 1)
             if block1:
-                parsed = parse_efsp_ef573_eeprom_block1(block1)
+                parsed = parse_nivona_ef573_eeprom_block1(block1)
                 bev_map = parsed.get("beverages", {})
                 mnt_map = parsed.get("maintenance", {})
                 flt_map = parsed.get("faults", {})
 
-                efsp_bev_order = [
+                nsp_bev_order = [
                     ("espresso", "Espresso", "Coffee"),
                     ("coffee", "Coffee (White Coffee)", "Coffee"),
                     ("coffee_lungo", "Coffee Lungo", "Coffee"),
@@ -1676,7 +1455,7 @@ class NivonaDriver(BaseApplianceDriver):
                 beverages: List[BeverageCounter] = []
                 total_cups = 0
                 non_coffee_preps = 0
-                for code, label, category in efsp_bev_order:
+                for code, label, category in nsp_bev_order:
                     val = int(bev_map.get(code, 0))
                     beverages.append(BeverageCounter(code=code, name=label, count=val, category=category))
                     if code in ("hot_water", "warm_milk", "steam"):
@@ -1703,15 +1482,15 @@ class NivonaDriver(BaseApplianceDriver):
                 }
 
                 if progress_cb:
-                    progress_cb(0.80, "Querying live EFSP sensors...")
-                ls = self._read_live_sensors_efsp(conn, ident=ident) or self.read_live_sensors(conn)
+                    progress_cb(0.80, "Querying live Nivona serial sensors...")
+                ls = self._read_live_sensors_nivona_serial(conn, ident=ident) or self.read_live_sensors(conn)
 
                 active_alerts: List[Dict[str, Any]] = list(ls.get("alerts", []))
                 for fc_name, fc_val in error_counters.items():
                     if fc_val > 0:
                         active_alerts.append({
                             "name": f"{fc_name}: {fc_val}",
-                            "details": f"Historical EFSP EEPROM counter ({fc_val} recorded event(s))",
+                            "details": f"Historical Nivona serial EEPROM counter ({fc_val} recorded event(s))",
                             "blocking": False,
                             "level": "INFO",
                         })
@@ -1719,7 +1498,7 @@ class NivonaDriver(BaseApplianceDriver):
                 ls["alerts"] = list(active_alerts)
 
                 if progress_cb:
-                    progress_cb(1.0, "Nivona EFSP extraction completed successfully.")
+                    progress_cb(1.0, "Nivona serial extraction completed successfully.")
 
                 return ApplianceTelemetry(
                     vendor="Nivona",
@@ -1843,7 +1622,7 @@ class NivonaDriver(BaseApplianceDriver):
             sensors=ls.get("sensors", []),
             active_alerts=ls.get("alerts", []),
             operational_metrics={
-                "machine_type": "Eugster/Frismag AG Type 0698",
+                "machine_type": "Nivona Type 0698",
                 "voltage": "230V ~ 50Hz, 1455W",
                 "pressure_pump": "15 Bar Vibration Pump",
                 "grinder_type": "Conical Steel Burr Grinder",

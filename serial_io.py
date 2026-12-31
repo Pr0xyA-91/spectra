@@ -65,7 +65,7 @@ _UNLIKELY_PORT_MARKERS = (
 )
 
 
-# Known commercial/service appliance USB VID:PID adapters (Franke / Eugster / EFSP)
+# Known commercial/service appliance USB VID:PID adapters (Franke / OEM Serial)
 KNOWN_APPLIANCE_USB_VID_PIDS: Dict[tuple, str] = {
     (0x0483, 0xA115): "Franke FCS4040 Serial Adapter",
     (0x152A, 0x85A0): "EF651 USBIO Service Interface",
@@ -146,7 +146,7 @@ def _windows_port_rank(label: str) -> int:
             "FRANKE",
             "FCS4040",
             "EF651",
-            "EUGSTER",
+            "NIVONA",
         )
     ):
         return 0
@@ -396,15 +396,15 @@ def _wire_carrier_from_env() -> Optional[int]:
         return None
 
 
-class MockNivonaEFSPMachine:
+class MockNivonaSerialMachine:
     """
-    Offline simulator for the Eugster/Frismag EFSP binary RJ12 protocol
+    Offline simulator for the Nivona serial binary RJ12 protocol
     (Nivona CafeRomatica NICR 768 / Type EF573).
     """
 
-    EFSP_START = 0x53  # 'S'
-    EFSP_END = 0x45    # 'E'
-    EFSP_NACK = 0x4E   # 'N'
+    NSP_START = 0x53  # 'S'
+    NSP_END = 0x45    # 'E'
+    NSP_NACK = 0x4E   # 'N'
 
     def __init__(self) -> None:
         self._rx_buf: bytearray = bytearray()
@@ -442,12 +442,12 @@ class MockNivonaEFSPMachine:
             body.extend(data)
         if has_checksum:
             chk = (~sum(body)) & 0xFF
-            return bytes([cls.EFSP_START]) + bytes(body) + bytes([chk, cls.EFSP_END])
-        return bytes([cls.EFSP_START]) + bytes(body) + bytes([cls.EFSP_END])
+            return bytes([cls.NSP_START]) + bytes(body) + bytes([chk, cls.NSP_END])
+        return bytes([cls.NSP_START]) + bytes(body) + bytes([cls.NSP_END])
 
     @classmethod
     def _verify_checksum(cls, frame: bytes) -> bool:
-        if len(frame) < 4 or frame[0] != cls.EFSP_START or frame[-1] != cls.EFSP_END:
+        if len(frame) < 4 or frame[0] != cls.NSP_START or frame[-1] != cls.NSP_END:
             return False
         return ((~sum(frame[1:-2])) & 0xFF) == frame[-2]
 
@@ -508,7 +508,7 @@ class MockNivonaEFSPMachine:
             return self.program_version
         if frame == b"SRE":
             # Legacy ReadEepromBlockTelegramOld: 'S' 'R' <256B block0> <0x00> 'E' (260B, no checksum)
-            return bytes([self.EFSP_START, ord("R")]) + self.blocks[0] + bytes([0x00, self.EFSP_END])
+            return bytes([self.NSP_START, ord("R")]) + self.blocks[0] + bytes([0x00, self.NSP_END])
         cmd = frame[1]
         if cmd == ord("F") and len(frame) == 4:
             return self._build_frame(ord("F"), data=self.ident_payload)
@@ -517,7 +517,7 @@ class MockNivonaEFSPMachine:
             baud = struct.unpack_from(">I", frame, 2)[0]
             if baud in (9600, 38400, 460800):
                 return self._build_frame(0x41)  # 'A' ACK
-            return self._build_frame(self.EFSP_NACK)
+            return self._build_frame(self.NSP_NACK)
         if cmd == ord("E") and len(frame) >= 5:
             sub = frame[2]
             if sub == ord("L") and len(frame) == 5:
@@ -534,7 +534,7 @@ class MockNivonaEFSPMachine:
                 blk = frame[3]
                 if blk in self.blocks:
                     return self._build_frame(ord("E"), ord("R"), data=bytes([blk]) + self.blocks[blk])
-                return self._build_frame(self.EFSP_NACK)
+                return self._build_frame(self.NSP_NACK)
         if cmd == ord("M") and len(frame) == 6:
             sub = frame[2]
             ch = frame[3]
@@ -550,10 +550,10 @@ class MockNivonaEFSPMachine:
             if sub == ord("S"):
                 txt = self.ascii_strings.get(ch, f"CH{ch}-OK").encode("ascii", errors="ignore")[:32].ljust(32, b"\x00")
                 return self._build_frame(ord("M"), ord("S"), data=bytes([ch]) + txt)
-        return self._build_frame(self.EFSP_NACK)
+        return self._build_frame(self.NSP_NACK)
 
     def process_bytes(self, data: bytes) -> bytes:
-        """Feed TX wire bytes and return EFSP response bytes."""
+        """Feed TX wire bytes and return Nivona serial response bytes."""
         if not data:
             return b""
         if len(self._rx_buf) > 4096:
@@ -562,9 +562,9 @@ class MockNivonaEFSPMachine:
 
         out = bytearray()
         while self._rx_buf:
-            if self._rx_buf[0] != self.EFSP_START:
+            if self._rx_buf[0] != self.NSP_START:
                 try:
-                    start_idx = self._rx_buf.index(self.EFSP_START)
+                    start_idx = self._rx_buf.index(self.NSP_START)
                     del self._rx_buf[:start_idx]
                 except ValueError:
                     self._rx_buf.clear()
@@ -598,7 +598,7 @@ class MockNivonaEFSPMachine:
                 if len(self._rx_buf) < expected_len:
                     break
                 cand = bytes(self._rx_buf[:expected_len])
-                if cand[-1] == self.EFSP_END and self._verify_checksum(cand):
+                if cand[-1] == self.NSP_END and self._verify_checksum(cand):
                     del self._rx_buf[:expected_len]
                     out.extend(self._dispatch_frame(cand))
                     continue
@@ -608,7 +608,7 @@ class MockNivonaEFSPMachine:
             # Unknown frame: scan for valid checksummed 'S...<chk>E'
             matched = False
             for end_idx in range(3, min(len(self._rx_buf), 32)):
-                if self._rx_buf[end_idx] == self.EFSP_END:
+                if self._rx_buf[end_idx] == self.NSP_END:
                     cand = bytes(self._rx_buf[:end_idx + 1])
                     if self._verify_checksum(cand):
                         del self._rx_buf[:end_idx + 1]
@@ -639,7 +639,7 @@ class JuraSerialConnection:
         self._applied_timeout: Optional[float] = timeout
         self.is_demo = "DEMO" in raw_port.upper() or raw_port.lower() in ("mock", "demo")
         self.mock_machine: Optional[MockJuraMachine] = None
-        self._nivona_mock: Optional[MockNivonaEFSPMachine] = None
+        self._nivona_mock: Optional[MockNivonaSerialMachine] = None
         self._nivona_rx_buf: bytearray = bytearray()
         self._ble_conn: Optional[object] = None
         self.is_jura_ble: bool = clean_port.lower().startswith("ble://jura:") or (
@@ -661,6 +661,7 @@ class JuraSerialConnection:
         self.wire_carrier: Optional[int] = _wire_carrier_from_env()
         self._is_smart_connect: bool = "SMART CONNECT" in (port_name or "").upper()
         self.vendor: str = "jura"
+        self._last_rx_ts: Optional[float] = None
 
         if self.is_demo:
             p_up = port_name.upper()
@@ -683,7 +684,7 @@ class JuraSerialConnection:
                     self.adapter_type = "Bluetooth Low Energy (BLE Demo)"
                     self.wire_mode = "nivona_ble"
                 else:
-                    self._nivona_mock = MockNivonaEFSPMachine()
+                    self._nivona_mock = MockNivonaSerialMachine()
                     self._nivona_rx_buf = bytearray()
                 self.mock_machine = None
             elif self.is_jura_ble:
@@ -1197,6 +1198,27 @@ class JuraSerialConnection:
                 pass
             return False
 
+    _INTER_CMD_TURNAROUND_S: float = 0.04
+
+    def _wait_inter_cmd_turnaround(self, turnaround_s: Optional[float] = None) -> None:
+        """Enforce minimum UART turnaround gap since the last received response.
+
+        Instead of blindly sleeping after every RX (wasting 40 ms after the final
+        command or while Python/HTTP work already consumed that window), record
+        ``_last_rx_ts`` on RX and sleep only the remaining delta before the next TX.
+        """
+        if getattr(self, "is_demo", False):
+            return
+        last_ts = getattr(self, "_last_rx_ts", None)
+        if last_ts is None:
+            return
+        self._last_rx_ts = None
+        gap = self._INTER_CMD_TURNAROUND_S if turnaround_s is None else float(turnaround_s)
+        remaining = gap - (time.monotonic() - last_ts)
+        if remaining > 0.0:
+            sleep_fn = getattr(self, "_sleep", time.sleep)
+            sleep_fn(remaining)
+
     def write(self, data: bytes, inter_byte_delay: float = 0.0, group_size: int = 1) -> int:
         """Write raw bytes with optional pacing and flushing.
 
@@ -1207,6 +1229,7 @@ class JuraSerialConnection:
         group_size = max(1, int(group_size or 1))
         if not self.is_open:
             raise IOError("Serial port is not open.")
+        self._wait_inter_cmd_turnaround()
 
         if self.is_demo:
             if getattr(self, "demo_vendor", "jura") == "nivona" and self._nivona_mock is not None:
@@ -1360,16 +1383,33 @@ class JuraSerialConnection:
         if getattr(self, "bus_pirate", None) is not None and self.bus_pirate.mode == "uart":
             self.bus_pirate.uart_drain_rx()
             return
-        time.sleep(0.04)
         if self.fd is not None and HAS_TERMIOS:
-            while select.select([self.fd], [], [], 0.04)[0]:
+            try:
+                termios.tcflush(self.fd, termios.TCIFLUSH)
+            except Exception:
+                pass
+            while True:
                 try:
-                    os.read(self.fd, 1024)
+                    if not select.select([self.fd], [], [], 0)[0]:
+                        break
+                    if not os.read(self.fd, 1024):
+                        break
                 except Exception:
                     break
         elif self.py_serial is not None:
             try:
-                self.py_serial.reset_input_buffer()
+                if hasattr(self.py_serial, "reset_input_buffer"):
+                    self.py_serial.reset_input_buffer()
+                if getattr(self.py_serial, "in_waiting", 0) > 0:
+                    cur_to = getattr(self, "_applied_timeout", None)
+                    if cur_to is None:
+                        cur_to = getattr(self.py_serial, "timeout", None)
+                    if cur_to != 0:
+                        self.py_serial.timeout = 0
+                        self._applied_timeout = 0
+                    while getattr(self.py_serial, "in_waiting", 0) > 0:
+                        if not self.py_serial.read(1024):
+                            break
             except Exception:
                 self.close()
 
@@ -1510,6 +1550,7 @@ class JuraSerialConnection:
         cmd_clean = self._authorize_tx_command(cmd_clean, _lab_authorized=_lab_authorized)
         if not self.is_open:
             return None
+        self._wait_inter_cmd_turnaround()
         self.drain_rx()
         tx_data = (cmd_clean + "\r\n").encode("ascii")
         self.write(tx_data)
@@ -1543,8 +1584,8 @@ class JuraSerialConnection:
                         echo_stripped = True
                         continue
                     if line_str:
-                        # Give machine UART 40ms to settle before next command
-                        time.sleep(0.04)
+                        # Record RX completion so next TX enforces the 40ms UART turnaround gap
+                        self._last_rx_ts = time.monotonic()
                         return line_str
 
         return None
@@ -1579,6 +1620,7 @@ class JuraSerialConnection:
         if not self.is_open:
             # A previous attempt closed the port (e.g. write timeout on a stalled port).
             return None
+        self._wait_inter_cmd_turnaround()
         self.drain_rx()
         tx_ascii = (cmd_clean + "\r\n").encode("ascii")
         wire_tx = jp.encode_wire(tx_ascii, carrier)
@@ -1618,7 +1660,7 @@ class JuraSerialConnection:
                             echo_stripped = True
                             continue
                         if line_str:
-                            time.sleep(0.04)
+                            self._last_rx_ts = time.monotonic()
                             return line_str
 
         return None
@@ -1756,6 +1798,7 @@ class JuraSerialConnection:
         cmd_line = f"{cmd_clean}\r\n"
         raw_frame = jp.build_encrypted_frame(cmd_line, key)
 
+        self._wait_inter_cmd_turnaround()
         self.drain_rx()
         self.write(raw_frame)
 
@@ -1780,7 +1823,7 @@ class JuraSerialConnection:
                         echo_stripped = True
                 pt = self._scan_decrypted_frames(bytes(rx), cmd_clean)
                 if pt is not None:
-                    time.sleep(0.04)
+                    self._last_rx_ts = time.monotonic()
                     return pt
 
         return None
@@ -1800,6 +1843,7 @@ class JuraSerialConnection:
         cmd_line = f"{cmd_clean}\r\n"
         wire_tx = jp.encode_wire(jp.build_encrypted_frame(cmd_line, key), carrier)
 
+        self._wait_inter_cmd_turnaround()
         self.drain_rx()
         self._write_paced(wire_tx)
 
@@ -1827,7 +1871,7 @@ class JuraSerialConnection:
                     decoded, _ = jp.decode_wire(bytes(rx_wire[:aligned_len]))
                     pt = self._scan_decrypted_frames(decoded, cmd_clean)
                     if pt is not None:
-                        time.sleep(0.04)
+                        self._last_rx_ts = time.monotonic()
                         return pt
                 if not echo_stripped and len(rx_wire) >= 5:
                     for phase in (1, 2, 3):
@@ -1837,7 +1881,7 @@ class JuraSerialConnection:
                         decoded_p, _ = jp.decode_wire(bytes(rx_wire[phase:phase + aligned_p]))
                         pt_p = self._scan_decrypted_frames(decoded_p, cmd_clean)
                         if pt_p is not None:
-                            time.sleep(0.04)
+                            self._last_rx_ts = time.monotonic()
                             return pt_p
 
         return None
@@ -2002,6 +2046,7 @@ class JuraSerialConnection:
                 pass
             self.py_serial = None
         self._applied_timeout = None
+        self._last_rx_ts = None
         self.is_open = False
 
     def __enter__(self):

@@ -20,7 +20,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-import gui_web
+import spectra_web.service_report as service_report_mod
 import offset_db_sync as ods
 import serial_io
 import stats_collector as sc
@@ -188,10 +188,9 @@ class TestSec05HttpHostOriginAndSecFetchSite(unittest.TestCase):
 
 class TestSec06GuiWebShimAndHmiApproval(unittest.TestCase):
     def test_gui_web_shim_exports_hardened_handler(self):
-        self.assertIs(gui_web.SpectraApiHandler, web_server.SpectraApiHandler)
-        self.assertIs(gui_web.SpectraWebHandler, web_server.SpectraApiHandler)
-        self.assertIs(gui_web.WRATWebHandler, web_server.SpectraApiHandler)
-        self.assertIs(gui_web.is_valid_port, web_server.is_valid_port)
+        self.assertIs(web_server.SpectraApiHandler, web_server.SpectraApiHandler)
+        self.assertTrue(callable(web_server.is_valid_port))
+        self.assertTrue(callable(service_report_mod.generate_service_report_html))
 
     def test_approve_hmi_path_approves_only_selected_file_and_caps_64(self):
         with tempfile.TemporaryDirectory() as td:

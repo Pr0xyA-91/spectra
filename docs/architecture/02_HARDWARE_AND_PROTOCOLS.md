@@ -7,7 +7,7 @@
 SPECTRA interfaces with appliance logic boards across four physical/wireless media:
 
 1. **Optical Infrared Transceiver (`9600 8N1`)**: Legacy and classic Jura appliances use an IR LED + phototransistor behind the front service door to isolate user electronics from humid or non-isolated internals. SPECTRA strips half-duplex optical loopback echoes (`crates/spectra-core` / `serial_io.py`) and enforces `30 ms` to `50 ms` inter-frame recovery delays (with `8 ms` / `16 ms` byte pacing where required) so phototransistors do not saturate.
-2. **Galvanic 5V TTL UART / RJ12 (`9600` / `38400` / `115200 8N1`)**: Used for direct Jura service headers, Nivona RJ12 diagnostic jacks, and commercial Kalerm/Jetinno IO boards. Requires an **ADuM3160 / ADuM4160 USB galvanic isolator** when connecting directly to non-isolated appliance logic boards.
+2. **Galvanic 5V TTL UART / RJ12 (`9600` / `38400` / `115200 8N1`)**: Used for direct Jura UART headers, Nivona RJ12 diagnostic jacks, and commercial Kalerm/Jetinno IO boards. Requires an **ADuM3160 / ADuM4160 USB galvanic isolator** when connecting directly to non-isolated appliance logic boards.
 3. **Bluetooth Low Energy (BLE GATT via `bleak`)**: Used for Jura Smart Connect (`BlueFrog` / `TT214H`) dongles and Nivona CafeRomatica / NIVO BLE modules.
 4. **Android ADB Loopback Bridge (`crates/spectra-hal/src/adb.rs`)**: Forwards UART streams from `/dev/ttyS*` on Android-backed Kalerm HMI panels over loopback ADB.
 
@@ -101,7 +101,7 @@ Implemented in `drivers/nivona/driver.py` and `drivers/nivona/ble_transport.py` 
   * Request / Response: `0x53 ('S')` + `cmd` + `[subcmd]` + `[payload]` + `chk` + `0x45 ('E')`
   * Checksum: One's-complement byte sum `chk = (~sum(body)) & 0xFF`
   * 4-byte control replies: ACK (`53 41 BE 45`) / NACK (`53 4E B1 45`).
-* **Read-Only Command Set** (`efsp_query_readonly()`):
+* **Read-Only Command Set** (Nivona Serial):
   * `SVE`: Read 11-byte program version (e.g., `0573D022D12` $\to$ Type `0573` / `EF573` + software package).
   * `SF`: Read 20-byte ASCII machine identification.
   * `SEL`: Read 25-byte machine serial number (first 3 digits map directly to NICR model number, e.g., `758...` $\to$ `NICR 758`).
@@ -109,7 +109,7 @@ Implemented in `drivers/nivona/driver.py` and `drivers/nivona/ble_transport.py` 
   * `SER <blk>`: Read 256-byte EEPROM block (262-byte frame; default sweep blocks `0..15`).
   * `SMA <ch>`: Read 16-bit big-endian analog I/O channel (8-byte frame; on `EF573`, channel `1` = coffee thermoblock temperature in `0.1 °C`, channels `10/11/12` = `5V`/`24V`/mains rails).
   * `SMI <ch>`: Read digital I/O channel (7-byte frame; on `EF573` active-high `1` = OK: `D03` brew group lock, `D07` drip tray, `D09` pre-ground chute, `D11` water tank).
-* **Verified `EF573` Block 1 (`0x0100..0x01FF`) Register Map** (`parse_efsp_ef573_eeprom_block1()`):
+* **Verified `EF573` Block 1 (`0x0100..0x01FF`) Register Map**:
   * Relative `0x64..0x67`: Grinding corrections (`S1`, `S12`, `S3`) and water hardness (`u8`).
   * Relative `0x6C..0x94`: 11 little-endian `u32` beverage counters (Espresso, Coffee, Lungo, Americano, Cappuccino, Latte Macchiato, Warm Milk, Hot Water, My Coffee, Steam, Ground Coffee).
   * Relative `0x98..0xA0`: 1-cup, 2-cup, and total intake counters (`u32`).

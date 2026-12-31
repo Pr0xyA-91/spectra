@@ -5,6 +5,8 @@ import os
 import time
 import json
 import copy
+import threading
+from collections import OrderedDict
 from urllib.parse import urlparse, parse_qs
 from typing import Dict, Any, List
 
@@ -12,7 +14,6 @@ import serial_io
 import stats_collector as sc
 import profiles_db
 import spectra_probe
-import gui_widgets
 import updater
 import report_archive
 from version import __version__, __build__, __edition__
@@ -21,6 +22,7 @@ from spectra_web import state as _wstate
 from spectra_web.state import (
     _SERVER_BOOT_ID,
     _session_lock,
+    _cache_lock,
     _debug_log_lock,
     _debug_log_buffer,
     _capture_cache_lock,
@@ -29,6 +31,7 @@ from spectra_web.state import (
     long_hardware_operation,
     touch_heartbeat,
 )
+from spectra_web.service_report import generate_service_report_html
 from spectra_web.security import (
     _is_allowed_hmi_path,
     build_export_filename,
@@ -45,6 +48,45 @@ from spectra_web.sensors import (
     compute_advisor_health,
     serialize_register_entry,
 )
+
+_HMI_INSPECTOR_CACHE_MAX = 8
+_hmi_inspector_cache_lock = threading.Lock()
+_hmi_inspector_cache: "OrderedDict[tuple, Any]" = OrderedDict()
+
+
+def _get_cached_hmi_inspector(target: str):
+    """Return a cached KalermHmiInspector keyed by (realpath, mtime_ns, size)."""
+    import hmi_inspector
+
+    real_path = os.path.realpath(target)
+    cache_key = None
+    try:
+        if os.path.isfile(real_path):
+            st = os.stat(real_path)
+            cache_key = (real_path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None:
+        with _hmi_inspector_cache_lock:
+            cached = _hmi_inspector_cache.get(cache_key)
+            if cached is not None:
+                _hmi_inspector_cache.move_to_end(cache_key)
+                return cached
+
+    inspector = hmi_inspector.KalermHmiInspector(target)
+
+    if cache_key is not None:
+        with _hmi_inspector_cache_lock:
+            existing = _hmi_inspector_cache.get(cache_key)
+            if existing is not None:
+                _hmi_inspector_cache.move_to_end(cache_key)
+                return existing
+            _hmi_inspector_cache[cache_key] = inspector
+            while len(_hmi_inspector_cache) > _HMI_INSPECTOR_CACHE_MAX:
+                _hmi_inspector_cache.popitem(last=False)
+
+    return inspector
 
 
 class GetRoutesMixin:
@@ -131,9 +173,10 @@ class GetRoutesMixin:
                             except Exception:
                                 pass
                         _wstate._active_session = sc.JuraStatsSession(port_name=norm_port)
-                        _wstate._current_port = norm_port
                         _wstate._consecutive_sensor_errors = 0
-                        _wstate._last_sensor_payload = None
+                        with _cache_lock:
+                            _wstate._current_port = norm_port
+                            _wstate._last_sensor_payload = None
 
                     if _wstate._active_session.conn is not None and not _wstate._active_session.conn.is_open:
                         try:
@@ -228,7 +271,8 @@ class GetRoutesMixin:
                         raise IOError(str(data["error"]))
 
                     _wstate._consecutive_sensor_errors = 0
-                    _wstate._last_sensor_payload = data
+                    with _cache_lock:
+                        _wstate._last_sensor_payload = data
                 except Exception as e:
                     _wstate._consecutive_sensor_errors += 1
                     err_msg = str(e)
@@ -291,7 +335,8 @@ class GetRoutesMixin:
                             except Exception:
                                 pass
                         _wstate._active_session = sc.JuraStatsSession(port_name=norm_port)
-                        _wstate._current_port = norm_port
+                        with _cache_lock:
+                            _wstate._current_port = norm_port
                     if _wstate._active_session.conn is None or not _wstate._active_session.conn.is_open:
                         _wstate._active_session.conn = serial_io.JuraSerialConnection(norm_port)
 
@@ -327,8 +372,9 @@ class GetRoutesMixin:
                     updated["health_score"] = score
                     updated["advisor_cards"] = cards
                     updated["live_health_checked"] = True
-                    _wstate._last_stats_cache = updated
-                    _wstate._last_sensor_payload = live_data
+                    with _cache_lock:
+                        _wstate._last_stats_cache = updated
+                        _wstate._last_sensor_payload = live_data
                     self._send_json({
                         "success": True,
                         "live_sensors": live_data,
@@ -363,7 +409,7 @@ class GetRoutesMixin:
                 art = params.get("art", [""])[0].strip()
                 mdl = params.get("model", [""])[0].strip()
                 if not (ef or art or mdl):
-                    with _session_lock:
+                    with _cache_lock:
                         cached_stats = copy.deepcopy(_wstate._last_stats_cache) if isinstance(_wstate._last_stats_cache, dict) else None
                     if isinstance(cached_stats, dict):
                         ef = str(cached_stats.get("ef_code") or "")
@@ -395,7 +441,7 @@ class GetRoutesMixin:
                 self._send_json({"error": "Invalid or missing serial port"})
                 return True
 
-            with _session_lock:
+            with _cache_lock:
                 summary = copy.deepcopy(_wstate._last_stats_cache) if isinstance(_wstate._last_stats_cache, dict) else None
                 active_port = _wstate._current_port
             if summary is None or _canonical_port(active_port) != _canonical_port(port):
@@ -481,7 +527,7 @@ class GetRoutesMixin:
                     pass
             from spectra_engine import redact_ble_mac
             html_content = redact_ble_mac(
-                gui_widgets.generate_service_report_html(summary, score, checklist, ai_summary=ai_summary_data, lang=lang)
+                generate_service_report_html(summary, score, checklist, ai_summary=ai_summary_data, lang=lang)
             )
 
             try:
@@ -588,17 +634,20 @@ class GetRoutesMixin:
                             session.driver = det_drv
                             session.identification = det_ident
                             try:
-                                session.run_interrogation()
+                                with long_hardware_operation():
+                                    session.run_interrogation()
                             except Exception:
                                 pass
                             owns_export_sess = True
                         else:
-                            if export_conn is not None:
-                                try:
-                                    export_conn.close()
-                                except Exception:
-                                    pass
                             session = sc.JuraStatsSession(port_name=norm_port)
+                            if export_conn is not None:
+                                session.conn = export_conn
+                            try:
+                                with long_hardware_operation():
+                                    session.run_interrogation()
+                            except Exception:
+                                pass
                             owns_export_sess = True
 
                     try:
@@ -954,8 +1003,7 @@ class GetRoutesMixin:
                 self._send_json({"success": False, "error": "Access denied: HMI path outside approved folders"}, status=403)
                 return True
             try:
-                import hmi_inspector
-                inspector = hmi_inspector.KalermHmiInspector(target)
+                inspector = _get_cached_hmi_inspector(target)
                 sig = inspector.verify_signature()
                 self._send_json({
                     "success": True,
@@ -985,8 +1033,7 @@ class GetRoutesMixin:
                 return True
             target_locale = params.get("locale", ["cs-CZ"])[0].strip() or "cs-CZ"
             try:
-                import hmi_inspector
-                inspector = hmi_inspector.KalermHmiInspector(target)
+                inspector = _get_cached_hmi_inspector(target)
                 findings = inspector.run_audit(target_locale=target_locale)
                 sig = inspector.verify_signature()
                 self._send_json({
@@ -1012,8 +1059,7 @@ class GetRoutesMixin:
             ollama_model = params.get("model", [None])[0]
             auto_unload = params.get("auto_unload", ["true"])[0].lower() in ("true", "1", "yes")
             try:
-                import hmi_inspector
-                inspector = hmi_inspector.KalermHmiInspector(target)
+                inspector = _get_cached_hmi_inspector(target)
                 report = inspector.run_semantic_audit(
                     target_locale=target_locale,
                     use_ollama=use_ollama,
@@ -1074,8 +1120,7 @@ class GetRoutesMixin:
                 self._send_json({"success": False, "error": "Access denied: HMI path outside approved folders", "languages": []}, status=403)
                 return True
             try:
-                import hmi_inspector
-                inspector = hmi_inspector.KalermHmiInspector(target)
+                inspector = _get_cached_hmi_inspector(target)
                 langs = inspector.extract_all_languages()
                 summary = [
                     {
@@ -1101,8 +1146,7 @@ class GetRoutesMixin:
             loc = params.get("locale", ["cs-CZ"])[0].strip() or "cs-CZ"
             query = params.get("query", [""])[0].strip().lower()
             try:
-                import hmi_inspector
-                inspector = hmi_inspector.KalermHmiInspector(target)
+                inspector = _get_cached_hmi_inspector(target)
                 langs = inspector.extract_all_languages()
                 if loc not in langs and "MCU-STRINGS" in langs:
                     loc = "MCU-STRINGS"
@@ -1138,10 +1182,25 @@ class GetRoutesMixin:
     def _get_system_and_history(self, url, params) -> bool:
         # API: Hidden Debug & Process Monitor Diagnostics & Ring-Buffer Logs
         if url.path == "/api/debug/status":
+            summary_only = (params.get("summary_only", ["0"])[0] or "0").strip().lower() in ("1", "true", "yes")
             with _debug_log_lock:
-                logs_copy = list(_debug_log_buffer)
-            err_cnt = sum(1 for x in logs_copy if x.get("level") == "ERROR")
-            warn_cnt = sum(1 for x in logs_copy if x.get("level") == "WARN")
+                total_logs = len(_debug_log_buffer)
+                latest_log_id = _debug_log_buffer[-1].get("id") if _debug_log_buffer else None
+                err_cnt = sum(1 for x in _debug_log_buffer if x.get("level") == "ERROR")
+                warn_cnt = sum(1 for x in _debug_log_buffer if x.get("level") == "WARN")
+                logs_copy = [] if summary_only else list(_debug_log_buffer)
+            if summary_only:
+                self._send_json({
+                    "success": True,
+                    "build": __build__,
+                    "version": __version__,
+                    "error_count": err_cnt,
+                    "warn_count": warn_cnt,
+                    "total_logs": total_logs,
+                    "latest_log_id": latest_log_id,
+                    "logs": [],
+                })
+                return True
             diag = get_debug_diagnostics()
             self._send_json({
                 "success": True,
@@ -1150,6 +1209,8 @@ class GetRoutesMixin:
                 "offset_db_version": (diag.get("offset_db") or {}).get("offset_db_version", f"bundled-{__build__}"),
                 "diagnostics": diag,
                 "logs": logs_copy,
+                "total_logs": total_logs,
+                "latest_log_id": latest_log_id,
                 "error_count": err_cnt,
                 "warn_count": warn_cnt,
             })

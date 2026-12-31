@@ -7,14 +7,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import profiles_db
 
 
-class TestLegacyJuraCatalog(unittest.TestCase):
+class TestJuraExtendedCatalog(unittest.TestCase):
     def setUp(self):
         profiles_db.invalidate_model_specs_cache()
 
     def test_catalog_loads_gracefully_when_absent(self):
         orig = profiles_db.LEGACY_CATALOG_FILE
         try:
-            profiles_db.LEGACY_CATALOG_FILE = "/nonexistent/path/jura_legacy_catalog.json"
+            profiles_db.LEGACY_CATALOG_FILE = "/nonexistent/path/jura_extended_catalog.json"
             profiles_db.invalidate_model_specs_cache()
             self.assertEqual(profiles_db.load_legacy_catalog(), {})
             self.assertIsNone(profiles_db.lookup_legacy_catalog_entry("EF513 V01.18", "13554"))
@@ -24,7 +24,7 @@ class TestLegacyJuraCatalog(unittest.TestCase):
 
     @unittest.skipUnless(
         os.path.exists(profiles_db.LEGACY_CATALOG_FILE),
-        "Dev-only jura_legacy_catalog.json not present in sanitized public tree",
+        "Dev-only jura_extended_catalog.json not present in sanitized public tree",
     )
     def test_legacy_catalog_resolves_previously_unmapped_articles_and_tcr_offsets(self):
         # 1. Previously unmapped EF513 article 13554 (IMPRESSA F505 EuP Fust)

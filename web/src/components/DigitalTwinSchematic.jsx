@@ -29,7 +29,7 @@ function DigitalTwinSchematic({
     else if (protocol.toLowerCase().includes('smart connect')) topology = 'jura_smart_connect';
     else if (protocol.toLowerCase().includes('jetinno')) topology = 'jetinno_vending';
     else if (protocol.toLowerCase().includes('kalerm') || protocol.toLowerCase().includes('modbus')) topology = 'kalerm_dual';
-    else if (protocol.toLowerCase().includes('eugster')) topology = 'nivona_single';
+    else if (protocol.toLowerCase().includes('nivona')) topology = 'nivona_single';
     else if (telem.is_dual_heater) topology = 'jura_dual';
 
     return {
@@ -615,7 +615,7 @@ function DigitalTwinSchematic({
       readyStatus,
       readyBadge,
       readyDetails,
-      isCs ? 'Vyhodnocení z živých vstupů EFSP / Nivona' : 'Synthesized from live EFSP / Nivona inputs',
+      isCs ? 'Vyhodnocení z živých vstupů Nivona Serial' : 'Synthesized from live Nivona Serial inputs',
       isCs ? 'Souhrnný stav připravenosti kávovaru.' : 'Overall live machine readiness status.'
     );
   } else {
@@ -829,8 +829,8 @@ function DigitalTwinSchematic({
       case 'jura_smart_connect':
         return 'JURA SMART CONNECT (@TF:)';
       case 'nivona_single':
-        return String(protocol || '').toLowerCase().includes('efsp')
-          ? 'NIVONA EFSP'
+        return String(protocol || '').toLowerCase().includes('nivona_serial')
+          ? 'NIVONA SERIAL'
           : 'NIVONA ASCII';
       case 'kalerm_dual':
         return 'KALERM MODBUS DUAL';

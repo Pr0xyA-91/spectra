@@ -1,6 +1,6 @@
 # SPECTRA User Guide (English)
 
-> **Friendly Workshop & Service Manual** · Applies to **SPECTRA Build `20261229.1715`** and newer.
+> **Friendly Workshop & Service Manual** · Applies to **SPECTRA Build `20261231.0942`** and newer.
 >
 > This guide is written in plain, everyday English — no engineering background required. It walks you step by step through starting SPECTRA, reading a coffee machine safely, printing customer service certificates, exporting files, connecting to GitHub, and reporting issues.
 

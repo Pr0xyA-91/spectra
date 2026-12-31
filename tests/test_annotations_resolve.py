@@ -27,8 +27,8 @@ class TestAnnotationsResolve(unittest.TestCase):
     ALL_MODULES = [
         "cli",
         "gui",
-        "gui_web",
         "gui_widgets",
+        "spectra_web.service_report",
         "hmi_inspector",
         "spectra_hmi.elf_tools",
         "spectra_hmi.audit",

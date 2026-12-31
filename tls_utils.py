@@ -135,13 +135,26 @@ def windows_schannel_download(
 
     proc = subprocess.Popen(cmd, **spawn_kw)
     t0 = time.time()
+    def _stop_proc() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
     try:
         while proc.poll() is None:
             if cancel_check and cancel_check():
-                proc.terminate()
+                _stop_proc()
                 raise RuntimeError("Cancelled by user.")
             if time.time() - t0 > timeout_sec:
-                proc.terminate()
+                _stop_proc()
                 raise TimeoutError("Download timed out via Windows curl.exe.")
             if progress_cb and os.path.isfile(dest_path):
                 try:

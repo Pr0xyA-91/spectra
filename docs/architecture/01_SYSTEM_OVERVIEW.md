@@ -19,7 +19,7 @@ flowchart TD
     subgraph HAL["Transport & Driver Layer"]
         SIO["serial_io.py + crates/spectra-hal\n(POSIX termios, tokio-serial, ADB, BLE bleak)"]
         DRV["drivers/__init__.py detect_driver()\n(JuraDriver, NivonaDriver, LamantiKLDriver, LamantiJNDriver)"]
-        MOCK["Offline Simulators\n(MockJuraMachine, MockNivonaEFSPMachine, BLE Mocks)"]
+        MOCK["Offline Simulators\n(MockJuraMachine, Nivona Serial Mock, BLE Mocks)"]
         JURA <--> SIO
         NIV <--> SIO
         KL <--> SIO
@@ -86,7 +86,7 @@ flowchart TD
 ## 3. Hardware Connectivity & Pinout Topology
 
 ### Jura 4-Pin Service Interface
-Jura appliances expose a 4-pin service port behind the water tank, under the bean hopper lid, or behind the front fascia. Consistent with `README.md` and `docs/USER_GUIDE.md`, the standard 4-pin Jura / Eugster UART pinout is:
+Jura appliances expose a 4-pin service port behind the water tank, under the bean hopper lid, or behind the front fascia. Consistent with `README.md` and `docs/USER_GUIDE.md`, the standard 4-pin Jura UART pinout is:
 
 | Pin | Signal | Adapter Connection | Notes |
 | :---: | :--- | :--- | :--- |
@@ -96,7 +96,7 @@ Jura appliances expose a 4-pin service port behind the water tank, under the bea
 | **Pin 4** | `+5V VCC` | **DO NOT CONNECT** | Leave disconnected to avoid back-powering or ground loops |
 
 > [!CAUTION]
-> **Verify Pinout & Use Galvanic Isolation**: Connector orientation and pin-1 keying can be **flipped across different Jura/Eugster board revisions**. **Always verify `GND` and `+5V` with a multimeter** before connecting a wired UART adapter. Because many coffee machine logic boards derive low-voltage DC via non-isolated capacitive dropper supplies, `GND` on the service port may sit at hazardous mains potential — always place an **ADuM3160 / ADuM4160 USB galvanic isolator** between the adapter and your workstation (or use an optical transceiver such as the JURA USB Scanner N 010).
+> **Verify Pinout & Use Galvanic Isolation**: Connector orientation and pin-1 keying can be **flipped across different Jura / Nivona board revisions**. **Always verify `GND` and `+5V` with a multimeter** before connecting a wired UART adapter. Because many coffee machine logic boards derive low-voltage DC via non-isolated capacitive dropper supplies, `GND` on the service port may sit at hazardous mains potential — always place an **ADuM3160 / ADuM4160 USB galvanic isolator** between the adapter and your workstation (or use an optical transceiver such as the JURA USB Scanner N 010).
 
 * **Jura Wired Serial Characteristics**: `9600 baud`, `8` data bits, `None` parity, `1` stop bit (`9600 8N1`), 5V TTL or IR optical pulses, `\r\n` (CRLF) termination.
 * **Nivona Wired RJ12 Characteristics**: `9600 8N1` primary with `38400 8N1` fallback over RJ12 binary framing (`0x53 'S' ... 0x45 'E'`).
@@ -146,5 +146,5 @@ SPECTRA enforces strict read-only invariants across all driver and transport lay
 
 1. **Jura Serial & `@`-Protocol**: Only non-mutating prefixes (`TY:`, `TY$:`, `TL:`, `TL$:`, `CS$:`, `IC:`, `RT:`, `RE:`, `HZ:`, `AS:`, `@TR:`, `@TG:`, `@TF:`, `@T0`, `@T1`, `@t2:`) pass validation in `serial_io.py` and `crates/spectra-core`. Mutating commands (`WE:`, `WT:`, `DA:`, `FA:`, `@tw:`, `@TW:`) raise `PermissionError` / error before wire transmission.
 2. **Jura Smart Connect BLE**: Never writes to `START_PRODUCT` (`5a401525-...`) or `BARISTA_MODE` (`5a401530-...`); only status/statistics/keepalive/read-only probe paths are exposed.
-3. **Nivona Wired & BLE**: Wired `efsp_query_readonly()` accepts only `SVE`, `SF`, `SEL`, `SEQ`, `SER <blk>`, `SMA <ch>`, `SMI <ch>`. BLE `ble_query_readonly()` allows only `HV`, `HX`, `HP`, `HR`, `HA` (with `HU` session setup) and explicitly refuses `HW`, `HB`, `HE`, `HN`, `HZ`, `HI`, `HF`, `HQ`.
+3. **Nivona Wired & BLE**: Wired Nivona Serial read-only queries accept only `SVE`, `SF`, `SEL`, `SEQ`, `SER <blk>`, `SMA <ch>`, `SMI <ch>`. BLE `ble_query_readonly()` allows only `HV`, `HX`, `HP`, `HR`, `HA` (with `HU` session setup) and explicitly refuses `HW`, `HB`, `HE`, `HN`, `HZ`, `HI`, `HF`, `HQ`.
 4. **Offline Restoration Tooling (`contrib/restore_eeprom.py`)**: Kept separate from live diagnostic paths, gated by explicit model verification, `--dry-run` preview, address bounds (`<= 0x01FF`), exclusion of CRC word `0x0075` (rebuilt via `AN:0B`), and owner-only (`0o600`) pre-write backups.

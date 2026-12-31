@@ -180,18 +180,18 @@ def dump_full_eeprom(conn: serial_io.JuraSerialConnection) -> Dict[int, int]:
     return eeprom
 
 
-def dump_nivona_efsp(
+def dump_nivona_serial(
     conn: serial_io.JuraSerialConnection,
     nivona_drv: Any,
     ident: Any,
     model_name_override: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[int, int], str, str]:
-    """Interrogate Nivona EFSP gateways (SVE/SF/SEL/SEQ) and dump all 16x256B SER EEPROM blocks."""
-    from drivers.nivona.driver import build_efsp_telegram, parse_efsp_ef573_eeprom_block1
+    """Interrogate Nivona serial gateways (SVE/SF/SEL/SEQ) and dump all 16x256B SER EEPROM blocks."""
+    from drivers.nivona.driver import build_nivona_telegram, parse_nivona_ef573_eeprom_block1
 
-    print("[*] Detected Nivona EFSP appliance — querying EFSP binary gateways (SVE/SF/SEL/SEQ)...")
+    print("[*] Detected Nivona serial appliance — querying binary gateways (SVE/SF/SEL/SEQ)...")
     if ident is None:
-        ident = nivona_drv._efsp_probe(conn)
+        ident = nivona_drv._nsp_probe(conn)
 
     raw_ident = str(getattr(ident, "raw_ident", "") or "").strip() if ident else ""
     sve_str = raw_ident.split(" (", 1)[0].strip() if raw_ident else ""
@@ -200,9 +200,9 @@ def dump_nivona_efsp(
     seq_str = ""
     if hasattr(conn, "write") and hasattr(conn, "read"):
         try:
-            seq_raw = nivona_drv._efsp_xfer(
+            seq_raw = nivona_drv._nsp_xfer(
                 conn,
-                build_efsp_telegram(ord("E"), ord("Q")),
+                build_nivona_telegram(ord("E"), ord("Q")),
                 expected_len=20,
                 timeout=0.6,
             )
@@ -220,7 +220,7 @@ def dump_nivona_efsp(
     for k, v in gateways.items():
         print(f"    - {k:<5}: '{v}'")
 
-    print("\n[*] Dumping 16x256B EFSP EEPROM blocks (SER 0..15, 4096 bytes / 2048 words)...")
+    print("\n[*] Dumping 16x256B Nivona serial EEPROM blocks (SER 0..15, 4096 bytes / 2048 words)...")
     eeprom_blocks: Dict[int, bytes] = {}
     eeprom_blocks_hex: Dict[str, str] = {}
     eeprom: Dict[int, int] = {}
@@ -231,10 +231,10 @@ def dump_nivona_efsp(
         bar_len = 30
         filled = int(bar_len * (blk + 1) // total_blocks)
         bar = "=" * filled + "-" * (bar_len - filled)
-        sys.stdout.write(f"\r    [{bar}] {pct:>3}% Reading EFSP Block {blk}/15...")
+        sys.stdout.write(f"\r    [{bar}] {pct:>3}% Reading Nivona Serial Block {blk}/15...")
         sys.stdout.flush()
 
-        raw_blk = nivona_drv._efsp_read_eeprom_block(conn, blk)
+        raw_blk = nivona_drv._nsp_read_eeprom_block(conn, blk)
         if raw_blk and len(raw_blk) >= 256:
             blk_bytes = bytes(raw_blk[:256])
             eeprom_blocks[blk] = blk_bytes
@@ -266,19 +266,19 @@ def dump_nivona_efsp(
     custom_registers: Dict[str, Any] = {}
     ef573_decoded: Dict[str, Any] = {}
     if 1 in eeprom_blocks:
-        ef573_decoded = parse_efsp_ef573_eeprom_block1(eeprom_blocks[1])
+        ef573_decoded = parse_nivona_ef573_eeprom_block1(eeprom_blocks[1])
     for addr, val in sorted(eeprom.items()):
         if val != 0:
             custom_registers[f"{addr:04X}"] = {
                 "name": f"Unmapped_0x{addr:04X}",
-                "description": f"EFSP EEPROM word (Value: 0x{val:04X} / {val})",
+                "description": f"Nivona EEPROM word (Value: 0x{val:04X} / {val})",
                 "current_hex": f"0x{val:04X}",
                 "current_dec": val,
             }
 
     spec: Dict[str, Any] = {
         "manufacturer": "Nivona",
-        "protocol": "efsp_binary",
+        "protocol": "nivona_serial",
         "model_family": model_family,
         "ef_code": ef_code,
         "display_ef": "",
@@ -494,11 +494,11 @@ def write_specification_files(spec: Dict[str, Any], eeprom: Dict[int, int], out_
         lines.append("")
         lines.append("| Specification Attribute | Hardware Value / Configuration | Notes |")
         lines.append("| :--- | :--- | :--- |")
-        lines.append("| **Manufacturer** | `Nivona` | Eugster/Frismag CafeRomatica |")
-        lines.append(f"| **Protocol** | `{spec.get('protocol', 'efsp_binary')}` | EFSP Binary RJ12 (9600 8N1) |")
+        lines.append("| **Manufacturer** | `Nivona` | Nivona CafeRomatica |")
+        lines.append(f"| **Protocol** | `{spec.get('protocol', 'nivona_serial')}` | Nivona Serial Binary RJ12 (9600 8N1) |")
         lines.append(f"| **Commercial Model Family** | `{spec['model_family']}` | Commercial branding |")
         lines.append(f"| **Main Board Logic Code** | `{spec['ef_code']}` (`SVE`: `{gw.get('SVE', 'N/A')}`) | Logic board microcontroller |")
-        lines.append(f"| **Model Identification (`SF`)** | `{gw.get('SF', 'N/A')}` | EFSP ReadIdentification |")
+        lines.append(f"| **Model Identification (`SF`)** | `{gw.get('SF', 'N/A')}` | ReadIdentification |")
         lines.append(f"| **EF Serial (`SEL`)** | `{gw.get('SEL', 'N/A')}` | 20-char factory serial |")
         lines.append(f"| **PCB Serial (`SEQ`)** | `{gw.get('SEQ', 'N/A')}` | 15-char PCB serial |")
         lines.append(f"| **Memory Geometry** | `16 x 256B Blocks ({len(eeprom)} words)` | `SER 0..15` little-endian words |")
@@ -506,7 +506,7 @@ def write_specification_files(spec: Dict[str, Any], eeprom: Dict[int, int], out_
 
         if spec.get("ef573_decoded"):
             dec = spec["ef573_decoded"]
-            lines.append("## 2. Decoded EFSP Block 1 Summary")
+            lines.append("## 2. Decoded Nivona Block 1 Summary")
             lines.append("")
             lines.append(f"- **Water Hardness**: `{dec.get('water_hardness', 'N/A')}`")
             lines.append(f"- **Intakes (1-cup / 2-cup / Total)**: `{dec.get('intakes_1_cup', 0)}` / `{dec.get('intakes_2_cups', 0)}` / `{dec.get('intakes_total', 0)}`")
@@ -695,7 +695,7 @@ def main():
         vendor = str(getattr(drv, "vendor", "") or "").strip().lower()
 
         if vendor == "nivona":
-            spec, eeprom, ef_code, clean_name = dump_nivona_efsp(
+            spec, eeprom, ef_code, clean_name = dump_nivona_serial(
                 conn, drv, ident, model_name_override=args.name
             )
             gateways = spec["gateways"]

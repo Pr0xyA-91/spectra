@@ -4,7 +4,7 @@
   <img src="docs/brand/spectra_banner.svg" alt="SPECTRA Diagnostic Suite" width="100%">
 </p>
 
-[![Build: 20261229.1715](https://img.shields.io/badge/build-20261229.1715-FCEE09?style=flat&labelColor=0E0E12)](https://github.com/Pr0xyA-91/spectra)
+[![Build: 20261231.0942](https://img.shields.io/badge/build-20261231.0942-FCEE09?style=flat&labelColor=0E0E12)](https://github.com/Pr0xyA-91/spectra)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-00F0FF?style=flat&labelColor=0E0E12)](https://www.python.org/downloads/)
 [![Rust: 1.80+](https://img.shields.io/badge/rust-1.80+-FF6B00?style=flat&labelColor=0E0E12)](https://www.rust-lang.org/)
 [![GUI: Native Shell | Web | CLI](https://img.shields.io/badge/GUI-Native%20Shell%20%7C%20Web%20%7C%20CLI-00FF66?style=flat&labelColor=0E0E12)](crates/spectra-shell)
@@ -13,8 +13,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-FCEE09?style=flat&labelColor=0E0E12)](LICENSE)
 
 > [!NOTE]
-> **Project Status: Build 20261229.1715 (Phase 3 Rust Hybrid Gateway & Multi-Manufacturer Suite)** — Unified Wired & Wireless Diagnostic Platform.
-> **SPECTRA** is a read-only-safe appliance hardware telemetry and logic board diagnostic suite covering **224 cataloged Jura & Nivona models** (**182 Jura** — **172** factory profiles + **17** verified specs — and **42 Nivona**), plus **Lamanti-KL / Kalerm** (**13** models) and **Lamanti-JN / Jetinno** (**9** models). It combines a single-window native Rust desktop shell (`spectra-shell`), an embedded Rust HTTP/1.1 gateway (`spectra-agent`), deterministic Rust protocol/math codecs (`spectra-core` + `spectra-hal` + `spectra-py`), wired **USB/RJ12 UART** + wireless **Bluetooth LE (`bleak`)** transports (**Nivona `H*` BLE** & **Jura Smart Connect BLE**) with multi-manufacturer `detect_driver()` auto-detection, fast EEPROM data-pull with **on-demand Live Hardware Health Checks**, **Extended Wear Telemetry**, **Mainboard ↔ Display Interlock Verification**, **EEPROM Machine Settings Snapshots**, a 9-tab bilingual (**EN / CS**) Cyberpunk workstation, an opt-in default-OFF **Direct `llama.cpp` (`b12927`) Local AI** engine with **Google Gemma 3 & Gemma 4** GGUF models, **Ed25519-signed Offset DB Sync**, a **SQLite WAL + FTS5 Report Archive**, a **Cross-Platform Self-Updater**, and an **ELF/APK/MCU Firmware Inspector**.
+> **Project Status: Build 20261231.0942 (Phase 3 Rust Hybrid Gateway & Multi-Manufacturer Suite)** — Unified Wired & Wireless Diagnostic Platform.
+> **SPECTRA** is a read-only-safe appliance hardware telemetry and logic board diagnostic suite covering **224 cataloged Jura & Nivona models** (**182 Jura** — **172** factory profiles + **18** verified specs — and **42 Nivona**), plus **Lamanti-KL / Kalerm** (**13** models) and **Lamanti-JN / Jetinno** (**9** models). It combines a single-window native Rust desktop shell (`spectra-shell`), an embedded Rust HTTP/1.1 gateway (`spectra-agent`), deterministic Rust protocol/math codecs (`spectra-core` + `spectra-hal` + `spectra-py`), wired **USB/RJ12 UART** + wireless **Bluetooth LE (`bleak`)** transports (**Nivona `H*` BLE** & **Jura Smart Connect BLE**) with multi-manufacturer `detect_driver()` auto-detection, fast EEPROM data-pull with **on-demand Live Hardware Health Checks**, **Extended Wear Telemetry**, **Mainboard ↔ Display Interlock Verification**, **EEPROM Machine Settings Snapshots**, a 9-tab bilingual (**EN / CS**) Cyberpunk workstation, an opt-in default-OFF **Direct `llama.cpp` (`b12927`) Local AI** engine with **Google Gemma 3 & Gemma 4** GGUF models, **Ed25519-signed Offset DB Sync**, a **SQLite WAL + FTS5 Report Archive**, a **Cross-Platform Self-Updater**, and an **ELF/APK/MCU Firmware Inspector**.
 
 ---
 
@@ -180,7 +180,7 @@ For machines with internal or external 4-pin service ports:
 - **Baud Rate**: `9600 Baud`, 8 Data Bits, No Parity, 1 Stop Bit (`9600 8-N-1`) — with automatic `38400 8-N-1` fallback for Nivona RJ12 binary adapters, or `115200 8-N-1` for Kalerm/Jetinno commercial buses.
 - **Wireless Bluetooth LE (No Cables Required)**: Toggle the top-bar **`USB` | `BLE`** switch to scan nearby **Nivona BLE (`ble://<addr>`)** and **Jura Smart Connect BlueFrog (`ble://jura:<addr>`)** machines via bundled `bleak` (with strict read-only GATT enforcement).
 - **Signal Logic**: 5V TTL UART.
-- **Pinout (typical 4-pin Jura service port)**:
+- **Pinout (typical 4-pin Jura UART port)**:
   - Pin 1: `GND` $\rightarrow$ Adapter `GND`
   - Pin 2: `TX` (out of machine) $\rightarrow$ Adapter `RX`
   - Pin 3: `RX` (into machine) $\rightarrow$ Adapter `TX`

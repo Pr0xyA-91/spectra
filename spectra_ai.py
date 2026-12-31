@@ -1799,7 +1799,7 @@ def _normalize_joe_struct(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _parse_counters_from_ocr_text(ocr_text: str) -> Dict[str, Any]:
-    """Heuristic fallback parser for Tesseract OCR text from J.O.E. / legacy Jura screenshots."""
+    """Heuristic fallback parser for Tesseract OCR text from J.O.E. / Jura statistics screenshots."""
     products: Dict[str, int] = {}
     maintenance: Dict[str, int] = {}
     cockpit: Dict[str, str] = {}
@@ -1894,7 +1894,7 @@ def extract_joe_from_text_with_ai(
         '  "notes": "short extraction summary"\n'
         "}\n"
         "Rules: use integers for counts/percentages; only extract values explicitly supported by the text. "
-        "If this is a legacy Jura Statistics report, IGNORE CUSTOMER SETTINGS (recipe ml/sec like '1 Espresso / 150 Water quantity') "
+        "If this is a Jura Statistics text report, IGNORE CUSTOMER SETTINGS (recipe ml/sec like '1 Espresso / 150 Water quantity') "
         "and SERVICE INFORMATION error counts; read actual counts from COFFEE PREPARATIONS, WATER/STEAM PREPARATIONS, DESCALINGS, CLEANINGS, OPERATIONAL DATA, and FILTER where the integer count precedes the label (e.g. '1750 Product 1 Cup Espresso:' -> count 1750, NOT 1).\n\n"
         f"TEXT INPUT:\n{clipped}"
     )
@@ -1944,7 +1944,7 @@ def extract_joe_from_image_with_ai(
 ) -> Dict[str, Any]:
     """
     Extract beverage counters, maintenance cycle counts, and maintenance percentages
-    from a J.O.E. or legacy Jura diagnostic screenshot using a vision-capable Local AI
+    from a J.O.E. or Jura statistics screenshot using a vision-capable Local AI
     model (or local Tesseract OCR fallback).
     """
     import base64
@@ -1961,7 +1961,7 @@ def extract_joe_from_image_with_ai(
         return {"success": False, "error": "Invalid base64 image payload provided."}
 
     prompt = (
-        "You are reading a screenshot from Jura Operating Experience (J.O.E.) or legacy Jura diagnostic software.\n"
+        "You are reading a screenshot from Jura Operating Experience (J.O.E.) or a Jura diagnostic report.\n"
         "Extract ALL visible diagnostic counters AND any visible machine identity (US/EU model variant, article number, serial number) and return ONLY valid JSON with exact schema:\n"
         "{\n"
         '  "model_name": "Jura model name if shown, empty if absent",\n'
@@ -2164,25 +2164,25 @@ def calibrate_offsets_from_upload(
                 + len(det_data.get("maintenance", {}))
                 + len(det_data.get("cockpit", {}))
             )
-            is_structured_legacy_txt = (
-                det_data.get("format") == "legacy_jura_stats_txt"
+            is_structured_jura_txt = (
+                det_data.get("format") == "jura_stats_txt"
                 and det_count > 0
                 and bool(det_data.get("model_name"))
             )
             extraction_source = (
-                "legacy_jura_txt"
-                if is_structured_legacy_txt
+                "jura_stats_txt"
+                if is_structured_jura_txt
                 else ("txt_parser" if lower.endswith(".txt") else "csv_parser")
             )
             joe_data = det_data
 
             # Run Local AI text extraction for unstructured `.txt`, freeform user notes, incomplete counters, or missing identity.
-            # Skip AI text extraction when a structured legacy Jura Statistics `.txt` report was cleanly parsed deterministically.
+            # Skip AI text extraction when a structured Jura Statistics `.txt` report was cleanly parsed deterministically.
             should_use_ai_text = bool(combined_text) and (
                 bool(u_notes)
                 or det_count == 0
                 or not det_data.get("model_name")
-                or (lower.endswith(".txt") and not is_structured_legacy_txt)
+                or (lower.endswith(".txt") and not is_structured_jura_txt)
             )
             if should_use_ai_text:
                 ai_txt_res = extract_joe_from_text_with_ai(
@@ -2248,7 +2248,7 @@ def calibrate_offsets_from_upload(
                 return {
                     "success": False,
                     "unreadable_source": True,
-                    "error": "Source file cannot be read: no readable diagnostic counters or machine identity details were found. Verify this is a J.O.E. CSV, legacy Jura Statistics .txt, or clear screenshot.",
+                    "error": "Source file cannot be read: no readable diagnostic counters or machine identity details were found. Verify this is a J.O.E. CSV, Jura Statistics .txt, or clear screenshot.",
                 }
             # Identity-only override (e.g. user supplied US/EU model name, article #, or serial #)
             override = {
@@ -2311,7 +2311,7 @@ def calibrate_offsets_from_upload(
                 "unreadable_source": True,
                 "error": (
                     "Source file could not be reliably read: only trivial counter values (0 or 1) were found. "
-                    "Verify the uploaded file is an uncorrupted J.O.E. CSV, legacy Jura Statistics .txt, or clear screenshot."
+                    "Verify the uploaded file is an uncorrupted J.O.E. CSV, Jura Statistics .txt, or clear screenshot."
                 ),
             }
 
@@ -2935,13 +2935,13 @@ def analyze_probe_candidates(
     )
 
     try:
-        is_efsp = "efsp" in str(protocol or "").lower() or any(
-            any(tok in f"{c.get('command', '')} {c.get('field', '')}".upper() for tok in ("SMA", "SMI", "EFSP"))
+        is_nivona_serial = "nivona" in str(protocol or "").lower() or any(
+            any(tok in f"{c.get('command', '')} {c.get('field', '')}".upper() for tok in ("SMA", "SMI", "NSP"))
             for c in cands
         )
-        if is_efsp:
+        if is_nivona_serial:
             proto_ctx = (
-                "Protocol context (Nivona / Eugster EFSP Binary): SMA <ch> = ReadAnalogIO 16-bit ADC channels "
+                "Protocol context (Nivona Serial Binary): SMA <ch> = ReadAnalogIO 16-bit ADC channels "
                 "(e.g. A1=Thermoblock NTC 0.1°C, A10=5V rail, A11=24V bus, A12=Mains AC); "
                 "SMI <ch> = ReadDigitalIO 1-bit switch channels (1=OK/Seated/Closed, 0=Open/Missing); "
                 "SER <blk> = 256-byte EEPROM blocks."

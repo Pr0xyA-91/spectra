@@ -1,27 +1,27 @@
 {
   "assets": {
     "spectra_linux.tar.gz": {
-      "sha256": "ffb06d955028b87e4b4fcae6a0eb4b7afc1688ee47490743351faf7f76e80a26",
-      "size": 9959202,
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261229.1715/spectra_linux.tar.gz"
+      "sha256": "22bc80bf47647cbd4ca67707072122818ed6026fb47fa8297610017790b8f76a",
+      "size": 8398228,
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261231.0942/spectra_linux.tar.gz"
     },
     "spectra_setup.exe": {
-      "sha256": "20444966ddc845c1dcbcd26413783a647361ff2d38ad87a2788f2edff0c68542",
-      "size": 18185216,
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261229.1715/spectra_setup.exe"
+      "sha256": "97129b8a6a16648c11d8adef9bfda1eaf6290bd126d70d96e92b5c4170de3609",
+      "size": 18207232,
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261231.0942/spectra_setup.exe"
     },
     "spectra_update.exe": {
-      "sha256": "2d39496c39625960a0e6afc6f16ca2794c8364909d5fb2a28244ada56f687057",
-      "size": 7254528,
-      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261229.1715/spectra_update.exe"
+      "sha256": "c4783416127707a3a2899e797a8bb6813a0a2501ea9a158f96049aa19a85610a",
+      "size": 7276544,
+      "url": "https://github.com/Pr0xyA-91/spectra/releases/download/build-20261231.0942/spectra_update.exe"
     }
   },
-  "build": "20261229.1715",
+  "build": "20261231.0942",
   "key_id": "spectra-offsets-ed25519-20261229-v1",
-  "main_build": "20261229.1715",
-  "published_at": "2026-12-29T17:07:32Z",
-  "release_notes": "- security: rotate pinned Ed25519 signing public key to spectra-offsets-ed25519-20261229-v1\n- chore(release): prepare Build 20261229.1715 (on-demand health check, wear telemetry, board interlock, settings snapshot & refreshed EN/CS docs)\n- Add EEPROM machine settings snapshot across 73 Jura EF families\n- Add extended wear telemetry and mainboard-display interlock verification\n- Use universal EEPROM maintenance progress and base-EF catalog fallback\n- Add dynamic 74-EF error history, catalog v2, and calibration fixes",
+  "main_build": "20261231.0942",
+  "published_at": "2026-12-31T08:47:14Z",
+  "release_notes": "- chore(release): prepare Build 20261231.0942 (Nivona Serial 21-family expansion, Hub-signed OTA sensor_map, EF520M J9.3 map, service report print & waves 1-4 audit)\n- feat(sync): support Hub-signed sensor_map and capabilities with 3-layer precedence\n- feat(models): add live-verified EF520M IMPRESSA J9.3 sensor map\n- chore: redact vendor diagnostic tool names across code, UI, docs, and release gates\n- security(release): filter vendor-tool mentions from public release notes\n- refactor(audit): wave 4 modularize BLE base, Nivona driver, llama_service, and catalog copies",
   "signature_alg": "Ed25519",
-  "signature_b64": "O1q6W5Pd5CVLI4zK3d699ixWR/dtZuzS3bAaeG0XOoJ6d3+BYZDyv8aBesoKg7r4Ia2bVpmWyfOvPjuNRGZzCQ==",
-  "windows_build": "20261229.1715"
+  "signature_b64": "E2yrXRk2WTauRbeOOmyfo28fPeplb4Vtlt5Rzar/qNMlzwxvOw94lZ5JMTO6zbdLzU6yjWCpZH+lA/GrMi7nAA==",
+  "windows_build": "20261231.0942"
 }

@@ -352,22 +352,23 @@ def parse_tg43(plain: str) -> Optional[List[int]]:
             words.append(int(chunk, 16))
     return words
 
-def parse_tgc0(plain: str) -> Optional[List[int]]:
+def parse_tgc0(plain: str) -> Optional[List[Optional[int]]]:
     """
-    Parse @tg:C0BBBBBB... (1-byte values for maintenance percentages)
+    Parse @tg:C0BBBBBB... (1-byte maintenance wear percentages, identical to BLE mode 0x0008).
+    Each byte is 0..100 wear% (0 = fresh, 100 = due/red); 0xFF denotes inactive / N/A (None).
     """
     clean = plain.strip()
     m = re.match(r"^@tg:[Cc]0([0-9A-Fa-f]+)$", clean)
     if not m:
         return None
     hex_str = m.group(1)
-    bytes_list = []
+    bytes_list: List[Optional[int]] = []
     for i in range(0, len(hex_str), 2):
         chunk = hex_str[i:i+2]
         if len(chunk) == 2:
             val = int(chunk, 16)
-            # 0xFF (255) in Jura @TG:C0 denotes "Action required" (0% life remaining), not 100%.
-            bytes_list.append(0 if val >= 0xFE else min(val, 100))
+            # 0xFF in Jura @TG:C0 (and BLE mode 0x0008) denotes inactive / N/A (e.g. decalc when filter active).
+            bytes_list.append(None if val == 0xFF else min(val, 100))
     return bytes_list
 
 def parse_tf(plain: str) -> Optional[bytes]:
@@ -418,8 +419,8 @@ class MockJuraMachine:
         }
         # Maintenance counters: Cleaning, FilterChange, Decalc, CappuRinse, CoffeeRinse, CappuClean
         self.maint_counters = [184, 2, 41, 350, 4120, 95]
-        # Maintenance percentages: Cleaning %, Filter %, Decalc %
-        self.maint_percentages = [85, 25, 95]
+        # Maintenance wear percentages: Cleaning %, Filter %, Decalc % (0=fresh, 100=due)
+        self.maint_percentages = [15, 75, 5]
         # Active status alerts bitfield: bit 13 = coffee ready
         # Bit 13 is in byte 1 (13 >> 3 = 1), bit (7 - (13 & 7)) = bit 2 -> 0x04
         self.alert_bytes = bytes.fromhex("000400000000")

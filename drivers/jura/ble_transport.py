@@ -26,16 +26,9 @@ from __future__ import annotations
 import asyncio
 import re
 import struct
-import threading
 from typing import Any, Dict, List, Optional, Tuple
 
-try:
-    from bleak import BleakClient, BleakScanner
-    HAS_BLEAK = True
-except ImportError:
-    BleakClient = None  # type: ignore[assignment]
-    BleakScanner = None  # type: ignore[assignment]
-    HAS_BLEAK = False
+from drivers.ble_base import BleAsyncLoopMixin, BleakClient, BleakScanner, HAS_BLEAK
 
 
 # ---------------------------------------------------------------------------
@@ -462,12 +455,15 @@ def scan_jura_ble_devices(timeout: float = 4.0) -> List[Dict[str, str]]:
 # Synchronous Bleak-backed Jura Smart Connect BLE Connection
 # ---------------------------------------------------------------------------
 
-class JuraBleConnection:
+class JuraBleConnection(BleAsyncLoopMixin):
     """
     Synchronous wrapper over bleak for Jura Smart Connect BLE diagnostics.
     Maintains a private asyncio event loop thread and an 8-second P_MODE
     heartbeat task so the dongle stays connected past its 20-second idle timeout.
     """
+
+    _loop_thread_name = "spectra-jura-ble"
+    _loop_label = "Jura BLE"
 
     def __init__(self, address: str, timeout: float = 10.0, heartbeat_interval: float = 5.0):
         self.address = address.strip()
@@ -484,21 +480,12 @@ class JuraBleConnection:
         self.session_key: Optional[int] = None
         self.about_info: Dict[str, Any] = {}
 
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._thread: Optional[threading.Thread] = None
-        self._client: Any = None
+        self._init_ble_loop()
         self._hb_task: Any = None
         self._gatt_lock: Optional[asyncio.Lock] = None
         self._last_heartbeat_ts: float = 0.0
-        self._io_lock = threading.Lock()
 
         self._connect()
-
-    def _run_coro(self, coro: Any, timeout: Optional[float] = None) -> Any:
-        if self._loop is None or self._loop.is_closed():
-            raise RuntimeError("Jura BLE event loop is closed")
-        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return fut.result(timeout=timeout or (self.timeout + 5.0))
 
     def _connect(self) -> None:
         if not HAS_BLEAK or BleakClient is None or BleakScanner is None:
@@ -506,18 +493,7 @@ class JuraBleConnection:
                 "Jura BLE transport requires 'bleak'. Install it with: pip install bleak"
             )
 
-        self._loop = asyncio.new_event_loop()
-        ready = threading.Event()
-
-        def _loop_runner() -> None:
-            assert self._loop is not None
-            asyncio.set_event_loop(self._loop)
-            ready.set()
-            self._loop.run_forever()
-
-        self._thread = threading.Thread(target=_loop_runner, name="spectra-jura-ble", daemon=True)
-        self._thread.start()
-        ready.wait(timeout=3.0)
+        self._start_loop()
 
         try:
             self._run_coro(self._async_connect(), timeout=self.timeout * 2.0 + 15.0)
@@ -686,8 +662,20 @@ class JuraBleConnection:
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + max(timeout, 1.0)
                 consecutive_read_errs = 0
+                max_step = max(float(poll_interval), 0.08)
+                poll_steps = (
+                    min(0.08, max_step),
+                    min(0.15, max_step),
+                    max_step,
+                )
+                poll_idx = 0
                 while loop.time() < deadline:
-                    await asyncio.sleep(max(poll_interval, 0.1))
+                    step_s = poll_steps[min(poll_idx, len(poll_steps) - 1)]
+                    poll_idx += 1
+                    rem = deadline - loop.time()
+                    if rem <= 0:
+                        break
+                    await asyncio.sleep(min(step_s, rem))
                     # Keep the 10-second BlueFrog P_MODE watchdog alive if a stats read
                     # takes longer than ~4s (e.g. older Jura mainboards like WE6 take 12-16s).
                     if (
@@ -806,24 +794,32 @@ class JuraBleConnection:
     def jura_ble_uart_probe(self, ascii_cmd: str, timeout: float = 2.0) -> Optional[bytes]:
         """
         Optional read-only diagnostic probe over UART_TX (5a401625) / UART_RX (5a401624).
-        Refuses any write/destructive command prefix. Returns None if the dongle
-        does not permit UART_TX writes.
+        Enforces strict read-only command allowlist via serial_io.validate_readonly_command().
+        Returns None if rejected or if the dongle does not permit UART_TX writes.
         """
-        cmd_up = (ascii_cmd or "").strip().upper()
-        if not cmd_up or any(cmd_up.startswith(p) for p in ("WE:", "WT:", "DA:", "FA:", "AN:", "@TW:")):
+        import serial_io
+        try:
+            cmd_clean = serial_io.validate_readonly_command(ascii_cmd)
+        except PermissionError:
             return None
         if self.session_key is None:
             return None
         key = self.session_key
-        payload = bytes([key]) + (ascii_cmd.strip() + "\r\n").encode("ascii", errors="ignore")
+        payload = bytes([key]) + (cmd_clean + "\r\n").encode("ascii", errors="ignore")
         enc = jura_ble_crypt(payload, key)
 
         with self._io_lock:
             async def _probe() -> Optional[bytes]:
                 try:
-                    await self._client.write_gatt_char(JURA_BLE_CHAR_UART_TX, enc, response=True)
-                    await asyncio.sleep(min(max(timeout, 0.2), 1.0))
-                    rx_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_UART_RX)
+                    if self._gatt_lock is not None:
+                        async with self._gatt_lock:
+                            await self._client.write_gatt_char(JURA_BLE_CHAR_UART_TX, enc, response=True)
+                            await asyncio.sleep(min(max(timeout, 0.2), 1.0))
+                            rx_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_UART_RX)
+                    else:
+                        await self._client.write_gatt_char(JURA_BLE_CHAR_UART_TX, enc, response=True)
+                        await asyncio.sleep(min(max(timeout, 0.2), 1.0))
+                        rx_raw = await self._client.read_gatt_char(JURA_BLE_CHAR_UART_RX)
                     return jura_ble_crypt(bytes(rx_raw), key) if rx_raw else None
                 except Exception:
                     return None
@@ -831,35 +827,16 @@ class JuraBleConnection:
 
     def close(self) -> None:
         self.is_open = False
-        if self._hb_task is not None and self._loop is not None and not self._loop.is_closed():
-            try:
-                self._loop.call_soon_threadsafe(self._hb_task.cancel)
-            except Exception:
-                pass
-        self._hb_task = None
-        if self._client is not None and self._loop is not None and not self._loop.is_closed():
-            try:
-                async def _disc() -> None:
-                    if self._client.is_connected:
-                        await self._client.disconnect()
-                self._run_coro(_disc(), timeout=4.0)
-            except Exception:
-                pass
-        self._client = None
-        if self._loop is not None and not self._loop.is_closed():
-            try:
-                self._loop.call_soon_threadsafe(self._loop.stop)
-            except Exception:
-                pass
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
-        if self._loop is not None and not self._loop.is_closed():
-            try:
-                self._loop.close()
-            except Exception:
-                pass
-        self._loop = None
-        self._thread = None
+
+        def _cancel_heartbeat() -> None:
+            if self._hb_task is not None and self._loop is not None and not self._loop.is_closed():
+                try:
+                    self._loop.call_soon_threadsafe(self._hb_task.cancel)
+                except Exception:
+                    pass
+            self._hb_task = None
+
+        self._close_ble_session(pre_disconnect=_cancel_heartbeat)
 
 
 # ---------------------------------------------------------------------------
@@ -959,10 +936,12 @@ class MockJuraBleConnection:
         ]
 
     def jura_ble_uart_probe(self, ascii_cmd: str, timeout: float = 1.0) -> Optional[bytes]:
-        cmd_up = (ascii_cmd or "").strip().upper()
-        if not cmd_up or any(cmd_up.startswith(p) for p in ("WE:", "WT:", "DA:", "FA:", "AN:", "@TW:")):
+        import serial_io
+        try:
+            cmd_clean = serial_io.validate_readonly_command(ascii_cmd)
+        except PermissionError:
             return None
-        if cmd_up == "TY:":
+        if cmd_clean.upper() == "TY:":
             return b"ty:EF536M V02.01\r\n"
         return None
 

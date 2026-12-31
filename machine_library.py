@@ -11,7 +11,6 @@ Precedence hierarchy for runtime EEPROM decoding:
   Local Override > Verified Model Spec > Built-in Profile
 """
 
-import copy
 import json
 import os
 import re
@@ -239,7 +238,7 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
     sig = (ov_mtime, synced_mtime, ov_path, synced_path)
     with _CATALOG_LOCK:
         if _CACHED_BASE_CATALOG is not None and _CACHED_CATALOG_SIG == sig and _CACHED_OFFSET_DB_STATUS is not None:
-            return copy.deepcopy(_CACHED_BASE_CATALOG), dict(_CACHED_OFFSET_DB_STATUS)
+            return {k: dict(v) for k, v in _CACHED_BASE_CATALOG.items()}, dict(_CACHED_OFFSET_DB_STATUS)
 
     profiles = profiles_db.load_profiles() or {}
     specs = profiles_db.load_model_specs() or {}
@@ -409,7 +408,7 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
             if n_key.startswith("NIVONA_"):
                 entry["active_source"] = "Nivona Driver Catalog"
             if not entry["notes"]:
-                entry["notes"] = f"Eugster/Frismag EFSP / Nivona Model Code {code_str}"
+                entry["notes"] = f"Nivona Serial / Model Code {code_str}"
 
     # 3. Layer 1 (Highest): Local calibrated overrides (~/.config/spectra/eeprom_overrides.json)
     for ov_key, ov in overrides.items():
@@ -453,12 +452,18 @@ def _build_base_catalog_cached() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, A
         if ov.get("notes"):
             entry["notes"] = str(ov["notes"])
 
+    for entry in catalog_by_key.values():
+        entry.setdefault("has_synced_pack", False)
+        entry["product_count"] = len(entry["offsets"]["products"]) or len(entry["product_labels"])
+        entry["maintenance_count"] = len(entry["offsets"]["maintenance"]) or len(entry["maintenance_labels"])
+        entry["pct_count"] = len(entry["offsets"]["maintenance_pct"])
+
     with _CATALOG_LOCK:
-        _CACHED_BASE_CATALOG = copy.deepcopy(catalog_by_key)
+        _CACHED_BASE_CATALOG = catalog_by_key
         _CACHED_OFFSET_DB_STATUS = dict(offset_db_status)
         _CACHED_CATALOG_SIG = sig
 
-    return catalog_by_key, offset_db_status
+    return {k: dict(v) for k, v in catalog_by_key.items()}, dict(offset_db_status)
 
 
 def list_machines(

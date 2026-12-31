@@ -69,7 +69,7 @@ class TestEF513XF50AndSoftwareFallbackGuard(unittest.TestCase):
         self.assertEqual(os.path.basename(mapper_f50.spec_file_path or ""), "EF513_V01_18_IMPRESSA_F50.json")
         self.assertEqual(mapper_f50.model_family, "IMPRESSA F50 EUP Classic")
 
-    def test_xf50_verified_offsets_match_legacy_jura_statistics(self):
+    def test_xf50_verified_offsets_match_jura_statistics(self):
         spec = profiles_db.get_model_spec("EF513 V01.18", article_number="13671")
         self.assertIsNotNone(spec)
         vo = spec["verified_offsets"]

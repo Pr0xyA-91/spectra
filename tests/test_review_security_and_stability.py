@@ -120,7 +120,20 @@ class TestWebServerSecurityAndStability(_LiveTestServerMixin, unittest.TestCase)
             def fake_open(self):
                 self.is_open = True
 
-            with mock.patch.object(serial_io.JuraSerialConnection, "_open_hardware_port", fake_open):
+            vclock = [1000.0]
+
+            def _fake_time():
+                vclock[0] += 0.1
+                return vclock[0]
+
+            def _fake_sleep(dt=0.0):
+                vclock[0] += max(0.0, float(dt))
+
+            with (
+                mock.patch.object(serial_io.JuraSerialConnection, "_open_hardware_port", fake_open),
+                mock.patch("serial_io.time.time", side_effect=_fake_time),
+                mock.patch("serial_io.time.sleep", side_effect=_fake_sleep),
+            ):
                 m1, err1 = web_server._get_or_create_mapper("COM3 (USB-SERIAL CH340 (COM3))")
                 self.assertIsNone(err1)
                 self.assertIsNotNone(m1)

@@ -149,9 +149,6 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
   totalPreps,
   filterSw,
 }) {
-  const protoStr = String(statsData?.protocol_mode || statsData?.telemetry?.protocol || '').toLowerCase();
-  const isJuraBle = protoStr.includes('ble');
-  const isJuraAscii = protoStr.includes('ascii');
   const maintList = Array.isArray(statsData?.maintenance) ? statsData.maintenance : [];
   const cleanEntry = maintList.find((m) => {
     const k = String(m.name || m.label || '').toLowerCase();
@@ -167,13 +164,12 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
   });
 
   // Normalize to 0..100 wear% (0 = fresh, 100 = due/red).
-  // Jura Smart Connect BLE mode 0x0008 and universal ASCII EEPROM wear counters report wear% directly (100 = due/red);
-  // encrypted Smart Connect @TG:C0 reports life remaining% (0 = due/red).
+  // All Jura sources (BLE mode 0x0008, wired Smart Connect @TG:C0, and universal ASCII EEPROM)
+  // report wear% directly (0 = fresh, 100 = due/red; 0xFF = inactive/N/A -> null).
   const toWearPct = (entry) => {
     const raw = entry?.percent ?? entry?.percentage;
     if (raw === null || raw === undefined || Number.isNaN(Number(raw))) return null;
-    const clamped = Math.max(0, Math.min(100, Number(raw)));
-    return (isJuraBle || isJuraAscii) ? clamped : 100 - clamped;
+    return Math.max(0, Math.min(100, Number(raw)));
   };
   const wearStyle = (pct, fallbackBar, fallbackText) => {
     if (pct === null) return { bar: fallbackBar, text: fallbackText };
@@ -221,11 +217,11 @@ export const MaintenanceTabView = React.memo(function MaintenanceTabView({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Wear Percentages or Nivona Real EFSP Counters */}
+          {/* Wear Percentages or Nivona Real Serial Counters */}
           {statsData?.vendor === 'Nivona' || statsData?.telemetry?.decalc_counter !== undefined ? (
             <div className="p-3 bg-black/40 border border-gray-800 rounded space-y-2">
               <div className="text-xs font-bold text-gray-400 uppercase font-mono mb-2">
-                NIVONA EFSP SERVICE &amp; CALIBRATION COUNTERS
+                NIVONA SERIAL SERVICE &amp; CALIBRATION COUNTERS
               </div>
               <div className="space-y-1.5 font-mono text-xs">
                 {[
@@ -822,7 +818,7 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
               statsData?.vendor === 'Nivona' ||
               String(statsData?.protocol_mode || liveData?.protocol || liveData?.capabilities?.protocol || '')
                 .toLowerCase()
-                .includes('efsp')
+                .includes('nivona_serial')
             ) ? (
               <div className="flex justify-between py-1 border-b border-gray-800/60">
                 <span className="text-gray-400">{t('lblRawHz')}</span>
@@ -832,7 +828,7 @@ export const SystemIdentityTabView = React.memo(function SystemIdentityTabView({
               <div className="flex justify-between py-1 border-b border-gray-800/60">
                 <span className="text-gray-400">Vendor / Live Bus:</span>
                 <strong className="text-cyan-300 truncate max-w-[220px]">
-                  {statsData?.vendor || 'Nivona'} ({liveData?.raw_frames?.primary_cmd || 'EFSP'})
+                  {statsData?.vendor || 'Nivona'} ({liveData?.raw_frames?.primary_cmd || 'Nivona Serial'})
                 </strong>
               </div>
             )}
@@ -946,10 +942,10 @@ export const CommandInjectorTabView = React.memo(function CommandInjectorTabView
   txResponseHistory,
   onTransmitCommand,
 }) {
-  const isEfsp =
-    String(liveData?.capabilities?.protocol || liveData?.protocol || '').toLowerCase().includes('efsp') ||
+  const isNivonaSerial =
+    String(liveData?.capabilities?.protocol || liveData?.protocol || '').toLowerCase().includes('nivona_serial') ||
     statsData?.vendor === 'Nivona';
-  const presetCmds = isEfsp
+  const presetCmds = isNivonaSerial
     ? ['SVE', 'SF', 'SEL', 'SEQ', 'SER 01', 'SMA 01', 'SMI 0B', 'SMI 07', 'SMI 03', 'SMI 09']
     : ['TY:', 'HZ:', 'AS:', 'CS:', 'IC:', 'RT:', 'RE:0028'];
 
@@ -981,8 +977,8 @@ export const CommandInjectorTabView = React.memo(function CommandInjectorTabView
             value={txCommand}
             onChange={(e) => setTxCommand(e.target.value)}
             placeholder={
-              isEfsp
-                ? 'Enter read-only EFSP command (e.g. SVE, SER 01, SMA 01, SMI 0B)'
+              isNivonaSerial
+                ? 'Enter read-only Nivona Serial command (e.g. SVE, SER 01, SMA 01, SMI 0B)'
                 : t('injectorPlaceholder')
             }
             className="flex-1 px-3 py-1.5 bg-black/40 border border-gray-800 rounded text-xs text-white font-mono outline-none"

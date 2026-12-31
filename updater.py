@@ -11,6 +11,7 @@ pull or verified GitHub source tarball extraction + process restart).
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -369,9 +370,32 @@ def check_for_updates(force: bool = False, timeout: float = 4.0) -> Dict[str, An
         if manifest_asset_url:
             manifest_data = _fetch_manifest(manifest_asset_url, timeout=min(timeout, 3.5))
             if manifest_data:
+                manifest_win_build = extract_build_from_text(
+                    str(manifest_data.get("windows_build") or manifest_data.get("build") or "")
+                )
+                win_manifest_trusted = True
+                if not manifest_win_build:
+                    win_manifest_trusted = False
+                    logging.getLogger(__name__).warning(
+                        "release_manifest.json missing valid windows_build/build; ignoring win_asset_sha"
+                    )
+                elif tag_build and manifest_win_build != tag_build:
+                    win_manifest_trusted = False
+                    logging.getLogger(__name__).warning(
+                        "release_manifest.json build (%s) does not match release tag build (%s); ignoring win_asset_sha",
+                        manifest_win_build,
+                        tag_build,
+                    )
+                elif not is_remote_build_newer(current_build, manifest_win_build):
+                    win_manifest_trusted = False
+                    logging.getLogger(__name__).warning(
+                        "release_manifest.json build (%s) is not newer than current build (%s); ignoring win_asset_sha",
+                        manifest_win_build,
+                        current_build,
+                    )
                 assets_map = manifest_data.get("assets") or {}
                 if isinstance(assets_map, dict):
-                    if WINDOWS_UPDATER_ASSET_NAME in assets_map:
+                    if win_manifest_trusted and WINDOWS_UPDATER_ASSET_NAME in assets_map:
                         wmeta = assets_map[WINDOWS_UPDATER_ASSET_NAME] or {}
                         win_asset_sha = str(wmeta.get("sha256") or "")
                         if not win_asset_size and wmeta.get("size"):

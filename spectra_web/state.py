@@ -54,6 +54,7 @@ def _ensure_serial_group():
 
 # Global Session State
 _session_lock = threading.Lock()
+_cache_lock = threading.RLock()
 _active_session: Optional[sc.JuraStatsSession] = None
 _current_port: str = ""
 _last_stats_cache: Optional[Dict[str, Any]] = None
@@ -120,7 +121,7 @@ def cleanup_resources():
     Safely tears down active serial hardware sessions, stops local managed Ollama processes,
     and releases system resources.
     """
-    global _active_session, _mapper_engine, _current_port
+    global _active_session, _mapper_engine, _guided_probe_session, _current_port
     with _session_lock:
         if _active_session is not None:
             try:
@@ -130,7 +131,8 @@ def cleanup_resources():
             _active_session = None
         _mapper_engine = None
         _guided_probe_session = None
-        _current_port = ""
+        with _cache_lock:
+            _current_port = ""
 
     try:
         import hmi_inspector

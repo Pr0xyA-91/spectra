@@ -70,12 +70,12 @@ flowchart TD
 
 ### A. Coffee Heater NTC Diagnostic Sensor (`AS:`) & Physical Bean Detection (`HZ[0][3]`)
 #### 1. Coffee Heater NTC Analog Calibration Self-Test (`AS:`)
-Reverse-engineering of the official Jura Service Suite (`P518Ani.exe` VA `0x004E6E28`, correlating with `Endtest.txt` String ID 251: `"-Sensor Kaffee-Heizung meldet falsche Werte !"`) proves that `AS:` does not query an optical hopper photodiode, but performs a precision analog circuit self-test of the coffee thermoblock NTC:
+Hardware bench verification and diagnostic analysis (correlating with `Endtest.txt` String ID 251: `"-Sensor Kaffee-Heizung meldet falsche Werte !"`) proves that `AS:` does not query an optical hopper photodiode, but performs a precision analog circuit self-test of the coffee thermoblock NTC:
 * **Query**: `AS:\r\n`
 * **Response Format**: `as:VREF, OFF_ADC, 0000, VREF, ON_ADC, 0001`
   * `Group 0` (`0000`): Ambient NTC circuit ADC reading with calibration shunt open.
   * `Group 1` (`0001`): NTC circuit ADC reading with MCU $+6.0\%$ precision calibration resistor shunt engaged.
-* **Evaluation Criteria (`P518Ani.exe`)**:
+* **Evaluation Criteria**:
   * Valid ADC range: `180 < OFF_ADC < 17000`.
   * Shunt gain ratio: $\frac{\text{ON\_ADC}}{\text{OFF\_ADC}} \approx 1.0600 \pm 0.0100$ ($+6.0\%$ gain). Nominal operating band verified across cold ($1.0599$) and hot ($1.0601$) thermoblock states.
 

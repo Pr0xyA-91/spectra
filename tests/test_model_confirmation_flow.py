@@ -191,11 +191,11 @@ class TestModelConfirmationFlow(unittest.TestCase):
                 {"clear_cache": True},
             )
             self.assertTrue(handled)
-            self.assertTrue(h.sent_json.get("success"))
-            self.assertTrue(h.sent_json.get("forced"))
+            self.assertFalse(h.sent_json.get("success"))
+            self.assertEqual(getattr(h, "sent_status", None), 409)
             self.assertTrue(len(closed) >= 1)
-            self.assertIsNone(_wstate._active_session)
-            self.assertIsNone(_wstate._last_stats_cache)
+            # Must NOT mutate shared globals without holding _session_lock
+            self.assertIsNotNone(_wstate._active_session)
         finally:
             release.set()
             t.join(timeout=2.0)

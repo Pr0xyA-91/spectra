@@ -186,12 +186,12 @@ def _append_eeprom_latch_signals(
         }
 
 
-def parse_efsp_frames_to_snapshot(
+def parse_nivona_frames_to_snapshot(
     smi_values: Optional[Dict[int, int]] = None,
     sma_values: Optional[Dict[int, int]] = None,
     eeprom_words: Optional[Dict[int, int]] = None,
 ) -> Dict[str, Any]:
-    """Normalize Nivona EFSP SMI/SMA/SER readings into a GuidedProbeSession snapshot."""
+    """Normalize Nivona serial SMI/SMA/SER readings into a GuidedProbeSession snapshot."""
     digital: Dict[str, Dict[str, Any]] = {}
     analog: Dict[str, Dict[str, Any]] = {}
     smi_map = smi_values or {}
@@ -414,24 +414,24 @@ def parse_live_frames_to_snapshot(
     }
 
 
-def _extract_efsp_probe_signals(
+def _extract_nivona_probe_signals(
     conn: Any,
     include_eeprom_latch: bool = False,
     eeprom_addrs: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
-    """Poll Nivona EFSP digital (SMI 0..15), analog (SMA 1,10,11,12), and optional SER blocks."""
+    """Poll Nivona serial digital (SMI 0..15), analog (SMA 1,10,11,12), and optional SER blocks."""
     from drivers.nivona.driver import NivonaDriver
     nivona_drv = NivonaDriver()
 
     smi_values: Dict[int, int] = {}
     for ch in range(16):
-        val = nivona_drv._efsp_read_digital(conn, ch)
+        val = nivona_drv._nsp_read_digital(conn, ch)
         if val is not None:
             smi_values[ch] = 1 if int(val) else 0
 
     sma_values: Dict[int, int] = {}
     for ch in (1, 10, 11, 12):
-        val = nivona_drv._efsp_read_analog(conn, ch)
+        val = nivona_drv._nsp_read_analog(conn, ch)
         if val is not None:
             sma_values[ch] = int(val)
 
@@ -446,13 +446,13 @@ def _extract_efsp_probe_signals(
             if blk < 0 or blk >= 16:
                 continue
             if blk not in block_cache:
-                block_cache[blk] = nivona_drv._efsp_read_eeprom_block(conn, blk)
+                block_cache[blk] = nivona_drv._nsp_read_eeprom_block(conn, blk)
             raw_blk = block_cache[blk]
             if raw_blk and len(raw_blk) >= 256:
                 rel = (a * 2) % 256
                 eeprom_words[a] = raw_blk[rel] | (raw_blk[rel + 1] << 8)
 
-    return parse_efsp_frames_to_snapshot(
+    return parse_nivona_frames_to_snapshot(
         smi_values=smi_values,
         sma_values=sma_values,
         eeprom_words=eeprom_words,
@@ -470,12 +470,12 @@ def extract_probe_signals(
     protocol_mode = getattr(mapper, "protocol_mode", None)
     conn = getattr(mapper, "conn", None)
     detected_vendor = str(getattr(conn, "_detected_vendor", "") or "").strip().lower() if conn is not None else ""
-    is_efsp = (
-        protocol_mode == "efsp"
+    is_nivona_serial = (
+        protocol_mode == "nivona_serial"
         or (detected_vendor == "nivona" and protocol_mode != "ascii_optical" and not getattr(conn, "is_demo", False))
     )
-    if is_efsp and conn is not None:
-        return _extract_efsp_probe_signals(
+    if is_nivona_serial and conn is not None:
+        return _extract_nivona_probe_signals(
             conn,
             include_eeprom_latch=include_eeprom_latch,
             eeprom_addrs=eeprom_addrs,

@@ -31,7 +31,7 @@ from pathlib import Path
 from unittest import mock
 
 import github_auth
-import gui_web
+import web_server
 import gui_widgets
 import hmi_inspector
 import memory_mapper
@@ -343,9 +343,9 @@ class TestP1WebAndHmiSecurity(unittest.TestCase):
             srv.server_close()
 
     def test_gui_web_security_and_gui_widgets_escaping(self):
-        self.assertTrue(gui_web.is_valid_port("\\\\.\\COM10"))
-        self.assertTrue(gui_web.is_valid_port("COM4 (USB-SERIAL CH340 (COM4))"))
-        self.assertFalse(gui_web.is_valid_port("COM4 (evil; rm -rf /)"))
+        self.assertTrue(web_server.is_valid_port("\\\\.\\COM10"))
+        self.assertTrue(web_server.is_valid_port("COM4 (USB-SERIAL CH340 (COM4))"))
+        self.assertFalse(web_server.is_valid_port("COM4 (evil; rm -rf /)"))
 
         html_out = gui_widgets.generate_service_report_html(
             {

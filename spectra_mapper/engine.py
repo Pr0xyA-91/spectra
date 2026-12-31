@@ -42,8 +42,8 @@ from spectra_mapper.models import (
 
 SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Verified Nivona EF573 (EFSP Block 1: 0x0164..0x01E8 -> word addresses 0x00B2..0x00F4)
-EFSP_EF573_REGISTERS: Dict[int, Dict[str, Any]] = {
+# Verified Nivona EF573 (Nivona Serial Block 1: 0x0164..0x01E8 -> word addresses 0x00B2..0x00F4)
+NIVONA_EF573_REGISTERS: Dict[int, Dict[str, Any]] = {
     0x00B2: {"name": "EF573_Grinding_Corr_S1_S12", "desc": "Grinding time correction sector 1 (low byte, %) & sector 1+2 (high byte, %)", "category": "calibration", "unit": "%"},
     0x00B3: {"name": "EF573_Grinding_S3_Water_Hardness", "desc": "Grinding time correction sector 3 (low byte, %) & water hardness (high byte)", "category": "settings", "unit": "cfg"},
     0x00B6: {"name": "EF573_Espresso_Low", "desc": "Espresso counter (uint32 LE low word, 0x016C)", "category": "counters", "unit": "cups"},
@@ -132,7 +132,7 @@ class MemoryMapperEngine:
         self.max_words: int = 512
         self.model_spec: Dict[str, Any] = {}
         self.spec_file_path: Optional[str] = None
-        self.raw_efsp_blocks: Dict[int, bytes] = {}
+        self.raw_nivona_blocks: Dict[int, bytes] = {}
 
         self.registers: Dict[int, int] = {i: 0 for i in range(512)}
         self.current_eeprom: Dict[int, int] = self.registers
@@ -153,8 +153,8 @@ class MemoryMapperEngine:
         clean_cmd = self._assert_safe_command(cmd)
         return self.conn.query_ascii(clean_cmd, timeout=timeout)
 
-    def _populate_efsp_identity(self, nivona_drv: Any, ident: Any, build_efsp_telegram: Any) -> None:
-        """Populate EFSP identity, gateways (SVE/SF/SEL/SEQ), and 2048-word layout."""
+    def _populate_nivona_serial_identity(self, nivona_drv: Any, ident: Any, build_nivona_telegram: Any) -> None:
+        """Populate Nivona serial identity, gateways (SVE/SF/SEL/SEQ), and 2048-word layout."""
         raw_ident = str(getattr(ident, "raw_ident", "") or "").strip()
         sve_str = raw_ident.split(" (", 1)[0].strip() if raw_ident else ""
         sf_str = ""
@@ -165,9 +165,9 @@ class MemoryMapperEngine:
         seq_str = ""
         if hasattr(self.conn, "write") and hasattr(self.conn, "read"):
             try:
-                seq_raw = nivona_drv._efsp_xfer(
+                seq_raw = nivona_drv._nsp_xfer(
                     self.conn,
-                    build_efsp_telegram(ord("E"), ord("Q")),
+                    build_nivona_telegram(ord("E"), ord("Q")),
                     expected_len=20,
                     timeout=0.6,
                 )
@@ -197,7 +197,7 @@ class MemoryMapperEngine:
         self.is_two_digit = False
         self.address_width = 4
         self.max_words = 2048
-        self.raw_efsp_blocks = {}
+        self.raw_nivona_blocks = {}
         self.registers = {i: 0 for i in range(2048)}
         self.current_eeprom = self.registers
 
@@ -207,9 +207,9 @@ class MemoryMapperEngine:
         self.protocol_mode = "smart_connect" if getattr(self.conn, "_is_smart_connect", False) else "ascii_optical"
         self.firmware = ""
         self.serial_number = ""
-        self.raw_efsp_blocks = {}
+        self.raw_nivona_blocks = {}
 
-        # Detect Nivona EFSP before sending any Jura ASCII / 4:1 wire commands
+        # Detect Nivona serial before sending any Jura ASCII / 4:1 wire commands
         detected_vendor = str(getattr(self.conn, "_detected_vendor", "") or "").strip().lower()
         wire_mode = getattr(self.conn, "wire_mode", None)
         is_sc = bool(getattr(self.conn, "_is_smart_connect", False))
@@ -220,19 +220,19 @@ class MemoryMapperEngine:
             wire_mode is None and not is_sc and not (is_demo and demo_vendor != "nivona")
         ):
             try:
-                from drivers.nivona.driver import NivonaDriver, build_efsp_telegram
+                from drivers.nivona.driver import NivonaDriver, build_nivona_telegram
                 nivona_drv = NivonaDriver()
-                efsp_ident = nivona_drv._efsp_probe(self.conn)
-                if efsp_ident is None and wire_mode is None and detected_vendor != "nivona":
-                    efsp_ident = nivona_drv.probe(self.conn)
-                elif efsp_ident is None and detected_vendor == "nivona":
-                    efsp_ident = nivona_drv.probe(self.conn)
-                if efsp_ident is not None and getattr(efsp_ident, "vendor", "") == "Nivona":
-                    proto_up = str(getattr(efsp_ident, "protocol_name", "") or "").upper()
-                    if "EFSP" in proto_up or (detected_vendor == "nivona" and not is_demo):
-                        self.protocol_mode = "efsp"
+                nsp_ident = nivona_drv._nsp_probe(self.conn)
+                if nsp_ident is None and wire_mode is None and detected_vendor != "nivona":
+                    nsp_ident = nivona_drv.probe(self.conn)
+                elif nsp_ident is None and detected_vendor == "nivona":
+                    nsp_ident = nivona_drv.probe(self.conn)
+                if nsp_ident is not None and getattr(nsp_ident, "vendor", "") == "Nivona":
+                    proto_up = str(getattr(nsp_ident, "protocol_name", "") or "").upper()
+                    if "NIVONA SERIAL" in proto_up or (detected_vendor == "nivona" and not is_demo):
+                        self.protocol_mode = "nivona_serial"
                         self.vendor = "Nivona"
-                        self._populate_efsp_identity(nivona_drv, efsp_ident, build_efsp_telegram)
+                        self._populate_nivona_serial_identity(nivona_drv, nsp_ident, build_nivona_telegram)
                         self._load_or_init_model_spec()
                         return
                     self.vendor = "Nivona"
@@ -378,7 +378,7 @@ class MemoryMapperEngine:
         else:
             # Try profiles database
             profile = profiles_db.find_profile(self.ef_code, article_number=art_clean or None)
-            if self.protocol_mode == "efsp" or self.vendor == "Nivona":
+            if self.protocol_mode == "nivona_serial" or self.vendor == "Nivona":
                 if not self.model_family or self.model_family == "Jura Appliance":
                     self.model_family = f"Nivona CafeRomatica ({self.ef_code})"
                 clean_name = re.sub(r'[^A-Za-z0-9_]+', '_', self.model_family).strip('_')
@@ -479,28 +479,28 @@ class MemoryMapperEngine:
                 break
         return any_bank
 
-    def _efsp_read_block(self, nivona_drv: Any, efsp_blk: int) -> bool:
-        """Read one 256-byte EFSP EEPROM block and unpack 128 16-bit LE words into self.registers."""
+    def _nsp_read_block(self, nivona_drv: Any, nsp_blk: int) -> bool:
+        """Read one 256-byte Nivona serial EEPROM block and unpack 128 16-bit LE words into self.registers."""
         if not getattr(self.conn, "is_open", True):
-            raise IOError("Serial port disconnected during EFSP EEPROM sweep.")
+            raise IOError("Serial port disconnected during Nivona serial EEPROM sweep.")
         try:
-            raw_blk = nivona_drv._efsp_read_eeprom_block(self.conn, efsp_blk)
+            raw_blk = nivona_drv._nsp_read_eeprom_block(self.conn, nsp_blk)
         except (IOError, OSError) as exc:
             if not getattr(self.conn, "is_open", True):
-                raise IOError(f"Serial port disconnected at EFSP block {efsp_blk}: {exc}") from exc
+                raise IOError(f"Serial port disconnected at Nivona serial block {nsp_blk}: {exc}") from exc
             raw_blk = None
 
         if raw_blk and len(raw_blk) >= 256:
             blk_bytes = bytes(raw_blk[:256])
-            self.raw_efsp_blocks[efsp_blk] = blk_bytes
+            self.raw_nivona_blocks[nsp_blk] = blk_bytes
             for offset in range(0, 256, 2):
-                word_addr = (efsp_blk * 256 + offset) // 2
+                word_addr = (nsp_blk * 256 + offset) // 2
                 word_val = blk_bytes[offset] | (blk_bytes[offset + 1] << 8)
                 self.registers[word_addr] = word_val
                 self.current_eeprom[word_addr] = word_val
             return True
 
-        base_word = efsp_blk * 128
+        base_word = nsp_blk * 128
         for idx in range(128):
             self.registers[base_word + idx] = 0x0000
             self.current_eeprom[base_word + idx] = 0x0000
@@ -509,16 +509,16 @@ class MemoryMapperEngine:
     def sweep_eeprom(self, progress_callback=None) -> Dict[int, int]:
         """
         Perform complete EEPROM sweep (16 blocks for 2-digit models, 32/64 blocks for 4-digit models,
-        or 16x256B = 2048 words for Nivona EFSP), probing first word before 16-word RE: fallback
+        or 16x256B = 2048 words for Nivona serial), probing first word before 16-word RE: fallback
         and falling back to Smart Connect @TR:32 if needed.
         """
-        if self.protocol_mode == "efsp":
+        if self.protocol_mode == "nivona_serial":
             from drivers.nivona.driver import NivonaDriver
             nivona_drv = NivonaDriver()
-            for efsp_blk in range(16):
+            for nsp_blk in range(16):
                 if progress_callback:
-                    progress_callback(efsp_blk + 1, 16, f"Reading EFSP Block {efsp_blk}/15 (0x{efsp_blk * 256:04X})...")
-                self._efsp_read_block(nivona_drv, efsp_blk)
+                    progress_callback(nsp_blk + 1, 16, f"Reading Nivona Serial Block {nsp_blk}/15 (0x{nsp_blk * 256:04X})...")
+                self._nsp_read_block(nivona_drv, nsp_blk)
             self.classify_all()
             return dict(self.current_eeprom)
 
@@ -669,12 +669,12 @@ class MemoryMapperEngine:
             self._consecutive_failed_blocks = 0
             self._any_block_succeeded = False
 
-        if self.protocol_mode == "efsp":
+        if self.protocol_mode == "nivona_serial":
             from drivers.nivona.driver import NivonaDriver
-            efsp_blk = b_idx // 8
-            if b_idx % 8 == 0 or efsp_blk not in self.raw_efsp_blocks:
-                ok_efsp = self._efsp_read_block(NivonaDriver(), efsp_blk)
-                if ok_efsp:
+            nsp_blk = b_idx // 8
+            if b_idx % 8 == 0 or nsp_blk not in self.raw_nivona_blocks:
+                ok_nsp = self._nsp_read_block(NivonaDriver(), nsp_blk)
+                if ok_nsp:
                     self._any_block_succeeded = True
                     self._consecutive_failed_blocks = 0
                 else:
@@ -686,7 +686,7 @@ class MemoryMapperEngine:
                 return {
                     "registers": entries,
                     "abort_sweep": True,
-                    "abort_reason": "No EFSP SER response from Nivona appliance — verify RJ12 connection",
+                    "abort_reason": "No SER response from Nivona appliance — verify RJ12 connection",
                 }
             return {"registers": entries, "abort_sweep": False}
 
@@ -807,19 +807,19 @@ class MemoryMapperEngine:
 
     def capture_baseline(self) -> MemorySnapshot:
         """Capture current EEPROM and volatile telemetry as baseline reference."""
-        if self.protocol_mode == "efsp":
+        if self.protocol_mode == "nivona_serial":
             from drivers.nivona.driver import NivonaDriver
             nivona_drv = NivonaDriver()
             sma_parts: List[str] = []
             for ch in (1, 10, 11, 12):
-                val = nivona_drv._efsp_read_analog(self.conn, ch)
+                val = nivona_drv._nsp_read_analog(self.conn, ch)
                 sma_parts.append(f"A{ch:02d}={val if val is not None else 'N/A'}")
             smi_parts: List[str] = []
             for ch in (3, 7, 9, 11):
-                val = nivona_drv._efsp_read_digital(self.conn, ch)
+                val = nivona_drv._nsp_read_digital(self.conn, ch)
                 smi_parts.append(f"D{ch:02d}={val if val is not None else 'N/A'}")
-            hz = "EFSP:SMI " + " ".join(smi_parts)
-            as_ans = "EFSP:SMA " + " ".join(sma_parts)
+            hz = "NSP:SMI " + " ".join(smi_parts)
+            as_ans = "NSP:SMA " + " ".join(sma_parts)
         else:
             hz = self.query_safe("HZ:", timeout=1.0)
             as_ans = self.query_safe("AS:", timeout=1.0)
@@ -837,7 +837,7 @@ class MemoryMapperEngine:
         """Classify all registers according to model spec, universal, theoretical, and unknown tables."""
         custom_regs = self.model_spec.get("custom_registers", {})
         baseline = self.baseline_snapshot.eeprom if self.baseline_snapshot else self.current_eeprom
-        is_efsp = self.protocol_mode == "efsp"
+        is_nivona_serial = self.protocol_mode == "nivona_serial"
 
         entries: List[RegisterEntry] = []
         max_words = getattr(self, "max_words", 512)
@@ -871,21 +871,21 @@ class MemoryMapperEngine:
                     unit=c.get("unit", ""),
                     baseline_val=base_val
                 )
-            # 2a. EFSP Block 1 verified EF573 layout (skip Jura universal heuristics)
-            elif is_efsp and addr in EFSP_EF573_REGISTERS:
-                efsp_meta = EFSP_EF573_REGISTERS[addr]
+            # 2a. Nivona Serial Block 1 verified EF573 layout (skip Jura universal heuristics)
+            elif is_nivona_serial and addr in NIVONA_EF573_REGISTERS:
+                nsp_meta = NIVONA_EF573_REGISTERS[addr]
                 entry = RegisterEntry(
                     addr=addr,
                     val=val,
                     status=STATUS_MAPPED,
-                    name=efsp_meta["name"],
-                    desc=efsp_meta["desc"],
-                    category=efsp_meta["category"],
-                    unit=efsp_meta["unit"],
+                    name=nsp_meta["name"],
+                    desc=nsp_meta["desc"],
+                    category=nsp_meta["category"],
+                    unit=nsp_meta["unit"],
                     baseline_val=base_val
                 )
             # 2b. Universal platform register (Jura only)
-            elif not is_efsp and addr in UNIVERSAL_REGISTERS:
+            elif not is_nivona_serial and addr in UNIVERSAL_REGISTERS:
                 u = UNIVERSAL_REGISTERS[addr]
                 entry = RegisterEntry(
                     addr=addr,
@@ -898,7 +898,7 @@ class MemoryMapperEngine:
                     baseline_val=base_val
                 )
             # 3. Theoretical register (Jura only)
-            elif not is_efsp and addr in THEORETICAL_REGISTERS:
+            elif not is_nivona_serial and addr in THEORETICAL_REGISTERS:
                 t = THEORETICAL_REGISTERS[addr]
                 entry = RegisterEntry(
                     addr=addr,

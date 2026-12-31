@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SPECTRA real-time live sensor & telemetry interrogation across supported manufacturers."""
 
+import threading
 import time
 from datetime import datetime
 from typing import Dict, List, Any, Optional, Tuple
@@ -20,6 +21,7 @@ from spectra_stats.decoders import (
     evaluate_thermoblock_status,
 )
 
+_samples_lock = threading.Lock()
 _last_flowmeter_samples: Dict[str, Tuple[int, float, float]] = {}
 _last_bu_samples: Dict[str, Tuple[int, float, int]] = {}
 
@@ -148,13 +150,16 @@ def query_live_sensors(
                 else:
                     sess = SpectraSession(port_name=port_name, baudrate=baudrate, conn=conn, manufacturer=mfr_clean)
                 return sess.query_live_sensors(fast_poll=fast_poll)
-            except Exception:
+            except Exception as exc:
                 if conn is not None:
                     try:
                         setattr(conn, "_cached_spectra_session", None)
                     except Exception:
                         pass
-                pass
+                results["protocol"] = f"{mfr_clean.title()} Protocol"
+                results["readiness"] = f"Error: {exc}"
+                results["error"] = str(exc)
+                return results
         # Check if ASCII mode responds to TY:
         # In fast_poll mode, avoid redundant TY: and RE:0028 serial queries if cached on connection
         if getattr(conn, "_is_smart_connect", False) or "SMART CONNECT" in port_name.upper():
@@ -290,30 +295,31 @@ def query_live_sensors(
             # Calibration constant: 2.366 pulses per ml for DigiMesa turbine (~422 pulses / dl)
             now_ts = time.time()
             port_key = str(port_name or "default")
-            prev_flow_sample = _last_flowmeter_samples.get(port_key)
+            with _samples_lock:
+                prev_flow_sample = _last_flowmeter_samples.get(port_key)
 
-            flow_ml_s = 0.0
-            if prev_flow_sample is not None:
-                prev_pulses, prev_ts, _ = prev_flow_sample
-                dt = now_ts - prev_ts
-                dp = flow_pulses_raw - prev_pulses
-                if dt > 0.1 and dp > 0:
-                    ml_delivered = dp / 2.366
-                    flow_ml_s = round(ml_delivered / dt, 1)
-                elif dp == 0:
-                    flow_ml_s = 0.0
-                elif dp < 0:
-                    # Counter was reset by machine for new dispensing cycle
-                    if flow_pulses_raw > 0 and dt > 0.1:
-                        flow_ml_s = round((flow_pulses_raw / 2.366) / dt, 1)
-                    else:
-                        flow_ml_s = 0.0
-            else:
                 flow_ml_s = 0.0
+                if prev_flow_sample is not None:
+                    prev_pulses, prev_ts, _ = prev_flow_sample
+                    dt = now_ts - prev_ts
+                    dp = flow_pulses_raw - prev_pulses
+                    if dt > 0.1 and dp > 0:
+                        ml_delivered = dp / 2.366
+                        flow_ml_s = round(ml_delivered / dt, 1)
+                    elif dp == 0:
+                        flow_ml_s = 0.0
+                    elif dp < 0:
+                        # Counter was reset by machine for new dispensing cycle
+                        if flow_pulses_raw > 0 and dt > 0.1:
+                            flow_ml_s = round((flow_pulses_raw / 2.366) / dt, 1)
+                        else:
+                            flow_ml_s = 0.0
+                else:
+                    flow_ml_s = 0.0
 
-            if port_key not in _last_flowmeter_samples and len(_last_flowmeter_samples) >= 32:
-                _last_flowmeter_samples.pop(next(iter(_last_flowmeter_samples)), None)
-            _last_flowmeter_samples[port_key] = (flow_pulses_raw, now_ts, flow_ml_s)
+                if port_key not in _last_flowmeter_samples and len(_last_flowmeter_samples) >= 32:
+                    _last_flowmeter_samples.pop(next(iter(_last_flowmeter_samples)), None)
+                _last_flowmeter_samples[port_key] = (flow_pulses_raw, now_ts, flow_ml_s)
             cycle_volume_ml = round(flow_pulses_raw / 2.366, 1)
 
             # Decode temperatures in Celsius (0.1 °C resolution)
@@ -529,17 +535,18 @@ def query_live_sensors(
             setattr(conn, "_cached_beans_ok", beans_ok)
 
             # Evaluate dynamic Brew Unit mechanical position & movement delta
-            prev_bu = _last_bu_samples.get(port_key)
-            bu_delta_ticks = 0
-            if prev_bu is not None:
-                prev_bu_pos, prev_bu_ts, prev_bu_target = prev_bu
-                if not bu_mill_target and prev_bu_target:
-                    bu_mill_target = prev_bu_target
-                if (now_ts - prev_bu_ts) < 10.0 and prev_bu_pos > 0 and bu_encoder_pos_raw > 0:
-                    bu_delta_ticks = bu_encoder_pos_raw - prev_bu_pos
-            if port_key not in _last_bu_samples and len(_last_bu_samples) >= 32:
-                _last_bu_samples.pop(next(iter(_last_bu_samples)), None)
-            _last_bu_samples[port_key] = (bu_encoder_pos_raw, now_ts, bu_mill_target)
+            with _samples_lock:
+                prev_bu = _last_bu_samples.get(port_key)
+                bu_delta_ticks = 0
+                if prev_bu is not None:
+                    prev_bu_pos, prev_bu_ts, prev_bu_target = prev_bu
+                    if not bu_mill_target and prev_bu_target:
+                        bu_mill_target = prev_bu_target
+                    if (now_ts - prev_bu_ts) < 10.0 and prev_bu_pos > 0 and bu_encoder_pos_raw > 0:
+                        bu_delta_ticks = bu_encoder_pos_raw - prev_bu_pos
+                if port_key not in _last_bu_samples and len(_last_bu_samples) >= 32:
+                    _last_bu_samples.pop(next(iter(_last_bu_samples)), None)
+                _last_bu_samples[port_key] = (bu_encoder_pos_raw, now_ts, bu_mill_target)
 
             bu_zone_full, bu_zone_short, bu_stroke_pct = evaluate_brew_unit_position(
                 bu_encoder_pos_raw, bu_encoder_upper_raw, bu_mill_target, bu_init_ok, bu_delta_ticks

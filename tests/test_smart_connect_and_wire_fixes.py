@@ -99,6 +99,28 @@ class FakeSmartConnectWireTransport(serial_io.JuraSerialConnection):
 
 
 class TestSmartConnectAndWireFixes(unittest.TestCase):
+    def setUp(self):
+        # Virtual clock for mock serial transports: each serial_io.time.time() poll
+        # advances 50ms (matching read(timeout_sec=0.05)), and sleeps are instant,
+        # so real timeout/retry loops execute identically without wall-clock spinning.
+        self._vclock = [1000.0]
+
+        def _fake_time():
+            self._vclock[0] += 0.05
+            return self._vclock[0]
+
+        def _fake_sleep(dt=0.0):
+            self._vclock[0] += max(0.0, float(dt))
+
+        self._p_time = patch("serial_io.time.time", side_effect=_fake_time)
+        self._p_sleep = patch("serial_io.time.sleep", side_effect=_fake_sleep)
+        self._p_time.start()
+        self._p_sleep.start()
+
+    def tearDown(self):
+        self._p_sleep.stop()
+        self._p_time.stop()
+
     def test_smart_connect_live_sensors_poll1_and_poll2(self):
         """Poll #1 and Poll #2+ must never raise NameError or flip back to ASCII via _cached_ef=''."""
         conn = serial_io.JuraSerialConnection("DEMO / SIMULATION (Jura S8 Smart Connect)")
@@ -234,8 +256,10 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
         import spectra_app
         import web_server
 
+        prev_tok = web_server._state._session_api_token
         httpd, port, url = spectra_app.start_inprocess_server()
         try:
+            tok = web_server._state._session_api_token
             demo_port = "DEMO / SIMULATION (Jura S8 Smart Connect)"
 
             def post_cmd(cmd_str: str):
@@ -243,7 +267,7 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
                 req = urllib.request.Request(
                     f"{url}/api/command",
                     data=body,
-                    headers={"Content-Type": "application/json"},
+                    headers={"Content-Type": "application/json", "X-Spectra-Token": tok},
                 )
                 with urllib.request.urlopen(req, timeout=3.0) as resp:
                     return json.loads(resp.read().decode("utf-8"))
@@ -263,6 +287,7 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
         finally:
             web_server.cleanup_resources()
             spectra_app.shutdown_spectra_cleanly(httpd)
+            web_server._state._session_api_token = prev_tok
 
     def test_official_usb_service_interface_raw_frame_autodetection(self):
         """Official Jura USB Service Interface box accepts raw '&'-frames without double 4:1 encoding."""
@@ -615,7 +640,7 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
         self.assertIn("contrib/restore_eeprom", text.split("Security Verification", 1)[1])
 
     def test_smart_connect_reply_validation_and_parsers(self):
-        """Reject unsolicited @T2:/@t0 frames, parse @T3 article prefix, and map 0xFF in @TG:C0 to 0%."""
+        """Reject unsolicited @T2:/@t0 frames, parse @T3 article prefix, and decode @TG:C0 wear% (0xFF -> None)."""
         # Prefix-strict matching rejects unsolicited @T2: challenge or @t0 disconnect
         self.assertFalse(jp.is_valid_smart_connect_reply("@TR:32,03", "@T2:01C041B628"))
         self.assertFalse(jp.is_valid_smart_connect_reply("@TR:32,03", "@t0"))
@@ -633,8 +658,9 @@ class TestSmartConnectAndWireFixes(unittest.TestCase):
         self.assertEqual(jp.parse_t3_identity("@T3:3CB8EF1105M V01.02"), ("EF1105M V01.02", "15544"))
         self.assertEqual(jp.parse_t3_identity("@T3:EF536M V02.01"), ("EF536M V02.01", None))
 
-        # @TG:C0: 0xFF means Action Required (0%), not 100%
-        self.assertEqual(jp.parse_tgc0("@tg:C032FF64"), [50, 0, 100])
+        # @TG:C0 uses identical wear% semantics to BLE mode 0x0008 (0..100 wear%, 0xFF -> None/N/A)
+        self.assertEqual(jp.parse_tgc0("@tg:C032FF64"), [50, None, 100])
+        self.assertEqual(jp.parse_tgc0("@tg:C00A5AFF"), [10, 90, None])
 
     def test_smart_connect_canonical_tg43_slots_and_bank12_to_15(self):
         """Coffee-only profiles (e.g. X4/EF1105) map CoffeeRinse to @TG:43 word 4 and read product codes 48..63."""

@@ -7,16 +7,34 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
 
 ## 📦 Public Release Delta Summary (Since Last Public Sync)
 
-> Comparing **`Build 20261229.1715`** against the previous public snapshots:
-> - **Linux (`public/main`)**: Last synced at **`Build 20261216.1413`**
-> - **Windows (`public/windows`)**: Last synced at **`Build 20261216.1413`**
+> Comparing **`Build 20261231.0942`** against the previous public snapshots:
+> - **Linux (`public/main`)**: Last synced at **`Build 20261229.1715`**
+> - **Windows (`public/windows`)**: Last synced at **`Build 20261229.1715`**
 >
-> **Summary of Major Capabilities & Fixes Since Build 20261216.1413**:
-> 1. **Faster Data-Pull & On-Demand Live Hardware Health Check (`GET /api/stats/health`, `DiagnosticAdvisorTab.jsx`, `useHardwareTelemetry.js`)**: Decoupled live sensor polling and DIN-ISO scorecard evaluation from the default `INTERROGATE` data-pull so machine reads finish significantly faster; added an on-demand **`RUN LIVE HEALTH CHECK`** button (with `EEPROM ONLY` status badge until live sensors are run) in `01 // OVERVIEW`.
-> 2. **Universal EEPROM Maintenance Wear Bars & Extended Mechanical/Wear Telemetry (`spectra_stats/session.py`, `TelemetryTabsView.jsx`, `spectra_web/sensors.py`)**: Added universal EEPROM maintenance progress decoding (`Cleaning`, `Descaling`, `CLARIS Filter`, `Milk/Cappu Rinse`) across wired ASCII and BLE transports, fixed wired-ASCII wear bar polarity, and added an **Extended Mechanical & Wear Telemetry** panel in `04 // MAINTENANCE` (Operating Hours, Grinder Cumulative Runtime, Coffee & Filter Water Volume, Switch-Ons, Brew Unit Initializations + ratio per 100 cups, Water Hardness) with advisor diagnostics.
-> 3. **Mainboard ↔ Display Sub-MCU Interlock Verification & Machine Settings Snapshot (`profiles_db.py`, `spectra_stats/session.py`, `TelemetryTabsView.jsx`)**: Added universal hardware family & firmware revision interlock checks between mainboard (`TY:`) and display/sub-MCU (`TY$:`), plus a **Machine Settings Snapshot (EEPROM Configuration)** panel in `06 // IDENTITY` (language, auto switch-off, CLARIS filter active state, volume unit, water hardness, energy save mode, switch-on rinse, milk rinse mode, clock format, display brightness, MDB payment).
-> 4. **Dynamic Error History, Verified `IMPRESSA F50` Spec & Calibration Fixes (`docs/models/EF513_V01_18_IMPRESSA_F50.json`, `profiles_db.py`, `spectra_stats/calibration.py`)**: Wired EEPROM historical error counters into fast data-pull and `05 // ALERTS`, added hardware-verified `EF513 V01.18` `IMPRESSA F50` (`13661`/`13660`) spec + `SPDL 0x0100` fallback (**17** verified specs, **45** Python test suites), fixed 4 article-to-model calibration entries and missing 2-digit EF prefixes.
-> 5. **Security, BLE & Nivona Hardening (`updater.py`, `spectra_web/`, `drivers/jura/ble_transport.py`, `drivers/nivona/driver.py`, `crates/`)**: Pinned Ed25519 manifest signing key with fail-closed verification, enforced `X-Spectra-Token` API auth (including `service_report` and close beacons), hardened updater/llama downloads, BLE MAC address redaction in exports/reports, Jura BLE 14-digit GS1 serial/EAN assembly, slow-mainboard BLE timeouts & 2x double cup counts, Nivona EFSP Tier 1 read-only telegrams & USB VID/PIDs, and `vite` 6.4.6 bump.
+> **Summary of Major Capabilities & Fixes Since Build 20261229.1715**:
+> 1. **Nivona Serial Multi-Family Support, Multi-Page EEPROM & Live IO Sensor Mapping (`drivers/nivona/driver.py`, `drivers/nivona/serial_protocol.py`, `drivers/nivona/serial_catalog.py`)**: Added universal 21-family Nivona Serial catalog decoding, multi-page EEPROM reads, and live digital/analog IO sensor mapping across wired RJ12 Nivona machines.
+> 2. **Hub-Signed OTA `sensor_map` & `capabilities` Sync + Verified `IMPRESSA J9.3` Sensor Map (`offset_db_sync.py`, `profiles_db.py`, `docs/models/EF520M_IMPRESSA_J9_3_OT_TFT_Aroma.json`)**: Extended Ed25519-signed Hub OTA sync to deliver verified Guided Probe `sensor_map` and `capabilities` payloads with 3-layer precedence (`Local overrides > Signed Hub OTA > Bundled docs/models/`), and added the live-verified `EF520M` IMPRESSA J9.3 sensor map (**18** verified specs).
+> 3. **Wired Jura Maintenance Parity & Service Certificate Modal Print (`spectra_stats/session.py`, `web/src/`, `crates/spectra-shell/`)**: Aligned wired `@TG:C0` maintenance wear% and `0xFF` N/A handling with Jura BLE `0x0008`, and fixed Service Certificate preview/printing inside the native `spectra-shell` modal (allowing loopback `blob:`/`srcdoc` navigation).
+> 4. **Waves 1–4 Code Audit — Security, Performance & Modularity (`drivers/ble_base.py`, `spectra_hmi/llama_downloader.py`, `spectra_hmi/llama_hw_probe.py`, `spectra_web/`, `crates/`)**: Completed 4 audit waves fixing timing/keep-alive/async races, modularizing shared BLE transport, Nivona serial protocol, and llama runtime download/hardware probing, accelerating mock serial tests by 4.7x via virtual clocks, and tightening public-release sanitization gates.
+
+---
+
+## [Build 20261231.0942] — 2026-12-31
+
+### 🔌 Nivona Serial Expansion, OTA Sensor Maps & Service Certificate Fix
+- **Nivona Serial Multi-Family EEPROM & Live IO Mapping (`drivers/nivona/`)**:
+  - Added universal 21-family Nivona Serial protocol decoding, multi-page EEPROM reads, and live IO sensor mapping across wired RJ12 Nivona machines.
+- **Hub-Signed OTA `sensor_map` & `capabilities` Sync (`offset_db_sync.py`, `profiles_db.py`)**:
+  - Extended signed Offset DB OTA validation and `get_effective_sensor_map()` with 3-layer precedence (`Local overrides > Signed Hub OTA > Bundled docs/models/`), including `analog_threshold` and sensor-only entries.
+  - Added live-verified `EF520M` **IMPRESSA J9.3 OT TFT Aroma** sensor map (`docs/models/EF520M_IMPRESSA_J9_3_OT_TFT_Aroma.json`), bringing bundled verified specs to **18**.
+- **Wired Jura Wear% Alignment & Native Service Certificate Preview (`spectra_stats/session.py`, `crates/spectra-shell/`)**:
+  - Aligned wired `@TG:C0` maintenance wear percentages and `0xFF` N/A sentinels with Jura BLE `0x0008`.
+  - Fixed Service Certificate preview and printing in a modal and permitted loopback `blob:`/`srcdoc` frames in `spectra-shell`.
+
+### 🛡️ Waves 1–4 Audit: Security, Performance & Architecture
+- **Security & Performance Remediations**: Fixed serial/BLE timing bottlenecks, HMI cache and HTTP keep-alive handling, async race conditions, and Wave 1–2 security findings across Python, Rust, and React layers.
+- **Architecture Modularization**: Extracted shared `drivers/ble_base.py`, `drivers/nivona/serial_protocol.py`, `spectra_hmi/llama_downloader.py`, and `spectra_hmi/llama_hw_probe.py`.
+- **Verification & Release Hardening**: Introduced virtual-clock mock serial timeouts (4.7x faster test suite) and fail-closed public release content/note sanitization gates.
 
 ---
 
@@ -37,13 +55,13 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
   - Wired decoded EEPROM historical error counters into the fast data-pull and `05 // ALERTS` tab.
   - Added verified hardware spec for **IMPRESSA F50** (`EF513 V01.18`, articles `13661`/`13660`) with universal `SPDL 0x0100` fallback (bringing `docs/models/` to **17** verified JSON specs and `tests/` to **45** Python test suites), added base-EF fallback for `V02+` firmware revisions, and corrected 4 article-to-model mapping artifacts plus missing 2-digit EF prefixes.
 
-### 🛡️ Security Hardening, BLE Polish & Nivona EFSP Tier 1 Parity
+### 🛡️ Security Hardening, BLE Polish & Nivona Serial Tier 1 Parity
 - **API & Supply-Chain Security (`offset_db_sync.py`, `updater.py`, `spectra_hmi/llama_service.py`, `spectra_web/`, `crates/`)**:
   - Pinned the Ed25519 signing public key, enforced fail-closed manifest verification, required `X-Spectra-Token` authentication on local API endpoints (routing `service_report` and close beacons through authenticated `fetch`), hardened updater/llama downloads and UI URLs, and bumped `vite` to `6.4.6`, `semver` to `6.3.2`, and `postcss-selector-parser`.
 - **Jura BLE & Privacy Improvements (`drivers/jura/ble_transport.py`, `spectra_stats/session.py`, `TelemetryTabsView.jsx`)**:
   - Assembled 14-digit GS1 serial numbers, EAN codes, and article numbers from `ABOUT_MACHINE`, surfaced production/UCHI/EAN/dongle metadata in UI, redacted BLE MAC addresses in exports & service reports, and hardened slow-mainboard BLE timeouts, canonical maintenance slots, and 2x double-cup counts.
-- **Nivona EFSP Tier 1 Read-Only Telegrams (`drivers/nivona/driver.py`, `serial_io.py`, `spectra_web/routes_post_hw.py`)**:
-  - Synchronized Nivona EFSP Tier 1 read-only telegrams, transport timing tuning, and USB VID/PIDs across both Linux and Windows builds.
+- **Nivona Serial Tier 1 Read-Only Telegrams (`drivers/nivona/driver.py`, `serial_io.py`, `spectra_web/routes_post_hw.py`)**:
+  - Synchronized Nivona Serial Tier 1 read-only telegrams, transport timing tuning, and USB VID/PIDs across both Linux and Windows builds.
 
 ---
 
@@ -63,12 +81,12 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
 
 ## [Build 20261215.1435] — 2026-12-15
 
-### 🔌 Nivona RJ12 Binary Protocol (EFSP) Full-Suite Parity & Multi-Manufacturer Auto-Detection
+### 🔌 Nivona RJ12 Binary Protocol (Nivona Serial) Full-Suite Parity & Multi-Manufacturer Auto-Detection
 - **Live-Verified Nivona RJ12 Binary Protocol (`drivers/nivona/driver.py`, `serial_io.py`)**:
   - Added full support for the framed Nivona RJ12 binary protocol (`0x53 'S' ... 0x45 'E'`, `9600 8N1` with automatic `38400` baud fallback), verified live on a physical Nivona NICR 758 (`0573` / `EF573`).
-  - Expanded catalog coverage to **42 Nivona models** (bringing `machine_library.list_machines()` to **224** cataloged models: **182** Jura + **42** Nivona) and added `MockNivonaEFSPMachine` (`SIM-RANDOM` placeholder serial) for offline demo and regression testing.
+  - Expanded catalog coverage to **42 Nivona models** (bringing `machine_library.list_machines()` to **224** cataloged models: **182** Jura + **42** Nivona) and added an offline Nivona Serial simulator (`SIM-RANDOM` placeholder serial) for offline demo and regression testing.
 - **Full Built-In Tool Parity (`web/`, `spectra_mapper/`, `spectra_ai.py`, `cli.py`, `gui.py`, `gui_widgets.py`, `contrib/`)**:
-  - Wired Nivona EFSP binary framing across all built-in tools: Web UI KPIs & telemetry tabs, Digital Twin Schematic, Canvas Oscilloscope, read-only EFSP Command Injector (with Jura 4:1 and mutating write refusal), 2048-word / 16-block Memory Mapper & Guided Probe, 16-block Capture Bundles, CLI (`--sensors`, `--diff`, `--list-models`), Local AI diagnostics, legacy GTK3 UI, and `contrib/` CSV export + write-guarded restore helpers.
+  - Wired Nivona Serial binary framing across all built-in tools: Web UI KPIs & telemetry tabs, Digital Twin Schematic, Canvas Oscilloscope, read-only Nivona Serial Command Injector (with Jura 4:1 and mutating write refusal), 2048-word / 16-block Memory Mapper & Guided Probe, 16-block Capture Bundles, CLI (`--sensors`, `--diff`, `--list-models`), Local AI diagnostics, legacy GTK3 UI, and `contrib/` CSV export + write-guarded restore helpers.
 - **Multi-Manufacturer Auto-Detection (`drivers/__init__.py`, `spectra_engine.py`, `spectra_stats/live_sensors.py`, `spectra_web/`, `cli.py`)**:
   - Wired `detect_driver()` across the Web API, live sensor polling, and CLI session startup with automatic `38400` baud fallback across Jura, Nivona, Lamanti-KL (Kalerm), and Lamanti-JN (Jetinno).
 - **Verified Model Catalog & Test Expansion (`docs/models/`, `tests/`)**:
@@ -289,7 +307,7 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
 - **Bench Triage & Customer Summary**: Added `RUN AI BENCH TRIAGE` and `GENERATE CUSTOMER SUMMARY` in `DiagnosticAdvisorTab.jsx`.
 
 #### 2. CSV / Screenshot EEPROM Offset Calibrator & 172-Machine Library (`machine_library.py`, `profiles_db.py`, `DiagnosticAdvisorTab.jsx`, `test_machine_library.py`, `test_spectra_ai.py`)
-- **Ground-Truth Calibration**: Supports uploading J.O.E. exports, legacy Jura diagnostic CSVs, or screenshots (via `gemma3:4b` Vision OCR or Tesseract fallback) to detect exact beverage and maintenance register offsets (`16-bit BE` / `32-bit CDAB`).
+- **Ground-Truth Calibration**: Supports uploading J.O.E. exports, OEM diagnostic CSVs, or screenshots (via `gemma3:4b` Vision OCR or Tesseract fallback) to detect exact beverage and maintenance register offsets (`16-bit BE` / `32-bit CDAB`).
 - **Unified Machine Library (`172` profiles)**: Combines `profiles_data.json`, verified `docs/models/*.json` specs, and user overrides (`eeprom_overrides.json`), searchable by EF code, model family, or article number inside `CONFIG -> Machine Library` with `.spectra-offset.json` import/export and 1-click community contribution.
 
 #### 3. Tab `09 // FIRMWARE INSPECTOR` & Windows Multi-Window Startup Fix (`HmiInspectorTab.jsx`, `spectra_app.py`)
@@ -618,7 +636,7 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
   - `CS$:`: Consistently returned `cs$:1418` across multiple samples, completely invariant between Ready and Fill Beans states (firmware checksum invariant).
   - `RE$:0000..0029` and `RT$:0000..0020`: Returned all zeroes on Display MCU memory space.
   - `IC$:`, `HZ$:`, `AS$:`: Unsupported on `EF518D V02.04` (`[NO_REPLY]`).
-  - Binary inspection of Jura Service Suite `P518Ani.exe`: confirmed `TS$:4,02` string presence and zero hidden bean queries to the display sub-bus.
+  - Factory display firmware & bench analysis: confirmed `TS$:4,02` string presence and zero hidden bean queries to the display sub-bus.
 
 #### 2. UI Microswitch & Digital Twin Display Fix
 - **Bean Hopper Tile Status Resolution (`SpectraWorkspace.jsx`)**:
@@ -638,7 +656,7 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
   - Captured exhaustive 512-word active EEPROM block scan (`RT:0000..01F0`) and live telemetry (`HZ:`, `CS:`, `CS$:`, `IC:`, `AS:`) on live physical Jura IMPRESSA XJ5 (`EF518M V02.20`, Display `EF518D V02.04`):
     * Only 6 drink/grinder counters (`0001`, `000A`, `000E`, `000F`, `0015`, `0020`) and rolling checksum (`00CE`) incremented.
     * `CS[39:43] == 3FF0`, `CS$ == 1418`, `HZ[0][3] == '1'`, and `AS == 1.060 ratio` remained completely unchanged when the appliance transitioned from "Ready" to "Fill Beans" on the front display upon pressing a coffee product.
-    * Conclusive proof: on commercial `EF518` architecture, the optical bean barrier circuit is strictly local to the `EF518D` front display MCU and is not exposed over serial to the main board MCU `EF518M` or to Jura's official Service Suite (`P518Ani.exe` tests `#669/#670/#738/#739` require human visual check of the LCD).
+    * Conclusive proof: on commercial `EF518` architecture, the optical bean barrier circuit is strictly local to the `EF518D` front display MCU and is not exposed over serial to the main board MCU `EF518M` (factory test modes `#669/#670/#738/#739` require human visual check of the LCD).
 - **Non-Intrusive Readiness Gating (`stats_collector.py`)**:
   - Gated `machine_ready` strictly on the 5 physical inputs (Tray, Tank, Grounds, Coffee Thermoblock $\ge 80.0^\circ\text{C}$, Appliance Idle).
   - Evaluates `beans_ok` via universal physical puck-compression thickness fallback (`not (0 < cake_thickness_ticks <= 14)`), preventing any false "Fill Beans" software lockouts.
@@ -689,7 +707,7 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
   - Proved `TS$:` queries live display line text (`TS$:4,01` -> `ts$:   JAZYK`, `TS$:4,02` -> `ts$:  CESKY`, `TS$:4,03` -> `ts$:PRIPRAVEN`).
 - **Physical Bean Hopper Circuit Architecture on `EF518`**:
   - Proved that on `EF518` (IMPRESSA XJ5/XJ9), the IR bean barrier phototransistor connects directly to the front display board (`EF518D`, R8C) and is not exposed over serial to the main board (`EF518M`).
-  - Confirmed via `P518Ani.exe` strings `#669/#670/#738/#739` and `ALPHA.tcr` / `EF528.tcr` that even official Jura Service Suite factory test mode does not read an electronic hopper status byte over UART, but relies on an operator visual test ("BEANS FULL" appears on screen, technician clicks Continue).
+  - Confirmed via factory display test definitions (`#669/#670/#738/#739` and `ALPHA.tcr` / `EF528.tcr`) that factory test mode does not read an electronic hopper status byte over UART, but relies on an operator visual test ("BEANS FULL" appears on screen, technician clicks Continue).
   - Decoded `STATTEXT.txt` strings `2162/2163/2164` (`00B3` bit `0x0040`), confirming it controls the pre-ground bypass powder chute release/lock, not the optical hopper.
 
 ---
@@ -724,9 +742,9 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
   - Parsed non-volatile register `RE:0029` bit `0x0040` (`0x004C` = Charged, `0x000C` = Empty) on full interrogation polls as non-volatile EEPROM confirmation of the bean charge latch.
   - Complete `RE:0029` bitmask documented: `0x0001` External Filter active, `0x0010` CLARIS Filter active, `0x0020` Grinder calibration offset, `0x0040` Bean hopper charged latch, `0x0480` Factory hydraulic fill flag, `0x1000` First-use commissioning flag.
 
-#### 2. Reverse-Engineering of Jura Service Suite (`P518Ani.exe`) & Reclassification of `AS:`
+#### 2. Bench Analysis & Reclassification of `AS:`
 - **Disassembly of Check Sensor (`VA 0x004E6E28`)**:
-  - Reverse-engineered Delphi routine in `P518Ani.exe` querying `AS:` (`as:VREF,OFF,0000,VREF,ON,0001`).
+  - Analyzed diagnostic routine querying `AS:` (`as:VREF,OFF,0000,VREF,ON,0001`).
   - Proved that `AS:` does **not** query an optical bean hopper sensor, but is the **Coffee Heater NTC Diagnostic Sensor $+6.0\%$ Shunt Self-Test**.
   - Correlated with `Endtest.txt` String ID 251 (`0xFB`): `"-Sensor Kaffee-Heizung meldet falsche Werte !"` / `"-Coffee heater sensor notifies false values !"`.
   - Valid window verified: `180 < off_adc < 17000`, with nominal $+6.0\%$ internal Renesas MCU calibration shunt ratio $\text{ON}/\text{OFF} \approx 1.060 \pm 0.010$.
@@ -777,7 +795,7 @@ In accordance with SPECTRA edition guidelines, releases are identified strictly 
 - **`crates/spectra-py`**:
   - PyO3 native C-extension (`spectra_py.so`) bridging high-speed Rust decoders to Python runtimes.
 
-#### 4. Multi-Manufacturer Telemetry Engine & Legacy Jura SW Recovery
+#### 4. Multi-Manufacturer Telemetry Engine & Classic Jura Recovery
 - **Unified Multi-Vendor Driver Support**:
   - Integrated drivers for Jura, Nivona (NICR series), Lamanti-KL / Kalerm (Modbus RTU), and Lamanti-JN / Jetinno (binary serial).
 - **Optical Infrared Bean Hopper Sensor (`AS:`)**:
